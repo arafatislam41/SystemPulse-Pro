@@ -1,0 +1,582 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Extensions.DependencyInjection;
+using SystemPulsePro.App.Services;
+using SystemPulsePro.App.ViewModels;
+using SystemPulsePro.App.Views;
+using SystemPulsePro.Core.Models;
+using SystemPulsePro.Core.Services;
+using SystemPulsePro.Infrastructure;
+
+namespace SystemPulsePro.App;
+
+public partial class App : Application
+{
+    private ServiceProvider? _serviceProvider;
+    private Mutex? _singleInstanceMutex;
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        bool isSelfCheck = e.Args.Any(a => a.Equals("--self-check", StringComparison.OrdinalIgnoreCase));
+        bool simulatePawnIoMissing = e.Args.Any(a => a.Equals("--simulate-pawnio-missing", StringComparison.OrdinalIgnoreCase));
+        string? screenshotDir = ParseArgValue(e.Args, "--capture-screenshots");
+        string? initialPageKey = ParseArgValue(e.Args, "--page");
+        string? waitPidStr = ParseArgValue(e.Args, "--wait-for-pid");
+        string? pendingPawnIoPath = ParseArgValue(e.Args, "--install-pawnio");
+        bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir);
+
+        // Wait gracefully for exiting parent instance during elevated restart handoff
+        if (int.TryParse(waitPidStr, out int parentPid) && parentPid > 0)
+        {
+            await WaitForProcessExitAsync(parentPid, TimeSpan.FromSeconds(6));
+        }
+
+        // Prevent duplicate interactive instances (skip lock only for automated --self-check validation runs)
+        if (!isAutomatedRun)
+        {
+            bool createdNew = false;
+            try
+            {
+                _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\SystemPulsePro_SingleInstance_v1", out createdNew);
+                if (!createdNew)
+                {
+                    // Retry briefly in case a restart handoff is still shutting down
+                    try { createdNew = _singleInstanceMutex.WaitOne(TimeSpan.FromSeconds(3)); }
+                    catch (AbandonedMutexException) { createdNew = true; }
+                }
+            }
+            catch
+            {
+                createdNew = true;
+            }
+
+            if (!createdNew)
+            {
+                MessageBox.Show(
+                    "SystemPulse Pro is already running.\n\nClose the existing window before opening a new instance.",
+                    "SystemPulse Pro",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                Shutdown(0);
+                return;
+            }
+        }
+
+        var errors = new List<string>();
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            var errText = args.Exception.ToString();
+            errors.Add(errText);
+            TryWriteErrorLog(errText);
+
+            if (!isAutomatedRun)
+            {
+                MessageBox.Show(
+                    $"An unexpected error occurred in SystemPulse Pro:\n\n{args.Exception.Message}",
+                    "SystemPulse Pro",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            args.Handled = true;
+        };
+
+        try
+        {
+            var services = new ServiceCollection();
+            services.AddSystemPulseInfrastructure();
+
+            services.AddSingleton<ThemeService>();
+            services.AddSingleton<LocalizationService>();
+            services.AddSingleton<TelemetryCoordinator>();
+
+            // 17 Core Module ViewModels + Shell ViewModel
+            services.AddSingleton<DashboardViewModel>();
+            services.AddSingleton<SsdNvmeViewModel>();
+            services.AddSingleton<HddSmartViewModel>();
+            services.AddSingleton<CpuViewModel>();
+            services.AddSingleton<GpuViewModel>();
+            services.AddSingleton<RamViewModel>();
+            services.AddSingleton<BenchmarkViewModel>();
+            services.AddSingleton<PowerViewModel>();
+            services.AddSingleton<ThermalFanViewModel>();
+            services.AddSingleton<BatteryViewModel>();
+            services.AddSingleton<HardwareInfoViewModel>();
+            services.AddSingleton<SensorDiagnosticsViewModel>();
+            services.AddSingleton<HistoryGraphsViewModel>();
+            services.AddSingleton<AlertsViewModel>();
+            services.AddSingleton<ExportViewModel>();
+            services.AddSingleton<SettingsViewModel>();
+            services.AddSingleton<AboutViewModel>();
+            services.AddSingleton<AdvancedHardwareAccessViewModel>();
+            services.AddSingleton<MainWindowViewModel>();
+            services.AddSingleton<MainWindow>();
+
+            _serviceProvider = services.BuildServiceProvider();
+
+            var locService = _serviceProvider.GetRequiredService<LocalizationService>();
+            locService.ApplyLanguage("en");
+
+            SplashWindow? splash = null;
+            if (!isAutomatedRun || !string.IsNullOrWhiteSpace(screenshotDir))
+            {
+                splash = new SplashWindow();
+                splash.Show();
+                splash.UpdateLayout();
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                {
+                    Directory.CreateDirectory(screenshotDir);
+                    CaptureWindowPng(splash, Path.Combine(screenshotDir, "splash.png"));
+                }
+            }
+
+            var sw = Stopwatch.StartNew();
+            var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
+            var mainVm = _serviceProvider.GetRequiredService<MainWindowViewModel>();
+            mainWindow.DataContext = mainVm;
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+            {
+                mainWindow.SuppressAnimations = true;
+                mainWindow.Width = 1380;
+                mainWindow.Height = 860;
+                mainWindow.WindowState = WindowState.Normal;
+            }
+            splash?.UpdateStatus("Initializing hardware telemetry & SMART diagnostics...");
+            mainWindow.Show();
+
+            await mainVm.InitializeAsync(initialPageKey, pendingPawnIoPath);
+            splash?.Close();
+            var initMs = sw.ElapsedMilliseconds;
+
+            if (isAutomatedRun && simulatePawnIoMissing)
+            {
+                mainVm.AccessPanel.SetAutomatedDiagnosticOverride(PawnIoDriverState.NotInstalled, adminOverride: false);
+                mainVm.AccessPanel.EvaluateStartupVisibility();
+            }
+
+            if (isAutomatedRun)
+            {
+                await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, errors);
+                Shutdown(errors.Count == 0 ? 0 : 1);
+            }
+        }
+        catch (Exception ex)
+        {
+            TryWriteErrorLog(ex.ToString());
+            if (isAutomatedRun)
+            {
+                WriteSelfCheckLog($"FATAL: {ex}");
+                Shutdown(1);
+            }
+            else
+            {
+                MessageBox.Show($"Failed to start SystemPulse Pro:\n\n{ex.Message}", "SystemPulse Pro", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown(1);
+            }
+        }
+    }
+
+    private static string? ParseArgValue(string[] args, string flag)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i].Equals(flag, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                return args[i + 1];
+            if (args[i].StartsWith(flag + "=", StringComparison.OrdinalIgnoreCase))
+                return args[i][(flag.Length + 1)..].Trim('"');
+        }
+        return null;
+    }
+
+    private static async Task RunUiSelfCheckAsync(
+        MainWindow win,
+        MainWindowViewModel vm,
+        ServiceProvider sp,
+        long initMs,
+        string? screenshotDir,
+        bool simulatePawnIoMissing,
+        List<string> errors)
+    {
+        var coordinator = sp.GetRequiredService<TelemetryCoordinator>();
+        var monitor = sp.GetRequiredService<IHardwareMonitorService>();
+        var settingsSvc = sp.GetRequiredService<ISettingsService>();
+
+        // Collect 2 extra live samples so sparklines and real-time charts render curves
+        var pollTimes = new List<long>();
+        for (int p = 0; p < 3; p++)
+        {
+            var psw = Stopwatch.StartNew();
+            await coordinator.ForceRefreshAsync(includeSmart: false);
+            pollTimes.Add(psw.ElapsedMilliseconds);
+            await Task.Delay(250);
+        }
+
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+            Directory.CreateDirectory(screenshotDir);
+
+        var snap = coordinator.LatestSnapshot;
+        var lines = new List<string>
+        {
+            $"Version={AppIdentity.Version}",
+            $"InitMs={initMs}",
+            $"AvgPollMs={(pollTimes.Count > 0 ? pollTimes.Average() : 0):F1}",
+            $"PollSamplesMs={string.Join(",", pollTimes)}",
+            $"Elevated={vm.IsElevated}",
+            $"AccessMode={snap.ActiveAccessMode}",
+            $"HeaderPermissionStatus={vm.AccessPanel.PermissionStatus} ({vm.AccessPanel.HeaderStatusText})",
+            $"AccessPanelOpenAtStartup={vm.AccessPanel.IsOpen}",
+            $"SimulatedPawnIoMissing={simulatePawnIoMissing}",
+            $"PawnIO={snap.IsPawnIoInstalled}",
+            $"PawnIOState={snap.PawnIoStatus?.State.ToString() ?? "Unknown"}",
+            $"PawnIOService={snap.PawnIoStatus?.ServiceStatus ?? "N/A"}",
+            $"PawnIOVersion={snap.PawnIoStatus?.DriverVersion ?? "N/A"}",
+            $"LHMVersion={snap.LibreHardwareMonitorVersion}",
+            $"SmartCtlPath={snap.SmartCtlStatus?.ResolvedPath ?? "None"}",
+            $"SmartCtlVersion={snap.SmartCtlStatus?.VersionString ?? "N/A"}",
+            $"Backend={snap.SensorBackendStatus}",
+            $"Status={vm.LastUpdatedText}",
+            $"NavItems={vm.NavigationItems.Count}",
+            $"CPU={snap.Cpu.Name} | Load={MetricFormatter.FormatNullable(snap.Cpu.TotalLoadPercent, "%")} | Temp={MetricFormatter.FormatTemperature(snap.Cpu.PackageTemperatureC)} | Power={MetricFormatter.FormatNullable(snap.Cpu.PackagePowerWatts, "W")} | CorePwr={MetricFormatter.FormatNullable(snap.Cpu.CorePowerWatts, "W")} | SoCPwr={MetricFormatter.FormatNullable(snap.Cpu.SocPowerWatts, "W")} | Clock={MetricFormatter.FormatNullable(snap.Cpu.CoreClockAverageMhz, "MHz", "F0")} | EffClk={MetricFormatter.FormatNullable(snap.Cpu.EffectiveClockAverageMhz, "MHz", "F0")} | Boost={MetricFormatter.FormatNullable(snap.Cpu.BoostClockMaxMhz, "MHz", "F0")} | Volt={MetricFormatter.FormatNullable(snap.Cpu.CoreVoltageV, "V", "F3")} | VID={MetricFormatter.FormatNullable(snap.Cpu.CoreVidAverageV, "V", "F3")} | SoCV={MetricFormatter.FormatNullable(snap.Cpu.SocVoltageV, "V", "F3")} | PPT={MetricFormatter.FormatNullable(snap.Cpu.PptWatts, "W")} | TDC={MetricFormatter.FormatNullable(snap.Cpu.TdcAmps, "A")} | EDC={MetricFormatter.FormatNullable(snap.Cpu.EdcAmps, "A")} | Throttle={snap.Cpu.ThermalThrottlingDisplay} | CCDs={snap.Cpu.CcdTemperatures.Count} | RawCpuSensors={snap.Cpu.AdvancedSensors.Count}"
+        };
+
+        foreach (var ccd in snap.Cpu.CcdTemperatures)
+            lines.Add($"CPU_CCD={ccd.Name} | Cur={MetricFormatter.FormatNullable(ccd.Current, ccd.Unit)} | Min={MetricFormatter.FormatNullable(ccd.Min, ccd.Unit)} | Max={MetricFormatter.FormatNullable(ccd.Max, ccd.Unit)}");
+
+        foreach (var g in snap.Gpus)
+        {
+            lines.Add($"GPU={g.Name} | Src={g.TelemetrySource} | Load={MetricFormatter.FormatNullable(g.CoreLoadPercent, "%")} | Temp={MetricFormatter.FormatTemperature(g.TemperatureC)} | HotSpot={MetricFormatter.FormatTemperature(g.HotSpotTemperatureC)} | VramTemp={MetricFormatter.FormatTemperature(g.MemoryTemperatureC)} | Power={MetricFormatter.FormatNullable(g.PowerWatts, "W")} | PowerLimit={MetricFormatter.FormatNullable(g.PowerLimitWatts, "W")} | Fan={MetricFormatter.FormatNullable(g.FanSpeedRpm, "RPM", "F0")} | PCIe={g.PcieLinkDisplay ?? "N/A"} | Throttle={g.ThrottleReasonSummary ?? "N/A"}");
+        }
+
+        lines.Add($"Motherboard={snap.Motherboard.BoardName} | SuperIO={snap.Motherboard.SuperIoChipName ?? "None"} | Detected={snap.Motherboard.IsSuperIoDetected} | BoardTemp={MetricFormatter.FormatTemperature(snap.Motherboard.MotherboardTempC)} | VrmTemp={MetricFormatter.FormatTemperature(snap.Motherboard.VrmTempC)} | ChipsetTemp={MetricFormatter.FormatTemperature(snap.Motherboard.ChipsetTempC)} | CpuFan={MetricFormatter.FormatNullable(snap.Motherboard.CpuFanRpm, "RPM", "F0")} | +12V={MetricFormatter.FormatNullable(snap.Motherboard.Rail12V, "V", "F3")} | +5V={MetricFormatter.FormatNullable(snap.Motherboard.Rail5V, "V", "F3")} | +3.3V={MetricFormatter.FormatNullable(snap.Motherboard.Rail33V, "V", "F3")} | Temps={snap.Motherboard.Temperatures.Count} | Fans={snap.Motherboard.Fans.Count} | Volts={snap.Motherboard.Voltages.Count}");
+        foreach (var mt in snap.Motherboard.Temperatures)
+            lines.Add($"MB_Temp={mt.SensorName} ({mt.Role}) | Cur={MetricFormatter.FormatTemperature(mt.CurrentC)} | Src={mt.Source}");
+        foreach (var mf in snap.Motherboard.Fans)
+            lines.Add($"MB_Fan={mf.SensorName} ({mf.Role}) | RPM={MetricFormatter.FormatNullable(mf.Rpm, "RPM", "F0")} | Duty={MetricFormatter.FormatNullable(mf.ControlPercent, "%", "F0")}");
+        foreach (var mv in snap.Motherboard.Voltages)
+            lines.Add($"MB_Volt={mv.SensorName} ({mv.Role}) | V={MetricFormatter.FormatNullable(mv.CurrentV, "V", "F3")} | State={mv.State}");
+
+        lines.Add($"RAM={snap.Ram.UsedPhysicalGb:F2}/{snap.Ram.TotalPhysicalGb:F2} GB ({snap.Ram.UsagePercent:F1}%) | DIMMs={snap.Ram.Modules.Count}");
+        lines.Add($"Power=Measured:{MetricFormatter.FormatNullable(snap.Power.MeasuredComponentSumWatts, "W")} | Est:{MetricFormatter.FormatNullable(snap.Power.EstimatedSystemWatts, "W")} | Incomplete={snap.Power.IsEstimateIncomplete} | Wall:{MetricFormatter.FormatNullable(snap.Power.WallPowerWatts, "W")} | SessionWh:{snap.Power.ActiveSessionWh:F4} ({snap.Power.SessionEnergyProvenance}) | IdleW:{MetricFormatter.FormatNullable(snap.Power.IdlePowerBaselineWatts, "W")} | LoadW:{MetricFormatter.FormatNullable(snap.Power.LoadPowerAverageWatts, "W")} | Tariff:{snap.Power.TariffRatePerKwh} {snap.Power.CurrencyCode}/kWh");
+        lines.Add($"Thermals=Peak:{MetricFormatter.FormatTemperature(snap.ThermalsAndFans.MaxSystemTemperatureC)} | Temps:{snap.ThermalsAndFans.Temperatures.Count} | Fans:{snap.ThermalsAndFans.Fans.Count}");
+
+        foreach (var d in snap.StorageDrives)
+        {
+            lines.Add(
+                $"Drive[{d.DiskIndex}]={d.Model} | SN={d.SerialNumber} | FW={d.FirmwareVersion} | Kind={d.MediaKindLabel} | " +
+                $"Src={d.SmartSource} | Health={d.HealthState} | Temp={MetricFormatter.FormatTemperature(d.TemperatureC)} | " +
+                $"POH={MetricFormatter.FormatInt(d.PowerOnHours)} | Cycles={MetricFormatter.FormatInt(d.PowerCycleCount)} | " +
+                $"Written={d.TotalDataWrittenDisplay} | Read={d.TotalDataReadDisplay} | Wear={MetricFormatter.FormatNullable(d.WearLevelUsedPercent, "%", "F0")} | " +
+                $"Rem={MetricFormatter.FormatNullable(d.HealthRemainingPercent, "%", "F0")} | Unsafe={MetricFormatter.FormatInt(d.UnsafeShutdowns)} | " +
+                $"StartStop={MetricFormatter.FormatInt(d.StartStopCount)} | LoadUnload={MetricFormatter.FormatInt(d.LoadUnloadCycleCount)} | " +
+                $"Realloc={MetricFormatter.FormatInt(d.ReallocatedSectors)} | Pending={MetricFormatter.FormatInt(d.PendingSectors)} | " +
+                $"Uncorr={MetricFormatter.FormatInt(d.UncorrectableSectors)} | MediaErr={MetricFormatter.FormatInt(d.MediaErrors)} | " +
+                $"Style={d.PartitionStyleDisplay} | Attrs={d.SmartAttributes.Count}");
+        }
+
+        foreach (var sd in snap.SensorDiagnostics)
+        {
+            lines.Add($"SensorDiag={sd.Domain}::{sd.MetricName}=[{sd.Status}] Value={sd.CurrentValue} | Reason={sd.ReasonDetail}");
+        }
+
+        // Capture first-run right-side Advanced Hardware Access panel screenshots (Dark, Light, Bengali, Small Screen) when open
+        var dashNavInitial = vm.NavigationItems.FirstOrDefault(n => n.Key == "dashboard");
+        if (dashNavInitial is not null)
+            await vm.NavigateCommand.ExecuteAsync(dashNavInitial);
+
+        await WaitForRenderAsync(win);
+        if (vm.AccessPanel.IsOpen)
+        {
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "access_panel_dark.png"));
+
+            // Light theme with access panel
+            await vm.ToggleThemeCommand.ExecuteAsync(null);
+            await WaitForRenderAsync(win);
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "access_panel_light.png"));
+            await vm.ToggleThemeCommand.ExecuteAsync(null);
+            await WaitForRenderAsync(win);
+
+            // Bengali with access panel (long Bengali text wrapping test)
+            await vm.ToggleLanguageCommand.ExecuteAsync(null);
+            await WaitForRenderAsync(win);
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "access_panel_bn.png"));
+            await vm.ToggleLanguageCommand.ExecuteAsync(null);
+            await WaitForRenderAsync(win);
+
+            // Compact / Small screen (1040x680) responsive overlay check
+            double origW = win.Width, origH = win.Height;
+            win.Width = 1040;
+            win.Height = 680;
+            win.UpdateResponsiveAccessPanelLayout();
+            await WaitForRenderAsync(win);
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "access_panel_small.png"));
+            win.Width = origW;
+            win.Height = origH;
+            win.UpdateResponsiveAccessPanelLayout();
+            await WaitForRenderAsync(win);
+
+            // In PawnIO-missing verification mode, also exercise clicking Enable Advanced Mode to verify the
+            // integrated in-app explicit user approval card in Dark, Light, and Bengali (zero driver/system changes).
+            if (simulatePawnIoMissing)
+            {
+                await vm.AccessPanel.EnableAdvancedModeCommand.ExecuteAsync(null);
+                await WaitForRenderAsync(win);
+                lines.Add($"IntegratedDriverApprovalShown={vm.AccessPanel.IsDriverSetupApprovalVisible}");
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "driver_setup_approval_dark.png"));
+
+                await vm.ToggleThemeCommand.ExecuteAsync(null);
+                await WaitForRenderAsync(win);
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "driver_setup_approval_light.png"));
+                await vm.ToggleThemeCommand.ExecuteAsync(null);
+                await WaitForRenderAsync(win);
+
+                await vm.ToggleLanguageCommand.ExecuteAsync(null);
+                await WaitForRenderAsync(win);
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "driver_setup_approval_bn.png"));
+                await vm.ToggleLanguageCommand.ExecuteAsync(null);
+                await WaitForRenderAsync(win);
+
+                vm.AccessPanel.CancelPawnIoSetupCommand.Execute(null);
+                await WaitForRenderAsync(win);
+                lines.Add($"IntegratedDriverApprovalAfterCancel={vm.AccessPanel.IsDriverSetupApprovalVisible}");
+            }
+
+            // Exercise Learn More toggle & Continue in Standard Mode dismissal
+            vm.AccessPanel.ToggleLearnMoreCommand.Execute(null);
+            lines.Add($"AccessPanelLearnMoreExpanded={vm.AccessPanel.IsLearnMoreExpanded}");
+            await vm.AccessPanel.ContinueInStandardModeCommand.ExecuteAsync(null);
+            await WaitForRenderAsync(win);
+            lines.Add($"AccessPanelAfterContinueStandard={vm.AccessPanel.IsOpen}");
+        }
+
+        // Exercise ALL navigation views in live WPF dispatcher and capture screenshots when requested
+        foreach (var item in vm.NavigationItems)
+        {
+            await vm.NavigateCommand.ExecuteAsync(item);
+            if (item.Target is SensorDiagnosticsViewModel diagVm && !string.IsNullOrWhiteSpace(screenshotDir))
+            {
+                await diagVm.TestSmartCtlCommand.ExecuteAsync(null);
+            }
+            await WaitForRenderAsync(win);
+            lines.Add($"ViewOK={item.Key}:{item.Label}");
+
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+                CaptureWindowPng(win, Path.Combine(screenshotDir, $"{item.Key}.png"));
+
+            // Read-only UI verification of SMART unhealthy-drive benchmark guard (NEVER runs any benchmark or disk I/O)
+            if (item.Target is BenchmarkViewModel benchVm)
+            {
+                string initialDrive = benchVm.SelectedDriveRoot;
+                lines.Add($"BenchmarkDefaultDrive={initialDrive} | DefaultBlocked={benchVm.IsTargetDriveBlocked} | CanStart={benchVm.CanStartBenchmark}");
+
+                var unhealthyDrive = snap.StorageDrives.FirstOrDefault(d =>
+                    d.HealthState is HealthState.Critical or HealthState.Warning ||
+                    d.PendingSectors > 0 || d.UncorrectableSectors > 0 || d.MediaErrors > 0);
+                var unhealthyLetter = unhealthyDrive?.PartitionLayout?.Partitions
+                    .Select(p => p.DriveLetter)
+                    .FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
+
+                if (!string.IsNullOrWhiteSpace(unhealthyLetter))
+                {
+                    string normalizedRoot = unhealthyLetter.TrimEnd('\\') + "\\";
+                    var matchRoot = benchVm.AvailableDrives.FirstOrDefault(r =>
+                        r.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrWhiteSpace(matchRoot))
+                    {
+                        benchVm.SelectedDriveRoot = matchRoot;
+                        await WaitForRenderAsync(win);
+                        lines.Add($"BenchmarkUnhealthyDriveCheck={matchRoot} | Blocked={benchVm.IsTargetDriveBlocked} | CanStart={benchVm.CanStartBenchmark} | Banner={benchVm.SafetyWarningBanner}");
+                        if (!string.IsNullOrWhiteSpace(screenshotDir))
+                            CaptureWindowPng(win, Path.Combine(screenshotDir, "benchmark_blocked.png"));
+                        benchVm.SelectedDriveRoot = initialDrive;
+                        await WaitForRenderAsync(win);
+                    }
+                }
+            }
+        }
+
+        // Capture Dashboard and About (Developer Profile) in Light theme and return to Dark theme
+        var dashNav = vm.NavigationItems.FirstOrDefault(n => n.Key == "dashboard");
+        if (dashNav is not null)
+            await vm.NavigateCommand.ExecuteAsync(dashNav);
+
+        await vm.ToggleThemeCommand.ExecuteAsync(null);
+        await WaitForRenderAsync(win);
+        lines.Add($"ThemeAfterToggle1={vm.ThemeButtonLabel}");
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+            CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_light.png"));
+
+        var aboutNav = vm.NavigationItems.FirstOrDefault(n => n.Key == "about");
+        if (aboutNav is not null)
+        {
+            await vm.NavigateCommand.ExecuteAsync(aboutNav);
+            await WaitForRenderAsync(win);
+            if (!string.IsNullOrWhiteSpace(screenshotDir))
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "about_light.png"));
+        }
+
+        if (dashNav is not null)
+            await vm.NavigateCommand.ExecuteAsync(dashNav);
+
+        await vm.ToggleThemeCommand.ExecuteAsync(null);
+        await WaitForRenderAsync(win);
+        lines.Add($"ThemeAfterToggle2={vm.ThemeButtonLabel}");
+
+        // Exercise runtime English -> Bengali (বাংলা) localization switch across key views & capture screenshots, then restore English
+        await vm.ToggleLanguageCommand.ExecuteAsync(null);
+        await WaitForRenderAsync(win);
+        lines.Add($"LanguageAfterToggle1={vm.LanguageButtonLabel} | Title={vm.CurrentPageTitle}");
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+            CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_bn.png"));
+
+        foreach (var bnKey in new[] { "benchmark", "settings", "about" })
+        {
+            var navItem = vm.NavigationItems.FirstOrDefault(n => n.Key == bnKey);
+            if (navItem is not null)
+            {
+                await vm.NavigateCommand.ExecuteAsync(navItem);
+                await WaitForRenderAsync(win);
+                lines.Add($"ViewBN={bnKey}:{navItem.Label} | Title={vm.CurrentPageTitle}");
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, $"{bnKey}_bn.png"));
+            }
+        }
+
+        if (dashNav is not null)
+            await vm.NavigateCommand.ExecuteAsync(dashNav);
+
+        await vm.ToggleLanguageCommand.ExecuteAsync(null);
+        await WaitForRenderAsync(win);
+        lines.Add($"LanguageAfterToggle2={vm.LanguageButtonLabel} | Title={vm.CurrentPageTitle}");
+
+        // Exercise Pause / Resume / Refresh buttons
+        vm.TogglePauseCommand.Execute(null);
+        vm.TogglePauseCommand.Execute(null);
+        await vm.RefreshNowCommand.ExecuteAsync(null);
+
+        using var proc = Process.GetCurrentProcess();
+        proc.Refresh();
+        lines.Add($"WorkingSetMB={proc.WorkingSet64 / (1024.0 * 1024.0):F1}");
+        lines.Add($"PrivateMemMB={proc.PrivateMemorySize64 / (1024.0 * 1024.0):F1}");
+        lines.Add($"ManagedHeapMB={GC.GetTotalMemory(false) / (1024.0 * 1024.0):F1}");
+        lines.Add($"GCCounts=Gen0:{GC.CollectionCount(0)},Gen1:{GC.CollectionCount(1)},Gen2:{GC.CollectionCount(2)}");
+        lines.Add($"TotalCpuSec={proc.TotalProcessorTime.TotalSeconds:F2}");
+        lines.Add($"UnhandledErrors={errors.Count}");
+        foreach (var err in errors)
+            lines.Add($"ERROR: {err}");
+
+        var report = string.Join(Environment.NewLine, lines);
+        WriteSelfCheckLog(report);
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+            File.WriteAllText(Path.Combine(screenshotDir, "validation_summary.txt"), report);
+    }
+
+    private static async Task WaitForRenderAsync(MainWindow win)
+    {
+        win.SnapEntranceAnimationToEnd();
+        win.UpdateLayout();
+        await win.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+        await win.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+        await Task.Delay(140);
+        win.SnapEntranceAnimationToEnd();
+        win.UpdateLayout();
+    }
+
+    private static void CaptureWindowPng(Window win, string filePath)
+    {
+        try
+        {
+            win.UpdateLayout();
+            var dpi = VisualTreeHelper.GetDpi(win);
+            int pixelW = Math.Max(1, (int)Math.Round(win.ActualWidth * dpi.DpiScaleX));
+            int pixelH = Math.Max(1, (int)Math.Round(win.ActualHeight * dpi.DpiScaleY));
+            var rtb = new RenderTargetBitmap(pixelW, pixelH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            rtb.Render(win);
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(rtb));
+            using var fs = File.Create(filePath);
+            encoder.Save(fs);
+        }
+        catch
+        {
+            // Ignore transient screenshot error
+        }
+    }
+
+    private static string ResolveLogDirectory()
+    {
+        string portableMarker = Path.Combine(AppContext.BaseDirectory, "portable.mode");
+        string dir = File.Exists(portableMarker)
+            ? Path.Combine(AppContext.BaseDirectory, "data")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SystemPulsePro");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static void TryWriteErrorLog(string content)
+    {
+        try
+        {
+            var path = Path.Combine(ResolveLogDirectory(), "error.log");
+            File.AppendAllText(path, $"[{DateTime.UtcNow:O}]{Environment.NewLine}{content}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch { }
+    }
+
+    private static void WriteSelfCheckLog(string content)
+    {
+        try
+        {
+            var path = Path.Combine(ResolveLogDirectory(), "selfcheck.log");
+            File.WriteAllText(path, content);
+        }
+        catch { }
+    }
+
+    private static async Task WaitForProcessExitAsync(int pid, TimeSpan timeout)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            using var cts = new CancellationTokenSource(timeout);
+            await proc.WaitForExitAsync(cts.Token);
+        }
+        catch
+        {
+            // Parent process already exited or inaccessible
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try
+        {
+            _serviceProvider?.GetService<TelemetryCoordinator>()?.Dispose();
+            _serviceProvider?.Dispose();
+        }
+        catch { }
+
+        try
+        {
+            _singleInstanceMutex?.ReleaseMutex();
+            _singleInstanceMutex?.Dispose();
+            _singleInstanceMutex = null;
+        }
+        catch { }
+
+        base.OnExit(e);
+    }
+}

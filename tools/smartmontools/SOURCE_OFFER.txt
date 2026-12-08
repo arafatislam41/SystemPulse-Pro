@@ -1,0 +1,49 @@
+Smartmontools 7.5 — GPLv2 Redistribution & Written Source Code Offer
+====================================================================
+
+This directory contains the unmodified official 64-bit Windows build of
+smartctl.exe and its accompanying drive database (drivedb.h) from the
+official Smartmontools 7.5 release (SVN revision 5714, released 2025-04-30).
+
+License (GPLv2 — NOT MIT)
+-------------------------
+Smartmontools is free software licensed under the GNU General Public License,
+Version 2 (GPLv2). The full verbatim text of the GPLv2 license is provided in
+COPYING.txt alongside AUTHORS.txt, README.txt, and NEWS.txt in this directory.
+The MIT license governing SystemPulse Pro's own source code does NOT apply to
+Smartmontools.
+
+SystemPulse Pro Separation Notice
+---------------------------------
+SystemPulse Pro invokes smartctl.exe exclusively as an independent, separate
+command-line executable via standard process execution and parses its JSON
+standard output. SystemPulse Pro does not link against, embed, or modify any
+Smartmontools source code or object libraries.
+
+Corresponding Source Code Availability (GPLv2 Section 3)
+--------------------------------------------------------
+The complete corresponding machine-readable source code for this exact
+Smartmontools 7.5 release is publicly available directly from the official
+Smartmontools project:
+
+  Official Release Source Tarball:
+    https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/smartmontools-7.5.tar.gz
+
+  Official Release Page & Checksums:
+    https://github.com/smartmontools/smartmontools/releases/tag/RELEASE_7_5
+
+  Official Project Website & Source Repository:
+    https://www.smartmontools.org/
+    https://github.com/smartmontools/smartmontools
+
+  Upstream Windows Installer Archive (source of this unmodified binary):
+    smartmontools-7.5.win32-setup.exe (MD5: bb1e199ad6a3db3e1c27ae54b835cbd5)
+
+Written Offer (Valid for Three Years)
+-------------------------------------
+In accordance with Section 3(b) of the GNU General Public License v2.0,
+Md. Arafat Islam (iamarafatislam41@gmail.com) offers to provide the complete
+corresponding machine-readable source code for Smartmontools 7.5 to any third
+party upon request for at least three years following distribution of this
+binary, at no charge beyond any physical media/distribution cost if requested
+offline.

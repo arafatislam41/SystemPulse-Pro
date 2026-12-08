@@ -1,0 +1,123 @@
+SystemPulse Pro — Third-Party Software Notices, Licenses & Redistribution Policy
+================================================================================
+
+OWNERSHIP & LICENSE SEPARATION
+------------------------------
+The original source code authored for SystemPulse Pro (`src/`, `installer/`,
+`tests/`) is copyright (c) 2026 Md. Arafat Islam and licensed under the MIT
+License (see `LICENSE`).
+
+NOT ALL BUNDLED OR INTEROPERATING COMPONENTS ARE MIT LICENSED. Every third-party
+library, bundled CLI tool, and optional external driver below remains the
+property of its respective authors and is governed exclusively by its own
+license terms.
+
+All components operate 100% offline during normal monitoring with zero telemetry.
+
+-------------------------------------------------------------------------------
+1. MANAGED & RUNTIME DEPENDENCIES (NuGet / .NET)
+-------------------------------------------------------------------------------
+
+1. .NET 10 Runtime, WPF Desktop Framework & System Libraries (Microsoft Corporation)
+   Packages: Microsoft.NETCore.App, Microsoft.WindowsDesktop.App,
+             Microsoft.Extensions.DependencyInjection (10.0.15),
+             Microsoft.Extensions.DependencyInjection.Abstractions (10.0.15),
+             System.Management (10.0.15), System.CodeDom (10.0.15),
+             System.IO.Ports (10.0.3), System.IO.FileSystem.AccessControl (5.0.0)
+   License: MIT License
+   Source: https://github.com/dotnet/runtime | https://github.com/dotnet/wpf
+
+2. LibreHardwareMonitorLib (v0.9.6)
+   License: Mozilla Public License 2.0 (MPL-2.0) — NOT MIT
+   Source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+   Redistribution Notes:
+   - MPL-2.0 is a file-level copyleft license. SystemPulse Pro consumes
+     LibreHardwareMonitorLib unmodified via NuGet without modifying MPL-2.0 files.
+   - Uses the modern Microsoft-signed PawnIO architecture instead of legacy
+     vulnerable WinRing0 (CVE-2020-14979).
+
+3. CommunityToolkit.Mvvm (v8.4.2) — .NET Foundation / Microsoft
+   License: MIT License
+   Source: https://github.com/CommunityToolkit/dotnet
+
+4. Microsoft.Data.Sqlite (v10.0.15) & SQLitePCLRaw (v2.1.13) / SQLite
+   Packages: Microsoft.Data.Sqlite, Microsoft.Data.Sqlite.Core (MIT),
+             SQLitePCLRaw.bundle_e_sqlite3, SQLitePCLRaw.core,
+             SQLitePCLRaw.lib.e_sqlite3, SQLitePCLRaw.provider.e_sqlite3 (Apache-2.0),
+             SQLite native library (Public Domain)
+   Source: https://github.com/dotnet/efcore | https://github.com/ericsink/SQLitePCL.raw | https://www.sqlite.org
+
+5. HidSharp (v2.6.4, transitive dependency of LibreHardwareMonitorLib)
+   License: Apache License 2.0
+   Source: https://www.zer7.com/software/hidsharp
+
+6. DiskInfoToolkit (v1.1.2, transitive dependency of LibreHardwareMonitorLib)
+   License: MIT License
+   Source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+
+7. BlackSharp.Core (v1.0.7, transitive dependency of LibreHardwareMonitorLib)
+   License: MIT License
+   Source: https://github.com/BlackyPaw/BlackSharp
+
+8. RAMSPDToolkit-NDD (v1.4.2, transitive dependency of LibreHardwareMonitorLib)
+   License: MIT License
+   Source: https://github.com/BlackyPaw/RAMSPDToolkit
+
+9. Mono.Posix.NETStandard (v1.0.0, transitive dependency of LibreHardwareMonitorLib)
+   License: MIT License
+   Source: https://github.com/mono/mono
+
+10. xUnit (v2.9.3, Development & CI Test Suite Only — NOT distributed in release binaries)
+    License: Apache License 2.0
+    Source: https://github.com/xunit/xunit
+
+-------------------------------------------------------------------------------
+2. BUNDLED STANDALONE COMPANION CLI TOOL (GPLv2 — NOT MIT; Unmodified Process)
+-------------------------------------------------------------------------------
+
+11. Smartmontools (`smartctl.exe` v7.5, SVN r5714 — `tools\smartmontools\`)
+    License: GNU General Public License, Version 2.0 (GPLv2) — NOT MIT
+    Official Source Archive:
+      https://github.com/smartmontools/smartmontools/releases/download/RELEASE_7_5/smartmontools-7.5.tar.gz
+    Official Release Page:
+      https://github.com/smartmontools/smartmontools/releases/tag/RELEASE_7_5
+    Integration & GPLv2 Redistribution Compliance:
+    - Bundled strictly as an unmodified official standalone CLI executable in
+      `tools\smartmontools\` alongside verbatim `COPYING.txt` (GPLv2 text),
+      `AUTHORS.txt`, `README.txt`, `NEWS.txt`, `drivedb.h`, and `SOURCE_OFFER.txt`.
+    - Invoked exclusively out-of-process via standard CLI execution (JSON stdout);
+      never statically or dynamically linked into SystemPulse Pro binaries.
+    - Corresponding source code is available directly from the official release
+      tarball above or upon written request to Md. Arafat Islam
+      (iamarafatislam41@gmail.com) for at least three years following binary
+      distribution in accordance with GPLv2 Section 3.
+    - Anyone redistributing binaries that include `tools\smartmontools\smartctl.exe`
+      must preserve `COPYING.txt`, `AUTHORS.txt`, `SOURCE_OFFER.txt`, and satisfy
+      GPLv2 source-distribution obligations.
+
+-------------------------------------------------------------------------------
+3. OPTIONAL EXTERNAL TOOLS & KERNEL DRIVERS (NOT BUNDLED IN REPO OR INSTALLERS)
+-------------------------------------------------------------------------------
+
+12. PawnIO Signed Kernel Driver (v2.2.0, by namazso)
+    License: Precompiled Microsoft-signed binary is Freeware (NOT MIT);
+             Driver source code is GPLv2.
+    Source & Official Releases:
+      https://github.com/namazso/PawnIO.Setup/releases
+      https://github.com/namazso/PawnIO
+    Redistribution Restriction & Integration Policy:
+    - PawnIO binaries are NOT bundled in this Git repository, Portable ZIP, or
+      Windows Installer.
+    - Installed ONLY after explicit informed user approval via SystemPulse Pro's
+      integrated setup flow (downloading the official release directly from GitHub,
+      verifying SHA-256 and Windows Authenticode signature, and executing via
+      standard Windows UAC in an Administrator-locked staging directory).
+    - Keeps Secure Boot, HVCI Memory Integrity, Driver Signature Enforcement,
+      UAC, and Windows Defender fully enabled.
+
+13. Microsoft DiskSpd (`diskspd.exe`, Optional External)
+    License: MIT License
+    Source: https://github.com/microsoft/diskspd
+    Integration: NOT bundled; optional external CLI invoked against isolated
+    temporary scratch files when configured by the user. SystemPulse Pro uses
+    its built-in safe Async Direct I/O fallback engine when absent.

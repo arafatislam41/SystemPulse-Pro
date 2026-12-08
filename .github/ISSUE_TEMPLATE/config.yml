@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Reporting (Private Email)
+    url: mailto:iamarafatislam41@gmail.com?subject=SystemPulse%20Pro%20Security%20Report
+    about: Please report security vulnerabilities privately rather than opening a public GitHub issue (see SECURITY.md).

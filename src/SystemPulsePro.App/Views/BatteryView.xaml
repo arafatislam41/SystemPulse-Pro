@@ -1,0 +1,88 @@
+<UserControl x:Class="SystemPulsePro.App.Views.BatteryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:SystemPulsePro.App.Controls">
+    <StackPanel>
+        <!-- No Battery Graceful Desktop Notice -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14"
+                Visibility="{Binding HasBattery, Converter={StaticResource InverseBoolToVis}}">
+            <StackPanel>
+                <TextBlock Text="{Binding BatteryName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock Text="{Binding StatusText}" FontSize="14" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,4,0,8"/>
+                <TextBlock Text="{Binding Notes}" Style="{StaticResource MutedCaptionText}"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Active Battery Telemetry -->
+        <StackPanel Visibility="{Binding HasBattery, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <controls:RadialGaugeControl Grid.Column="0" Width="126" Height="126"
+                                                 Value="{Binding ChargeNumeric}" Minimum="0" Maximum="100"
+                                                 Unit="%" Label="CHARGE" ValueFormat="F0"/>
+
+                    <controls:RadialGaugeControl Grid.Column="1" Width="126" Height="126"
+                                                 Value="{Binding HealthNumeric}" Minimum="0" Maximum="100"
+                                                 Unit="%" Label="HEALTH" ValueFormat="F1"
+                                                 AccentBrush="{Binding BatteryState, Converter={StaticResource HealthBrushConverter}}"/>
+
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <TextBlock Text="{Binding BatteryName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{Binding ManufacturerAndChem}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,10"/>
+                        <UniformGrid Columns="3" Margin="-4,0">
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="STATUS" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding StatusText}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="WEAR LEVEL" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding WearDisplay}" Style="{StaticResource MonoDataText}" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="EST. RUNTIME" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding RuntimeDisplay}" Style="{StaticResource MonoDataText}" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <UniformGrid Columns="3" Margin="-6,0">
+                <Border Style="{StaticResource PulseCard}" Margin="6">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Battery.Capacity}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,8"/>
+                        <TextBlock Text="{Binding DesignCapacityDisplay, StringFormat='Design: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                        <TextBlock Text="{Binding FullCapacityDisplay, StringFormat='Full Charge: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                        <TextBlock Text="{Binding RemainingCapacityDisplay, StringFormat='Remaining: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource PulseCard}" Margin="6">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Battery.Electrical}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,8"/>
+                        <TextBlock Text="{Binding VoltageDisplay, StringFormat='Voltage: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                        <TextBlock Text="{Binding RateDisplay, StringFormat='Rate: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource PulseCard}" Margin="6">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Battery.Longevity}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,8"/>
+                        <TextBlock Text="{Binding CycleCountDisplay, StringFormat='Cycles: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                        <TextBlock Text="{Binding TemperatureDisplay, StringFormat='Battery Temp: {0}'}" Style="{StaticResource MonoDataText}" Margin="0,2"/>
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

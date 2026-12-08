@@ -1,0 +1,83 @@
+name: Bug Report
+description: Report a bug, UI issue, or sensor compatibility problem in SystemPulse Pro
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thank you for reporting an issue! Please **redact** drive serial numbers, computer hostnames,
+        MAC addresses, and personal file paths before posting logs or screenshots. (SystemPulse Pro's
+        built-in report exporter enables Privacy Redaction by default.)
+
+  - type: input
+    id: version
+    attributes:
+      label: SystemPulse Pro Version
+      description: Version shown in About & Licensing or the splash screen.
+      placeholder: "e.g., v1.1.2-beta (Installer or Portable ZIP)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: access_mode
+    attributes:
+      label: Access Mode & Driver State
+      options:
+        - Standard Mode (Non-Administrator)
+        - Advanced Mode Active (Administrator + PawnIO)
+        - Optional Driver Missing
+        - Partial Hardware Access
+        - Driver Blocked or Unavailable
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Operating System & Hardware Summary
+      description: OS version/build, CPU, GPU, motherboard, and storage type (do NOT include serial numbers).
+      placeholder: "e.g., Windows 11 24H2 x64 · Intel Core i5-12400 · RTX 3060 · NVMe SSD"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Clear description of the bug or unexpected sensor behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Launch SystemPulse Pro in ...
+        2. Navigate to ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted Diagnostic / Compatibility Report (Optional)
+      description: Paste relevant lines from Export Compatibility Report or Sensor Diagnostics (with Privacy Redaction ON).
+      render: text
+
+  - type: checkboxes
+    id: privacy_confirm
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I have removed private hostnames, drive serial numbers, and personal user paths from my report.
+          required: true

@@ -1,0 +1,80 @@
+name: Windows Build & Test CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (Windows x64, Standard User)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore solution dependencies
+        run: dotnet restore SystemPulsePro.sln
+
+      - name: Build Debug configuration
+        run: dotnet build SystemPulsePro.sln -c Debug --no-restore
+
+      - name: Build Release configuration
+        run: dotnet build SystemPulsePro.sln -c Release --no-restore
+
+      - name: Build Setup Installer project (Release)
+        run: dotnet build installer/SystemPulsePro.Setup/SystemPulsePro.Setup.csproj -c Release
+
+      - name: Run CI-safe unit, regression & simulated-hardware tests
+        # Explicitly excludes Category=PhysicalHardware so CI requires zero physical sensors,
+        # zero Administrator privileges, and zero kernel drivers.
+        run: >
+          dotnet test SystemPulsePro.sln
+          -c Release
+          --no-build
+          --filter "Category!=PhysicalHardware"
+          --verbosity normal
+          --logger "trx;LogFileName=ci-test-results.trx"
+
+      - name: Verify English & Bengali XAML localization key parity
+        shell: pwsh
+        run: |
+          $xamlKeys = Get-ChildItem -Path "src/SystemPulsePro.App" -Recurse -Filter "*.xaml" |
+            Select-String -Pattern 'Loc\.([A-Za-z0-9_.]+)' -AllMatches |
+            ForEach-Object { $_.Matches } |
+            ForEach-Object { $_.Groups[1].Value } |
+            Sort-Object -Unique
+          $catalog = Get-Content "src/SystemPulsePro.Core/Localization/LocalizationCatalog.cs" -Raw
+          $missing = @()
+          foreach ($k in $xamlKeys) {
+            $escaped = [regex]::Escape("`"$k`"")
+            $count = ([regex]::Matches($catalog, "\[$escaped\]")).Count
+            if ($count -lt 2) { $missing += "$k ($count)" }
+          }
+          Write-Host "Verified $($xamlKeys.Count) XAML localization keys (missing/unpaired: $($missing.Count))."
+          if ($missing.Count -gt 0) {
+            throw "Missing or unpaired localization keys: $($missing -join ', ')"
+          }
+
+      - name: Audit NuGet dependencies for known vulnerabilities
+        shell: pwsh
+        run: |
+          $out = dotnet list SystemPulsePro.sln package --vulnerable --include-transitive 2>&1
+          $out | ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) {
+            throw "NuGet vulnerability audit command failed with exit code $LASTEXITCODE."
+          }
+          if (($out -join "`n") -match '>\s+\S+\s+\S+\s+(Critical|High|Moderate|Low)\s+http') {
+            throw "Vulnerable NuGet package detected!"
+          }

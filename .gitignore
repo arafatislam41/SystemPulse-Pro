@@ -1,0 +1,45 @@
+# Build outputs & caches
+bin/
+obj/
+.vs/
+publish/
+TestResults/
+.dotnet/
+installer/*/Payload/
+*.user
+*.suo
+*.tmp
+*.bak
+*.cache
+*.pdb
+
+# Local release archives & build artifacts (published via GitHub Releases, preserved locally)
+dist/
+
+# Private telemetry databases, user settings, portable state & logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+settings.json
+portable.mode
+data/
+
+# Personal developer audit logs & unredacted raw screenshot/hardware capture folders
+# (Curated privacy-audited public screenshots live in docs/images/)
+AUDIT_REPORT.md
+DEVELOPMENT_PROGRESS.md
+docs/screenshots/
+validation_summary.txt
+reference_crosscheck.txt
+
+# Secrets, signing keys & credentials
+.env
+.env.*
+*.pfx
+*.p12
+*.snk
+*.key
+*.pem
+*.secrets
+credentials*

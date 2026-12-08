@@ -1,0 +1,277 @@
+using System.Collections.ObjectModel;
+using System.Windows.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using SystemPulsePro.App.Controls;
+using SystemPulsePro.App.Services;
+using SystemPulsePro.Core.Models;
+
+namespace SystemPulsePro.App.ViewModels;
+
+public sealed partial class DashboardViewModel : ModuleViewModelBase
+{
+    private readonly LocalizationService _localization;
+
+    public override string ModuleKey => "dashboard";
+    public override string Title => _localization.Get("Dashboard.Title");
+    public override string Subtitle => _localization.Get("Dashboard.Subtitle");
+
+    public DashboardViewModel(LocalizationService localization)
+    {
+        _localization = localization;
+        _localization.LanguageChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(Title));
+            OnPropertyChanged(nameof(Subtitle));
+        };
+    }
+
+    [ObservableProperty] private double? _healthScore;
+    [ObservableProperty] private HealthState _overallHealthState = HealthState.Unknown;
+    [ObservableProperty] private string _healthHeadline = "Collecting live hardware telemetry...";
+
+    // CPU KPI
+    [ObservableProperty] private string _cpuName = "Detecting processor...";
+    [ObservableProperty] private string _cpuLoadDisplay = "N/A";
+    [ObservableProperty] private string _cpuTempDisplay = "N/A";
+    [ObservableProperty] private string _cpuPowerDisplay = "N/A";
+    [ObservableProperty] private HealthState _cpuState = HealthState.Unknown;
+    [ObservableProperty] private IReadOnlyList<double?> _cpuSparkline = [];
+
+    // GPU KPI
+    [ObservableProperty] private string _gpuName = "Detecting GPU...";
+    [ObservableProperty] private string _gpuLoadDisplay = "N/A";
+    [ObservableProperty] private string _gpuTempDisplay = "N/A";
+    [ObservableProperty] private string _gpuVramDisplay = "N/A";
+    [ObservableProperty] private HealthState _gpuState = HealthState.Unknown;
+    [ObservableProperty] private IReadOnlyList<double?> _gpuSparkline = [];
+
+    // RAM KPI
+    [ObservableProperty] private string _ramUsageDisplay = "N/A";
+    [ObservableProperty] private string _ramDetailDisplay = "N/A";
+    [ObservableProperty] private HealthState _ramState = HealthState.Unknown;
+    [ObservableProperty] private IReadOnlyList<double?> _ramSparkline = [];
+
+    // Storage KPI
+    [ObservableProperty] private string _storageSummaryDisplay = "N/A";
+    [ObservableProperty] private string _storageTempDisplay = "N/A";
+    [ObservableProperty] private HealthState _storageState = HealthState.Unknown;
+
+    // Power KPI
+    [ObservableProperty] private string _powerDisplay = "N/A";
+    [ObservableProperty] private DataProvenance _powerProvenance = DataProvenance.Unavailable;
+    [ObservableProperty] private string _powerProvenanceLabel = "UNAVAILABLE";
+    [ObservableProperty] private string _powerSubtext = "Waiting for telemetry...";
+    [ObservableProperty] private string _powerSessionEnergyDisplay = "Session: 0.00 Wh";
+    [ObservableProperty] private IReadOnlyList<double?> _powerSparkline = [];
+
+    // Access Mode
+    [ObservableProperty] private HardwareAccessMode _activeAccessMode = HardwareAccessMode.Standard;
+    [ObservableProperty] private string _accessModeLabel = "STANDARD MODE";
+
+    // Thermal & Battery KPIs
+    [ObservableProperty] private string _maxTempDisplay = "N/A";
+    [ObservableProperty] private string _fanCountDisplay = "N/A";
+    [ObservableProperty] private HealthState _thermalState = HealthState.Unknown;
+    [ObservableProperty] private string _batterySummaryDisplay = "N/A";
+    [ObservableProperty] private string _batterySubtext = "Checking power source...";
+    [ObservableProperty] private HealthState _batteryState = HealthState.Unknown;
+
+    // Live Multi-Metric Chart
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _utilizationSeries = [];
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _thermalSeries = [];
+    [ObservableProperty] private IReadOnlyList<DateTime> _chartTimestamps = [];
+
+    // Diagnostics & System status
+    [ObservableProperty] private string _uptimeDisplay = "0d 00:00:00";
+    [ObservableProperty] private string _backendStatus = "Initializing...";
+    [ObservableProperty] private int _activeSensorCount;
+    [ObservableProperty] private bool _hasDiagnostics;
+    [ObservableProperty] private bool _hasMissingSensorHints;
+    [ObservableProperty] private bool _hasUnavailableSensorNotices;
+
+    // Computer Age & Usage History
+    [ObservableProperty] private string _estimatedAgeDisplay = "N/A";
+    [ObservableProperty] private AgeConfidenceLevel _ageConfidence = AgeConfidenceLevel.Unavailable;
+    [ObservableProperty] private string _ageConfidenceLabel = "UNAVAILABLE";
+    [ObservableProperty] private string _ageEvidenceSummary = "Collecting hardware and OS timeline artifacts...";
+    [ObservableProperty] private string _ageCaveatDisclaimer = string.Empty;
+    [ObservableProperty] private string _firmwareBootModeDisplay = "Unknown";
+    [ObservableProperty] private string _biosReleaseDateDisplay = "N/A";
+    [ObservableProperty] private string _windowsInstallDateDisplay = "N/A";
+    [ObservableProperty] private string _lastBootTimeDisplay = "N/A";
+    [ObservableProperty] private string _bootHistorySummary = "N/A";
+
+    public ObservableCollection<HealthDiagnosticItem> Diagnostics { get; } = [];
+    public ObservableCollection<string> MissingSensorHints { get; } = [];
+    public ObservableCollection<SensorDiagnosticEntry> UnavailableSensorNotices { get; } = [];
+    public ObservableCollection<StorageDriveInfo> DriveOverview { get; } = [];
+
+    protected override void OnSnapshotUpdated(HardwareSnapshot s, LiveTelemetryRingBuffer buffer, AppSettings settings)
+    {
+        HealthScore = s.Health.OverallScore;
+        OverallHealthState = s.Health.OverallState;
+        HealthHeadline = s.Health.Headline;
+
+        // CPU
+        CpuName = s.Cpu.Name;
+        CpuLoadDisplay = FormatVal(s.Cpu.TotalLoadPercent, "%");
+        CpuTempDisplay = FormatTemp(s.Cpu.PackageTemperatureC);
+        CpuPowerDisplay = s.Cpu.PackagePowerWatts.HasValue ? $"{s.Cpu.PackagePowerWatts:F1} W" : "N/A";
+        CpuState = s.Health.CpuState;
+        CpuSparkline = buffer.CpuLoad;
+
+        // GPU
+        var primaryGpu = s.Gpus.FirstOrDefault();
+        if (primaryGpu is not null)
+        {
+            GpuName = primaryGpu.Name;
+            GpuLoadDisplay = FormatVal(primaryGpu.CoreLoadPercent, "%");
+            GpuTempDisplay = FormatTemp(primaryGpu.TemperatureC);
+            GpuVramDisplay = primaryGpu.VramUsedMb.HasValue && primaryGpu.VramTotalMb.HasValue
+                ? $"{primaryGpu.VramUsedMb / 1024.0:F1} / {primaryGpu.VramTotalMb / 1024.0:F1} GB"
+                : (primaryGpu.VramTotalMb.HasValue ? $"{primaryGpu.VramTotalMb / 1024.0:F1} GB VRAM" : "N/A");
+        }
+        else
+        {
+            GpuName = "No GPU telemetry";
+            GpuLoadDisplay = "N/A";
+            GpuTempDisplay = "N/A";
+            GpuVramDisplay = "N/A";
+        }
+        GpuState = s.Health.GpuState;
+        GpuSparkline = buffer.GpuLoad;
+
+        // RAM
+        RamUsageDisplay = s.Ram.TotalPhysicalGb > 0 ? $"{s.Ram.UsagePercent:F1} %" : "N/A";
+        RamDetailDisplay = s.Ram.TotalPhysicalGb > 0
+            ? $"{s.Ram.UsedPhysicalGb:F1} / {s.Ram.TotalPhysicalGb:F1} GB used"
+            : "N/A";
+        RamState = s.Health.MemoryState;
+        RamSparkline = buffer.RamUsage;
+
+        // Storage
+        int ssdCount = s.StorageDrives.Count(d => d.MediaKind is StorageMediaKind.NvmeSsd or StorageMediaKind.SataSsd);
+        int hddCount = s.StorageDrives.Count(d => d.MediaKind == StorageMediaKind.Hdd);
+        StorageSummaryDisplay = s.StorageDrives.Count > 0
+            ? $"{s.StorageDrives.Count} Drive(s) · {ssdCount} SSD / {hddCount} HDD"
+            : "No drives detected";
+        var maxDiskTemp = s.StorageDrives.Where(d => d.TemperatureC.HasValue).Select(d => d.TemperatureC!.Value).DefaultIfEmpty().Max();
+        StorageTempDisplay = s.StorageDrives.Any(d => d.TemperatureC.HasValue) ? $"Peak: {FormatTemp(maxDiskTemp)}" : "Temp: N/A";
+        StorageState = s.Health.StorageState;
+
+        // Power (strict separation of Wall/PSU vs Measured Components vs Estimated System)
+        var watts = s.Power.WallPowerWatts ?? s.Power.EstimatedSystemWatts ?? s.Power.MeasuredComponentSumWatts;
+        PowerDisplay = FormatVal(watts, "W");
+        PowerProvenance = s.Power.WallPowerWatts.HasValue
+            ? DataProvenance.Measured
+            : s.Power.EstimatedSystemWatts.HasValue
+                ? DataProvenance.Estimated
+                : s.Power.MeasuredComponentSumWatts.HasValue
+                    ? DataProvenance.Measured
+                    : DataProvenance.Unavailable;
+        PowerProvenanceLabel = s.Power.WallPowerWatts.HasValue
+            ? "WALL MEASURED"
+            : s.Power.EstimatedSystemWatts.HasValue
+                ? "ESTIMATED"
+                : s.Power.MeasuredComponentSumWatts.HasValue
+                    ? "COMPONENT ONLY"
+                    : "UNAVAILABLE";
+        PowerSubtext = s.Power.WallPowerWatts.HasValue
+            ? "Direct PSU / Battery DC draw"
+            : s.Power.EstimatedSystemWatts.HasValue
+                ? $"Measured rails: {s.Power.MeasuredComponentSumWatts:F1} W · Wall N/A"
+                : s.Power.MeasuredComponentSumWatts.HasValue
+                    ? s.Power.MeasuredComponentSummary
+                    : (s.Power.ActivePowerPlan ?? "Power telemetry unavailable");
+        PowerSessionEnergyDisplay = s.Power.ActiveSessionWh > 0
+            ? $"Session: {s.Power.ActiveSessionWh:F2} Wh ({s.Power.CurrencySymbol}{s.Power.EstimatedSessionCost:F2})"
+            : "Measured rails never mixed as estimates";
+        PowerSparkline = buffer.PowerWatts;
+
+        ActiveAccessMode = s.ActiveAccessMode;
+        AccessModeLabel = s.ActiveAccessMode == HardwareAccessMode.Advanced
+            ? "ADVANCED MODE"
+            : "STANDARD MODE";
+
+        // Thermals & Fans
+        MaxTempDisplay = FormatTemp(s.ThermalsAndFans.MaxSystemTemperatureC);
+        FanCountDisplay = s.ThermalsAndFans.Fans.Count > 0
+            ? $"{s.ThermalsAndFans.ActiveFanCount} active / {s.ThermalsAndFans.Fans.Count} fan(s)"
+            : "Fans: N/A";
+        ThermalState = s.Health.ThermalState;
+
+        // Battery
+        if (s.Battery.HasBattery)
+        {
+            BatterySummaryDisplay = $"{FormatVal(s.Battery.ChargePercent, "%", "F0")} · {s.Battery.StatusText}";
+            BatterySubtext = s.Battery.HealthPercent.HasValue
+                ? $"Health: {s.Battery.HealthPercent:F1}% (Wear {s.Battery.WearLevelPercent:F1}%)"
+                : "Design capacity N/A";
+        }
+        else
+        {
+            BatterySummaryDisplay = s.Battery.StatusText;
+            BatterySubtext = "Desktop / AC Power";
+        }
+        BatteryState = s.Health.BatteryState;
+
+        // Charts
+        ChartTimestamps = buffer.Timestamps;
+        UtilizationSeries =
+        [
+            new ChartSeries("CPU", Color.FromRgb(56, 189, 248), buffer.CpuLoad, "%"),
+            new ChartSeries("RAM", Color.FromRgb(129, 140, 248), buffer.RamUsage, "%"),
+            new ChartSeries("GPU", Color.FromRgb(34, 197, 94), buffer.GpuLoad, "%")
+        ];
+
+        var cpuTemps = settings.TemperatureUnit == TemperatureUnit.Fahrenheit
+            ? buffer.CpuTemp.Select(c => c.HasValue ? (c.Value * 9.0 / 5.0 + 32.0) : (double?)null).ToList()
+            : buffer.CpuTemp;
+        var gpuTemps = settings.TemperatureUnit == TemperatureUnit.Fahrenheit
+            ? buffer.GpuTemp.Select(c => c.HasValue ? (c.Value * 9.0 / 5.0 + 32.0) : (double?)null).ToList()
+            : buffer.GpuTemp;
+        var tUnit = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? "°F" : "°C";
+
+        ThermalSeries =
+        [
+            new ChartSeries("CPU Temp", Color.FromRgb(245, 158, 11), cpuTemps, tUnit),
+            new ChartSeries("GPU Temp", Color.FromRgb(239, 68, 68), gpuTemps, tUnit)
+        ];
+
+        // Uptime & Status
+        UptimeDisplay = $"{(int)s.Cpu.Uptime.TotalDays}d {s.Cpu.Uptime.Hours:D2}h {s.Cpu.Uptime.Minutes:D2}m";
+        BackendStatus = s.SensorBackendStatus;
+        ActiveSensorCount = s.ActiveSensorCount;
+
+        // Computer Age & Usage History
+        var age = s.ComputerAge;
+        EstimatedAgeDisplay = age.EstimatedAgeDisplay;
+        AgeConfidence = age.Confidence;
+        AgeConfidenceLabel = $"CONFIDENCE: {age.ConfidenceLabel}";
+        AgeEvidenceSummary = age.EvidenceSourceSummary;
+        AgeCaveatDisclaimer = age.CaveatDisclaimer;
+        FirmwareBootModeDisplay = age.FirmwareBootModeLabel;
+        BiosReleaseDateDisplay = age.BiosReleaseDateDisplay;
+        WindowsInstallDateDisplay = age.WindowsInstallDateDisplay;
+        LastBootTimeDisplay = age.LastBootTimeDisplay;
+        BootHistorySummary = age.RecordedBootCount.HasValue
+            ? $"{age.RecordedBootCount} boots · {age.RecordedCleanShutdownCount ?? 0} clean · {age.RecordedUnexpectedShutdownCount ?? 0} unexpected"
+            : "Event log N/A";
+
+        // Differential in-place collection updates (zero DataGrid container thrash)
+        SyncCollection(Diagnostics, s.Health.Diagnostics);
+        HasDiagnostics = Diagnostics.Count > 0;
+
+        SyncCollection(MissingSensorHints, s.MissingSensorHints);
+        HasMissingSensorHints = MissingSensorHints.Count > 0;
+
+        var unavailableNotices = s.SensorDiagnostics
+            .Where(d => d.IsUnavailable && d.Domain != "Benchmark")
+            .Take(5)
+            .ToList();
+        SyncCollection(UnavailableSensorNotices, unavailableNotices);
+        HasUnavailableSensorNotices = UnavailableSensorNotices.Count > 0;
+
+        SyncCollection(DriveOverview, s.StorageDrives);
+    }
+}

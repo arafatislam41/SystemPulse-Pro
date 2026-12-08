@@ -1,0 +1,360 @@
+using System.Windows;
+using Microsoft.Win32;
+using SystemPulsePro.Core.Analytics;
+using SystemPulsePro.Core.Models;
+using SystemPulsePro.Core.Services;
+using SystemPulsePro.Infrastructure.Hardware;
+
+namespace SystemPulsePro.App.Services;
+
+public sealed class RingSeries<T>
+{
+    private readonly T[] _buffer;
+    private int _start;
+    private int _count;
+    private T[]? _cachedSnapshot;
+
+    public RingSeries(int capacity)
+    {
+        _buffer = new T[Math.Max(1, capacity)];
+    }
+
+    public int Count => _count;
+
+    public void Add(T item)
+    {
+        if (_count < _buffer.Length)
+        {
+            _buffer[(_start + _count) % _buffer.Length] = item;
+            _count++;
+        }
+        else
+        {
+            _buffer[_start] = item;
+            _start = (_start + 1) % _buffer.Length;
+        }
+
+        _cachedSnapshot = null;
+    }
+
+    public IReadOnlyList<T> Snapshot()
+    {
+        if (_cachedSnapshot is not null)
+            return _cachedSnapshot;
+
+        if (_count == 0)
+            return Array.Empty<T>();
+
+        var arr = new T[_count];
+        int firstLen = Math.Min(_count, _buffer.Length - _start);
+        Array.Copy(_buffer, _start, arr, 0, firstLen);
+        if (_count > firstLen)
+            Array.Copy(_buffer, 0, arr, firstLen, _count - firstLen);
+
+        _cachedSnapshot = arr;
+        return arr;
+    }
+}
+
+public sealed class LiveTelemetryRingBuffer
+{
+    private readonly RingSeries<DateTime> _timestamps;
+    private readonly RingSeries<double?> _cpuLoad;
+    private readonly RingSeries<double?> _cpuTemp;
+    private readonly RingSeries<double?> _gpuLoad;
+    private readonly RingSeries<double?> _gpuTemp;
+    private readonly RingSeries<double?> _ramUsage;
+    private readonly RingSeries<double?> _powerWatts;
+
+    public LiveTelemetryRingBuffer(int capacity = 90)
+    {
+        _timestamps = new RingSeries<DateTime>(capacity);
+        _cpuLoad = new RingSeries<double?>(capacity);
+        _cpuTemp = new RingSeries<double?>(capacity);
+        _gpuLoad = new RingSeries<double?>(capacity);
+        _gpuTemp = new RingSeries<double?>(capacity);
+        _ramUsage = new RingSeries<double?>(capacity);
+        _powerWatts = new RingSeries<double?>(capacity);
+    }
+
+    public void Push(HardwareSnapshot s)
+    {
+        _timestamps.Add(s.TimestampUtc);
+        _cpuLoad.Add(s.Cpu.TotalLoadPercent);
+        _cpuTemp.Add(s.Cpu.PackageTemperatureC);
+        var primaryGpu = s.Gpus.Count > 0 ? s.Gpus[0] : null;
+        _gpuLoad.Add(primaryGpu?.CoreLoadPercent);
+        _gpuTemp.Add(primaryGpu?.TemperatureC);
+        _ramUsage.Add(s.Ram.TotalPhysicalGb > 0 ? s.Ram.UsagePercent : null);
+        _powerWatts.Add(s.Power.WallPowerWatts ?? s.Power.EstimatedSystemWatts ?? s.Power.MeasuredComponentSumWatts);
+    }
+
+    public IReadOnlyList<DateTime> Timestamps => _timestamps.Snapshot();
+    public IReadOnlyList<double?> CpuLoad => _cpuLoad.Snapshot();
+    public IReadOnlyList<double?> CpuTemp => _cpuTemp.Snapshot();
+    public IReadOnlyList<double?> GpuLoad => _gpuLoad.Snapshot();
+    public IReadOnlyList<double?> GpuTemp => _gpuTemp.Snapshot();
+    public IReadOnlyList<double?> RamUsage => _ramUsage.Snapshot();
+    public IReadOnlyList<double?> PowerWatts => _powerWatts.Snapshot();
+}
+
+public sealed class TelemetryCoordinator : IDisposable
+{
+    private readonly IHardwareMonitorService _monitor;
+    private readonly IHardwareInventoryService _inventoryService;
+    private readonly IHistoryRepository _historyRepo;
+    private readonly ISettingsService _settingsService;
+    private readonly AlertEvaluator _alertEvaluator;
+
+    private CancellationTokenSource? _cts;
+    private Task? _loopTask;
+    private readonly SemaphoreSlim _pollSerialize = new(1, 1);
+    private DateTime _lastPruneUtc = DateTime.MinValue;
+    private bool _powerEventsAttached;
+    private bool _disposed;
+
+    public LiveTelemetryRingBuffer LiveBuffer { get; } = new(90);
+    public HardwareSnapshot LatestSnapshot { get; private set; } = new();
+    public HardwareInventory LatestInventory { get; private set; } = new();
+    public bool IsPaused { get; set; }
+
+    public event EventHandler<HardwareSnapshot>? SnapshotUpdated;
+    public event EventHandler<HardwareInventory>? InventoryUpdated;
+    public event EventHandler<IReadOnlyList<AlertEvent>>? AlertsTriggered;
+
+    public TelemetryCoordinator(
+        IHardwareMonitorService monitor,
+        IHardwareInventoryService inventoryService,
+        IHistoryRepository historyRepo,
+        ISettingsService settingsService,
+        AlertEvaluator alertEvaluator)
+    {
+        _monitor = monitor;
+        _inventoryService = inventoryService;
+        _historyRepo = historyRepo;
+        _settingsService = settingsService;
+        _alertEvaluator = alertEvaluator;
+    }
+
+    public async Task StartAsync()
+    {
+        if (_cts is not null) return;
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+
+        await _settingsService.LoadAsync(ct);
+        await _historyRepo.InitializeAsync(ct);
+
+        // Run initial hardware monitor init & WMI inventory concurrently
+        var initMonitor = _monitor.InitializeAsync(ct);
+        var invTask = _inventoryService.CollectInventoryAsync(ct);
+        await Task.WhenAll(initMonitor, invTask);
+
+        LatestInventory = await invTask;
+        Dispatch(() => InventoryUpdated?.Invoke(this, LatestInventory));
+
+        // Capture first snapshot immediately so UI populates cleanly
+        await PollOnceAsync(ct);
+
+        if (!_powerEventsAttached)
+        {
+            try
+            {
+                SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
+                _powerEventsAttached = true;
+            }
+            catch { }
+        }
+
+        _loopTask = Task.Run(() => PollingLoopAsync(ct), ct);
+    }
+
+    public void ResetStatistics()
+    {
+        _monitor.ResetStatistics();
+        _ = ForceRefreshAsync(includeSmart: false);
+    }
+
+    private void OnSystemPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+        {
+            _monitor.HandlePowerModeChanged(isSuspended: true);
+        }
+        else if (e.Mode == PowerModes.Resume)
+        {
+            _monitor.HandlePowerModeChanged(isSuspended: false);
+            _ = ForceRefreshAsync(includeSmart: false);
+        }
+    }
+
+    public async Task ForceRefreshAsync(bool includeSmart = true)
+    {
+        var ct = _cts?.Token ?? CancellationToken.None;
+        if (includeSmart)
+            await _monitor.RefreshSmartDiagnosticsAsync(_settingsService.Current, ct);
+        await PollOnceAsync(ct);
+    }
+
+    /// <summary>
+    /// Re-opens underlying hardware handles (e.g., immediately after verified PawnIO driver installation)
+    /// and captures a fresh telemetry & SMART snapshot so newly unlocked sensors appear live.
+    /// </summary>
+    public async Task ReinitializeAndRefreshAsync()
+    {
+        var ct = _cts?.Token ?? CancellationToken.None;
+        await _monitor.ReinitializeHardwareAsync(ct);
+        await _monitor.RefreshSmartDiagnosticsAsync(_settingsService.Current, ct);
+        await PollOnceAsync(ct);
+    }
+
+    public async Task RefreshInventoryAsync()
+    {
+        var ct = _cts?.Token ?? CancellationToken.None;
+        LatestInventory = await _inventoryService.CollectInventoryAsync(ct);
+        Dispatch(() => InventoryUpdated?.Invoke(this, LatestInventory));
+    }
+
+    private async Task PollingLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                int delay = Math.Clamp(_settingsService.Current.PollingIntervalMs, 1000, 10000);
+                await Task.Delay(delay, ct);
+
+                if (IsPaused) continue;
+                await PollOnceAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                // Keep monitoring loop resilient across transient hardware errors
+                try { await Task.Delay(2000, ct); } catch { break; }
+            }
+        }
+    }
+
+    private async Task PollOnceAsync(CancellationToken ct)
+    {
+        if (!await _pollSerialize.WaitAsync(0, ct))
+            return;
+
+        try
+        {
+            var settings = _settingsService.Current;
+            var snapshot = await _monitor.CaptureSnapshotAsync(settings, ct);
+            LatestSnapshot = snapshot;
+            LiveBuffer.Push(snapshot);
+
+            // Persist historical sample & daily energy rollup to SQLite WAL database
+            if (settings.EnableHistoryLogging)
+            {
+                var maxDiskTemp = snapshot.StorageDrives.Where(d => d.TemperatureC.HasValue).Select(d => d.TemperatureC!.Value).DefaultIfEmpty().Max();
+                bool hasDiskTemp = snapshot.StorageDrives.Any(d => d.TemperatureC.HasValue);
+                var sysW = snapshot.Power.WallPowerWatts ?? snapshot.Power.EstimatedSystemWatts ?? snapshot.Power.MeasuredComponentSumWatts;
+                bool isEst = snapshot.Power.SystemTotalProvenance == DataProvenance.Estimated;
+
+                var sample = new TelemetryHistorySample(
+                    0,
+                    snapshot.TimestampUtc,
+                    snapshot.Cpu.TotalLoadPercent,
+                    snapshot.Cpu.PackageTemperatureC,
+                    snapshot.Cpu.PackagePowerWatts,
+                    snapshot.Gpus.FirstOrDefault()?.CoreLoadPercent,
+                    snapshot.Gpus.FirstOrDefault()?.TemperatureC,
+                    snapshot.Gpus.FirstOrDefault()?.PowerWatts,
+                    snapshot.Ram.TotalPhysicalGb > 0 ? snapshot.Ram.UsagePercent : null,
+                    hasDiskTemp ? maxDiskTemp : null,
+                    sysW,
+                    isEst,
+                    snapshot.Health.OverallScore);
+
+                try { await _historyRepo.InsertSampleAsync(sample, ct); } catch { }
+
+                if (_monitor is LibreHardwareMonitorService lhmSvc)
+                {
+                    var delta = lhmSvc.LastEnergyDelta;
+                    if (delta.MeasuredWhDelta > 0 || delta.EstimatedWhDelta > 0 || delta.WallWhDelta > 0 || delta.ActiveWatts > 0)
+                    {
+                        try
+                        {
+                            await _historyRepo.RecordEnergyDeltaAsync(
+                                DateTime.Now, delta.MeasuredWhDelta, delta.EstimatedWhDelta, delta.WallWhDelta, delta.ActiveWatts, ct);
+                        }
+                        catch { }
+                    }
+                }
+
+                if ((DateTime.UtcNow - _lastPruneUtc).TotalHours >= 6)
+                {
+                    _lastPruneUtc = DateTime.UtcNow;
+                    try
+                    {
+                        await _historyRepo.PruneOldSamplesAsync(settings.HistoryRetentionDays, ct);
+                        await _historyRepo.PruneExcessRowsAsync(settings.MaxHistoryRows, ct);
+                    }
+                    catch { }
+                }
+            }
+
+            // Evaluate alerts
+            if (settings.EnableAlerts)
+            {
+                var newAlerts = _alertEvaluator.Evaluate(snapshot, settings.AlertRules);
+                if (newAlerts.Count > 0)
+                {
+                    var saved = new List<AlertEvent>(newAlerts.Count);
+                    foreach (var a in newAlerts)
+                    {
+                        try
+                        {
+                            var id = await _historyRepo.InsertAlertEventAsync(a, ct);
+                            saved.Add(a with { Id = id });
+                        }
+                        catch
+                        {
+                            saved.Add(a);
+                        }
+                    }
+                    Dispatch(() => AlertsTriggered?.Invoke(this, saved));
+                }
+            }
+
+            Dispatch(() => SnapshotUpdated?.Invoke(this, snapshot));
+        }
+        finally
+        {
+            _pollSerialize.Release();
+        }
+    }
+
+    private static void Dispatch(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.BeginInvoke(action);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_powerEventsAttached)
+        {
+            try { SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged; } catch { }
+            _powerEventsAttached = false;
+        }
+        try { _cts?.Cancel(); } catch { }
+        try { _loopTask?.Wait(1500); } catch { }
+        _cts?.Dispose();
+        _pollSerialize.Dispose();
+        _monitor.Dispose();
+    }
+}

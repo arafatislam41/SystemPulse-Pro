@@ -1,0 +1,437 @@
+using System.Collections.ObjectModel;
+using System.Windows.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using SystemPulsePro.App.Controls;
+using SystemPulsePro.App.Services;
+using SystemPulsePro.Core.Models;
+using SystemPulsePro.Core.Services;
+
+namespace SystemPulsePro.App.ViewModels;
+
+public sealed record PowerRailRow(
+    string Component,
+    string SensorName,
+    string WattsDisplay,
+    DataProvenance Provenance,
+    string ProvenanceBadge,
+    string ScopeLabel,
+    string Source);
+
+public sealed record DailyEnergyRow(
+    string DateLocal,
+    string EnergyWhDisplay,
+    string EnergyKwhDisplay,
+    string EstimatedCostDisplay,
+    string AvgPeakWattsDisplay,
+    string ProvenanceLabel);
+
+public sealed record CurrencyPreset(string Code, string Symbol, double DefaultTariff, string Label)
+{
+    public override string ToString() => Label;
+}
+
+public sealed partial class PowerViewModel : ModuleViewModelBase
+{
+    private readonly ISettingsService _settingsService;
+    private readonly IHistoryRepository _historyRepo;
+    private readonly TelemetryCoordinator _coordinator;
+    private DateTime _lastEnergyHistoryLoadUtc = DateTime.MinValue;
+
+    public override string ModuleKey => "power";
+    public override string Title => "Power Consumption & Energy";
+    public override string Subtitle => "Measured component vs estimated system vs wall/PSU power, Wh/kWh energy integration, and configurable electricity cost";
+
+    [ObservableProperty] private string _measuredSumDisplay = "N/A";
+    [ObservableProperty] private string _measuredStatsDisplay = "Min/Avg/Max: N/A";
+    [ObservableProperty] private string _measuredSummaryNote = "No hardware power rails exposed.";
+
+    [ObservableProperty] private string _estimatedSystemDisplay = "N/A";
+    [ObservableProperty] private string _estimatedStatsDisplay = "Min/Avg/Max: N/A";
+    [ObservableProperty] private DataProvenance _estimatedProvenance = DataProvenance.Unavailable;
+    [ObservableProperty] private string _estimatedBadgeText = "UNAVAILABLE";
+
+    [ObservableProperty] private string _wallPowerDisplay = "N/A";
+    [ObservableProperty] private DataProvenance _wallPowerProvenance = DataProvenance.Unavailable;
+    [ObservableProperty] private string _wallPowerBadge = "UNAVAILABLE";
+    [ObservableProperty] private string _wallPowerNote = "No hardware PSU power meter or DC battery discharge rail detected.";
+
+    [ObservableProperty] private string _cpuPowerDisplay = "N/A";
+    [ObservableProperty] private string _gpuPowerDisplay = "N/A";
+    [ObservableProperty] private string _dramPowerDisplay = "N/A";
+    [ObservableProperty] private string _boardStoragePowerDisplay = "N/A";
+    [ObservableProperty] private string _powerPlanDisplay = "N/A";
+    [ObservableProperty] private string _methodologyNote = "Waiting for telemetry...";
+
+    // Session Energy, Idle vs Load, and Electricity Cost
+    [ObservableProperty] private string _sessionEnergyWhDisplay = "0.00 Wh";
+    [ObservableProperty] private string _sessionEnergyKwhDisplay = "0.0000 kWh";
+    [ObservableProperty] private string _sessionEnergyProvenanceText = "UNAVAILABLE";
+    [ObservableProperty] private DataProvenance _sessionEnergyProvenance = DataProvenance.Unavailable;
+    [ObservableProperty] private string _sessionDurationDisplay = "00:00:00";
+    [ObservableProperty] private string _idleVsLoadDisplay = "Idle: N/A · Load: N/A";
+    [ObservableProperty] private string _sessionCostDisplay = "N/A";
+    [ObservableProperty] private string _projectedCostDisplay = "Daily: N/A · Monthly (30d): N/A";
+    [ObservableProperty] private string _monthlyHistorySummary = "30-Day Recorded Total: 0.000 kWh";
+
+    // Configurable Electricity Tariff (including BDT ৳)
+    [ObservableProperty] private CurrencyPreset _selectedCurrency;
+    [ObservableProperty] private string _tariffRateInput = "8.95";
+    [ObservableProperty] private string _tariffStatusNote = string.Empty;
+
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _powerSeries = [];
+    [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
+
+    public ObservableCollection<CurrencyPreset> CurrencyOptions { get; } =
+    [
+        new("BDT", "৳", 8.95, "BDT (৳) — Bangladesh Taka"),
+        new("USD", "$", 0.16, "USD ($) — US Dollar"),
+        new("EUR", "€", 0.30, "EUR (€) — Euro"),
+        new("GBP", "£", 0.25, "GBP (£) — British Pound"),
+        new("INR", "₹", 8.00, "INR (₹) — Indian Rupee")
+    ];
+
+    public ObservableCollection<PowerRailRow> Rails { get; } = [];
+    public ObservableCollection<DailyEnergyRow> DailyEnergyHistory { get; } = [];
+
+    public PowerViewModel(
+        ISettingsService settingsService,
+        IHistoryRepository historyRepo,
+        TelemetryCoordinator coordinator)
+    {
+        _settingsService = settingsService;
+        _historyRepo = historyRepo;
+        _coordinator = coordinator;
+        _selectedCurrency = CurrencyOptions[0];
+    }
+
+    public override async Task OnActivatedAsync()
+    {
+        var s = _settingsService.Current;
+        var match = CurrencyOptions.FirstOrDefault(c => c.Code.Equals(s.ElectricityCurrencyCode, StringComparison.OrdinalIgnoreCase)) ?? CurrencyOptions[0];
+        SelectedCurrency = match;
+        TariffRateInput = s.ElectricityTariffPerKwh.ToString("F2");
+        await ReloadEnergyHistoryAsync();
+    }
+
+    [RelayCommand]
+    private async Task SaveTariffAsync()
+    {
+        if (!double.TryParse(TariffRateInput, out double rate) || rate < 0 || rate > 10000)
+        {
+            TariffStatusNote = "Enter a valid non-negative tariff rate per kWh.";
+            return;
+        }
+
+        var s = _settingsService.Current;
+        s.ElectricityCurrencyCode = SelectedCurrency.Code;
+        s.ElectricityCurrencySymbol = SelectedCurrency.Symbol;
+        s.ElectricityTariffPerKwh = Math.Round(rate, 4);
+        await _settingsService.SaveAsync(s);
+        TariffStatusNote = $"Saved tariff: {s.ElectricityCurrencySymbol}{s.ElectricityTariffPerKwh:F2} {s.ElectricityCurrencyCode}/kWh.";
+        await ReloadEnergyHistoryAsync();
+    }
+
+    [RelayCommand]
+    private void ResetPowerStats() => _coordinator.ResetStatistics();
+
+    private async Task ReloadEnergyHistoryAsync()
+    {
+        try
+        {
+            var s = _settingsService.Current;
+            var history = await _historyRepo.GetDailyEnergyHistoryAsync(30);
+            _lastEnergyHistoryLoadUtc = DateTime.UtcNow;
+
+            var rows = new List<DailyEnergyRow>(history.Count);
+            double total30dKwh = 0;
+            foreach (var d in history)
+            {
+                total30dKwh += d.PrimaryKwh;
+                double cost = d.PrimaryKwh * Math.Max(0, s.ElectricityTariffPerKwh);
+                rows.Add(new DailyEnergyRow(
+                    d.DateLocal,
+                    $"{d.PrimaryWh:F2} Wh",
+                    $"{d.PrimaryKwh:F4} kWh",
+                    $"{s.ElectricityCurrencySymbol}{cost:F2} {s.ElectricityCurrencyCode}",
+                    $"Avg {d.AverageWatts:F1} W · Peak {d.PeakWatts:F1} W",
+                    d.ProvenanceLabel));
+            }
+            SyncCollection(DailyEnergyHistory, rows);
+
+            double total30dCost = total30dKwh * Math.Max(0, s.ElectricityTariffPerKwh);
+            MonthlyHistorySummary = $"Recorded 30-Day Energy: {total30dKwh:F3} kWh · Est. Cost: {s.ElectricityCurrencySymbol}{total30dCost:F2} {s.ElectricityCurrencyCode} (@ {s.ElectricityCurrencySymbol}{s.ElectricityTariffPerKwh:F2}/kWh)";
+        }
+        catch { }
+    }
+
+    protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
+    {
+        var p = snapshot.Power;
+        MeasuredSumDisplay = FormatVal(p.MeasuredComponentSumWatts, "W");
+        MeasuredStatsDisplay = p.MeasuredPowerStats?.FormatTriple("W") ?? "Min/Avg/Max: N/A";
+        MeasuredSummaryNote = p.MeasuredComponentSummary;
+
+        EstimatedSystemDisplay = FormatVal(p.EstimatedSystemWatts, "W");
+        EstimatedStatsDisplay = p.EstimatedPowerStats?.FormatTriple("W") ?? "Min/Avg/Max: N/A";
+        EstimatedProvenance = p.EstimatedSystemWatts.HasValue ? DataProvenance.Estimated : DataProvenance.Unavailable;
+        EstimatedBadgeText = p.EstimatedSystemWatts.HasValue
+            ? "ESTIMATED"
+            : (p.IsEstimateIncomplete ? "INCOMPLETE" : "UNAVAILABLE");
+
+        WallPowerDisplay = FormatVal(p.WallPowerWatts, "W");
+        WallPowerProvenance = p.WallPowerProvenance;
+        WallPowerBadge = p.WallPowerProvenance == DataProvenance.Measured ? "WALL MEASURED" : "UNAVAILABLE";
+        WallPowerNote = p.WallPowerNote;
+
+        CpuPowerDisplay = FormatVal(p.CpuPackageWatts, "W");
+        GpuPowerDisplay = FormatVal(p.GpuTotalWatts, "W");
+        DramPowerDisplay = FormatVal(p.DramWatts, "W");
+        BoardStoragePowerDisplay = p.MotherboardWatts.HasValue || p.StorageWatts.HasValue
+            ? $"Board {FormatVal(p.MotherboardWatts, "W")} · Storage {FormatVal(p.StorageWatts, "W")}"
+            : "N/A (Not exposed)";
+        PowerPlanDisplay = $"{p.ActivePowerPlan ?? "N/A"} · {(p.IsOnAcPower == true ? "AC Power" : p.IsOnAcPower == false ? "On Battery" : "Unknown Source")}";
+        MethodologyNote = p.EstimationMethodology;
+
+        // Session Energy & Tariff Cost
+        SessionEnergyWhDisplay = $"{p.ActiveSessionWh:F3} Wh";
+        SessionEnergyKwhDisplay = $"{p.ActiveSessionWh / 1000.0:F5} kWh";
+        SessionEnergyProvenance = p.SessionEnergyProvenance;
+        SessionEnergyProvenanceText = p.WallPowerWatts.HasValue
+            ? "WALL MEASURED"
+            : (p.EstimatedSystemWatts.HasValue
+                ? "ESTIMATED SYSTEM"
+                : (p.MeasuredComponentSumWatts.HasValue ? "COMPONENT ONLY" : "UNAVAILABLE"));
+        SessionDurationDisplay = $"{(int)p.SessionEnergyDuration.TotalHours:D2}:{p.SessionEnergyDuration.Minutes:D2}:{p.SessionEnergyDuration.Seconds:D2}";
+        IdleVsLoadDisplay = $"Idle Baseline: {FormatVal(p.IdlePowerBaselineWatts, "W")} · Load Avg: {FormatVal(p.LoadPowerAverageWatts, "W")}";
+
+        SessionCostDisplay = p.EstimatedSessionCost.HasValue
+            ? $"{p.CurrencySymbol}{p.EstimatedSessionCost.Value:F4} {p.CurrencyCode}"
+            : "N/A";
+        ProjectedCostDisplay = p.EstimatedDailyCost.HasValue && p.EstimatedMonthlyCost.HasValue
+            ? $"Projected 24h: {p.CurrencySymbol}{p.EstimatedDailyCost.Value:F2} · 30d: {p.CurrencySymbol}{p.EstimatedMonthlyCost.Value:F2} {p.CurrencyCode}"
+            : "Projected cost: N/A";
+
+        if ((DateTime.UtcNow - _lastEnergyHistoryLoadUtc).TotalSeconds >= 20)
+            _ = ReloadEnergyHistoryAsync();
+
+        Timestamps = buffer.Timestamps;
+        PowerSeries =
+        [
+            new ChartSeries(
+                p.SystemTotalProvenance == DataProvenance.Estimated ? "Power (Estimated)" : "Power (Measured)",
+                p.SystemTotalProvenance == DataProvenance.Estimated ? Color.FromRgb(245, 158, 11) : Color.FromRgb(20, 184, 166),
+                buffer.PowerWatts, "W")
+        ];
+
+        var railRows = new List<PowerRailRow>(p.Rails.Count);
+        foreach (var rail in p.Rails)
+        {
+            railRows.Add(new PowerRailRow(
+                rail.Component,
+                rail.SensorName,
+                FormatVal(rail.Watts, "W"),
+                rail.Provenance,
+                rail.Provenance.ToString().ToUpperInvariant(),
+                rail.IsSubRail ? "Sub-rail (excluded from sum)" : "Primary",
+                rail.Source));
+        }
+        SyncCollection(Rails, railRows);
+    }
+}
+
+public sealed record TempSensorRow(string Hardware, string Role, string Sensor, string Current, string Min, string Avg, string Max, string Source, string Reliability, HealthState State);
+public sealed record FanSensorRow(string Hardware, string Role, string Sensor, string RpmDisplay, string MinMaxDisplay, string DutyDisplay, double DutyNumeric, string Source);
+public sealed record VoltageSensorRow(string Hardware, string Role, string Sensor, string CurrentV, string MinV, string AvgV, string MaxV, string Source, string Reliability, HealthState State);
+
+public sealed partial class ThermalFanViewModel : ModuleViewModelBase
+{
+    private IReadOnlyList<TemperatureSensorReading> _allTemps = [];
+    private IReadOnlyList<FanSensorReading> _allFans = [];
+    private IReadOnlyList<VoltageSensorReading> _allVolts = [];
+
+    public override string ModuleKey => "thermal";
+    public override string Title => "Motherboard, Temperatures & Cooling";
+    public override string Subtitle => "Read-only SuperIO motherboard thermals, cooling fan tachometers, +12V/+5V/+3.3V voltage rails, and session Min/Avg/Max";
+
+    [ObservableProperty] private string _maxTempDisplay = "N/A";
+    [ObservableProperty] private string _avgCpuGpuTempDisplay = "N/A";
+    [ObservableProperty] private string _activeFansDisplay = "0";
+    [ObservableProperty] private string _thermalSummary = "Collecting thermal telemetry...";
+
+    // Motherboard / SuperIO KPIs
+    [ObservableProperty] private string _boardSummary = "Motherboard · Read-Only Sensor Monitor";
+    [ObservableProperty] private string _superIoChipDisplay = "Not Detected (Requires Admin + PawnIO)";
+    [ObservableProperty] private string _motherboardTempDisplay = "N/A";
+    [ObservableProperty] private string _vrmTempDisplay = "N/A";
+    [ObservableProperty] private string _chipsetTempDisplay = "N/A";
+    [ObservableProperty] private string _cpuFanRpmDisplay = "N/A";
+    [ObservableProperty] private string _cpuOptAioDisplay = "OPT: N/A · Pump: N/A";
+    [ObservableProperty] private string _rail12VDisplay = "N/A";
+    [ObservableProperty] private string _rail5VDisplay = "N/A";
+    [ObservableProperty] private string _rail33VDisplay = "N/A";
+
+    [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private bool _hasTemperatures;
+    [ObservableProperty] private bool _hasFans;
+    [ObservableProperty] private bool _hasVoltages;
+    [ObservableProperty] private bool _hasSuperIoDiagnostic;
+    [ObservableProperty] private SensorAvailabilityReason _superIoStatus = SensorAvailabilityReason.Available;
+    [ObservableProperty] private string _superIoStatusLabel = "Available";
+    [ObservableProperty] private string _superIoReasonDetail = string.Empty;
+    [ObservableProperty] private string _superIoSolution = string.Empty;
+
+    public ObservableCollection<TempSensorRow> Temperatures { get; } = [];
+    public ObservableCollection<FanSensorRow> Fans { get; } = [];
+    public ObservableCollection<VoltageSensorRow> Voltages { get; } = [];
+
+    partial void OnSearchQueryChanged(string value) => ApplyFilter();
+
+    protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
+    {
+        var tf = snapshot.ThermalsAndFans;
+        var mb = snapshot.Motherboard;
+
+        MaxTempDisplay = FormatTemp(tf.MaxSystemTemperatureC);
+        AvgCpuGpuTempDisplay = FormatTemp(tf.AverageCpuGpuTemperatureC);
+        ActiveFansDisplay = $"{tf.ActiveFanCount} / {tf.Fans.Count}";
+        ThermalSummary = tf.ThermalStatusSummary;
+
+        BoardSummary = $"{mb.BoardName} · Source: {mb.DataSource} (Read-Only)";
+        SuperIoChipDisplay = !string.IsNullOrWhiteSpace(mb.SuperIoChipName)
+            ? $"{mb.SuperIoChipName} ({mb.Temperatures.Count}T / {mb.Fans.Count}F / {mb.Voltages.Count}V)"
+            : (mb.IsSuperIoDetected ? "SuperIO Active" : "Not Exposed (Standard Mode or Unsupported EC)");
+
+        MotherboardTempDisplay = FormatTemp(mb.MotherboardTempC);
+        VrmTempDisplay = FormatTemp(mb.VrmTempC);
+        ChipsetTempDisplay = FormatTemp(mb.ChipsetTempC);
+        CpuFanRpmDisplay = FormatVal(mb.CpuFanRpm, "RPM", "F0");
+        CpuOptAioDisplay = $"OPT: {FormatVal(mb.CpuOptFanRpm, "RPM", "F0")} · Pump: {FormatVal(mb.AioPumpRpm, "RPM", "F0")}";
+        Rail12VDisplay = FormatVal(mb.Rail12V, "V", "F3");
+        Rail5VDisplay = FormatVal(mb.Rail5V, "V", "F3");
+        Rail33VDisplay = FormatVal(mb.Rail33V, "V", "F3");
+
+        var superIoDiag = snapshot.SensorDiagnostics.FirstOrDefault(d => d.Domain == "Motherboard");
+        if (superIoDiag is not null && superIoDiag.IsUnavailable)
+        {
+            HasSuperIoDiagnostic = true;
+            SuperIoStatus = superIoDiag.Status;
+            SuperIoStatusLabel = superIoDiag.StatusLabel;
+            SuperIoReasonDetail = superIoDiag.ReasonDetail;
+            SuperIoSolution = superIoDiag.ActionableSolution;
+        }
+        else
+        {
+            HasSuperIoDiagnostic = false;
+        }
+
+        _allTemps = tf.Temperatures;
+        _allFans = tf.Fans;
+        _allVolts = mb.Voltages;
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        var q = SearchQuery?.Trim() ?? string.Empty;
+        bool Match(params string?[] fields) =>
+            string.IsNullOrEmpty(q) || fields.Any(f => !string.IsNullOrEmpty(f) && f.Contains(q, StringComparison.OrdinalIgnoreCase));
+
+        var tempRows = new List<TempSensorRow>(_allTemps.Count);
+        foreach (var t in _allTemps)
+        {
+            if (!Match(t.HardwareName, t.Category, t.Role, t.SensorName, t.Source)) continue;
+            tempRows.Add(new TempSensorRow(
+                t.HardwareName, t.Role, t.SensorName,
+                FormatTemp(t.CurrentC), FormatTemp(t.MinC), FormatTemp(t.AvgC), FormatTemp(t.MaxC),
+                t.Source, t.Reliability, t.State));
+        }
+        SyncCollection(Temperatures, tempRows);
+        HasTemperatures = Temperatures.Count > 0;
+
+        var fanRows = new List<FanSensorRow>(_allFans.Count);
+        foreach (var f in _allFans)
+        {
+            if (!Match(f.HardwareName, f.Role, f.SensorName, f.Source)) continue;
+            string rpmText = f.Rpm is 0 && f.ControlPercent is 0
+                ? "0 RPM (0dB Idle)"
+                : FormatVal(f.Rpm, "RPM", "F0");
+            string mm = f.MinRpm.HasValue && f.MaxRpm.HasValue ? $"{f.MinRpm:F0} / {f.MaxRpm:F0}" : "N/A";
+            fanRows.Add(new FanSensorRow(
+                f.HardwareName, f.Role, f.SensorName, rpmText, mm,
+                FormatVal(f.ControlPercent, "%", "F0"), f.ControlPercent ?? 0, f.Source));
+        }
+        SyncCollection(Fans, fanRows);
+        HasFans = Fans.Count > 0;
+
+        var voltRows = new List<VoltageSensorRow>(_allVolts.Count);
+        foreach (var v in _allVolts)
+        {
+            if (!Match(v.HardwareName, v.Role, v.SensorName, v.Source)) continue;
+            voltRows.Add(new VoltageSensorRow(
+                v.HardwareName, v.Role, v.SensorName,
+                FormatVal(v.CurrentV, "V", "F3"), FormatVal(v.MinV, "V", "F3"),
+                FormatVal(v.AvgV, "V", "F3"), FormatVal(v.MaxV, "V", "F3"),
+                v.Source, v.Reliability, v.State));
+        }
+        SyncCollection(Voltages, voltRows);
+        HasVoltages = Voltages.Count > 0;
+    }
+}
+
+public sealed partial class BatteryViewModel : ModuleViewModelBase
+{
+    public override string ModuleKey => "battery";
+    public override string Title => "Battery Health";
+    public override string Subtitle => "ACPI battery capacity degradation, wear level, charge/discharge wattage, and cycle tracking";
+
+    [ObservableProperty] private bool _hasBattery;
+    [ObservableProperty] private string _batteryName = "Checking battery...";
+    [ObservableProperty] private string _manufacturerAndChem = "N/A";
+    [ObservableProperty] private string _statusText = "N/A";
+    [ObservableProperty] private double? _chargeNumeric;
+    [ObservableProperty] private double? _healthNumeric;
+    [ObservableProperty] private string _chargeDisplay = "N/A";
+    [ObservableProperty] private string _healthDisplay = "N/A";
+    [ObservableProperty] private string _wearDisplay = "N/A";
+    [ObservableProperty] private string _designCapacityDisplay = "N/A";
+    [ObservableProperty] private string _fullCapacityDisplay = "N/A";
+    [ObservableProperty] private string _remainingCapacityDisplay = "N/A";
+    [ObservableProperty] private string _voltageDisplay = "N/A";
+    [ObservableProperty] private string _rateDisplay = "N/A";
+    [ObservableProperty] private string _runtimeDisplay = "N/A";
+    [ObservableProperty] private string _cycleCountDisplay = "N/A";
+    [ObservableProperty] private string _temperatureDisplay = "N/A";
+    [ObservableProperty] private HealthState _batteryState = HealthState.Unknown;
+    [ObservableProperty] private string? _notes;
+
+    protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
+    {
+        var b = snapshot.Battery;
+        HasBattery = b.HasBattery;
+        BatteryName = b.Name;
+        ManufacturerAndChem = $"{b.Manufacturer} · {b.Chemistry}";
+        StatusText = b.StatusText;
+        ChargeNumeric = b.ChargePercent;
+        HealthNumeric = b.HealthPercent;
+        ChargeDisplay = FormatVal(b.ChargePercent, "%", "F0");
+        HealthDisplay = FormatVal(b.HealthPercent, "%");
+        WearDisplay = FormatVal(b.WearLevelPercent, "%");
+        DesignCapacityDisplay = FormatVal(b.DesignCapacityMwh, "mWh", "F0");
+        FullCapacityDisplay = FormatVal(b.FullChargeCapacityMwh, "mWh", "F0");
+        RemainingCapacityDisplay = FormatVal(b.RemainingCapacityMwh, "mWh", "F0");
+        VoltageDisplay = FormatVal(b.VoltageV, "V", "F2");
+        RateDisplay = b.ChargeRateWatts is > 0
+            ? $"+{b.ChargeRateWatts:F1} W (Charging)"
+            : b.DischargeRateWatts is > 0
+                ? $"-{b.DischargeRateWatts:F1} W (Discharging)"
+                : "N/A";
+        RuntimeDisplay = b.EstimatedRuntimeRemaining.HasValue
+            ? $"{(int)b.EstimatedRuntimeRemaining.Value.TotalHours}h {b.EstimatedRuntimeRemaining.Value.Minutes:D2}m"
+            : "N/A";
+        CycleCountDisplay = b.CycleCount.HasValue ? $"{b.CycleCount:N0} cycles" : "N/A";
+        TemperatureDisplay = FormatTemp(b.TemperatureC);
+        BatteryState = b.HealthState;
+        Notes = b.Notes;
+    }
+}

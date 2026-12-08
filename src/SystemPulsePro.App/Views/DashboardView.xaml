@@ -1,0 +1,380 @@
+<UserControl x:Class="SystemPulsePro.App.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:SystemPulsePro.App.Controls">
+    <StackPanel>
+        <!-- HERO SYSTEM HEALTH BANNER -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,16">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="156"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <controls:RadialGaugeControl Grid.Column="0" Width="136" Height="136"
+                                             Value="{Binding HealthScore}" Minimum="0" Maximum="100"
+                                             Unit="/ 100" Label="HEALTH"
+                                             AccentBrush="{Binding OverallHealthState, Converter={StaticResource HealthBrushConverter}}"/>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="14,0,16,0">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <Border Background="{Binding OverallHealthState, Converter={StaticResource HealthSoftBrushConverter}}"
+                                CornerRadius="12" Padding="10,3">
+                            <TextBlock Text="{Binding OverallHealthState}" FontSize="11.5" FontWeight="Bold"
+                                       Foreground="{Binding OverallHealthState, Converter={StaticResource HealthBrushConverter}}"/>
+                        </Border>
+                        <Border Background="{Binding ActiveAccessMode, Converter={StaticResource HealthSoftBrushConverter}}"
+                                CornerRadius="12" Padding="9,3" Margin="8,0,0,0">
+                            <TextBlock Text="{Binding AccessModeLabel}" FontSize="10.5" FontWeight="Bold"
+                                       Foreground="{Binding ActiveAccessMode, Converter={StaticResource HealthBrushConverter}}"/>
+                        </Border>
+                        <TextBlock Text="{DynamicResource Loc.Dashboard.OverallHealth}" Style="{StaticResource KpiLabelText}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding HealthHeadline}" FontSize="16" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,10"/>
+                    <WrapPanel>
+                        <Border Style="{StaticResource SubTileCard}" Padding="10,6" Margin="0,0,8,6">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Uptime: " FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding UptimeDisplay}" Style="{StaticResource MonoDataText}" FontSize="12" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubTileCard}" Padding="10,6" Margin="0,0,8,6">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Sensors: " FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding ActiveSensorCount}" Style="{StaticResource MonoDataText}" FontSize="12" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubTileCard}" Padding="10,6" Margin="0,0,8,6">
+                            <TextBlock Text="{Binding BackendStatus}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </Border>
+                    </WrapPanel>
+                </StackPanel>
+
+                <!-- Quick Status Chips -->
+                <UniformGrid Grid.Column="2" Columns="2" VerticalAlignment="Center">
+                    <Border Style="{StaticResource SubTileCard}" Margin="4" Padding="12,8" MinWidth="112">
+                        <StackPanel>
+                            <TextBlock Text="CPU" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding CpuState}" FontWeight="SemiBold" FontSize="12.5" Margin="0,2,0,0"
+                                       Foreground="{Binding CpuState, Converter={StaticResource HealthBrushConverter}}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4" Padding="12,8" MinWidth="112">
+                        <StackPanel>
+                            <TextBlock Text="GPU" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding GpuState}" FontWeight="SemiBold" FontSize="12.5" Margin="0,2,0,0"
+                                       Foreground="{Binding GpuState, Converter={StaticResource HealthBrushConverter}}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4" Padding="12,8" MinWidth="112">
+                        <StackPanel>
+                            <TextBlock Text="MEMORY" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding RamState}" FontWeight="SemiBold" FontSize="12.5" Margin="0,2,0,0"
+                                       Foreground="{Binding RamState, Converter={StaticResource HealthBrushConverter}}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4" Padding="12,8" MinWidth="112">
+                        <StackPanel>
+                            <TextBlock Text="STORAGE" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding StorageState}" FontWeight="SemiBold" FontSize="12.5" Margin="0,2,0,0"
+                                       Foreground="{Binding StorageState, Converter={StaticResource HealthBrushConverter}}"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+            </Grid>
+        </Border>
+
+        <!-- PRIMARY KPI CARDS GRID -->
+        <UniformGrid Columns="4" Margin="-6,0,-6,10">
+            <!-- CPU Card -->
+            <Border Style="{StaticResource PulseCard}" Margin="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="44"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.Processor}" Style="{StaticResource KpiLabelText}"/>
+                    <StackPanel Grid.Row="1" Margin="0,6,0,4">
+                        <TextBlock Text="{Binding CpuLoadDisplay}" Style="{StaticResource KpiValueText}"/>
+                        <TextBlock Text="{Binding CpuName}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <controls:SparklineControl Grid.Row="2" Values="{Binding CpuSparkline}" StrokeColor="#38BDF8" FixedMax="100" Margin="0,4"/>
+                    <Grid Grid.Row="3" Margin="0,4,0,0">
+                        <TextBlock Text="{Binding CpuTempDisplay, StringFormat='Temp: {0}'}" FontSize="11.5" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock Text="{Binding CpuPowerDisplay, StringFormat='Pwr: {0}'}" FontSize="11.5" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"/>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- GPU Card -->
+            <Border Style="{StaticResource PulseCard}" Margin="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="44"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.Graphics}" Style="{StaticResource KpiLabelText}"/>
+                    <StackPanel Grid.Row="1" Margin="0,6,0,4">
+                        <TextBlock Text="{Binding GpuLoadDisplay}" Style="{StaticResource KpiValueText}"/>
+                        <TextBlock Text="{Binding GpuName}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <controls:SparklineControl Grid.Row="2" Values="{Binding GpuSparkline}" StrokeColor="#22C55E" FixedMax="100" Margin="0,4"/>
+                    <Grid Grid.Row="3" Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{Binding GpuTempDisplay, StringFormat='Temp: {0}'}" FontSize="11.5" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
+                        <TextBlock Grid.Column="1" Text="{Binding GpuVramDisplay}" FontSize="11.5" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right"/>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- RAM Card -->
+            <Border Style="{StaticResource PulseCard}" Margin="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="44"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.Memory}" Style="{StaticResource KpiLabelText}"/>
+                    <StackPanel Grid.Row="1" Margin="0,6,0,4">
+                        <TextBlock Text="{Binding RamUsageDisplay}" Style="{StaticResource KpiValueText}"/>
+                        <TextBlock Text="{Binding RamDetailDisplay}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <controls:SparklineControl Grid.Row="2" Values="{Binding RamSparkline}" StrokeColor="#818CF8" FixedMax="100" Margin="0,4"/>
+                    <TextBlock Grid.Row="3" Text="Physical RAM (GlobalMemoryStatusEx)" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,4,0,0"/>
+                </Grid>
+            </Border>
+
+            <!-- Power Card -->
+            <Border Style="{StaticResource PulseCard}" Margin="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="44"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{DynamicResource Loc.Dashboard.PowerDraw}" Style="{StaticResource KpiLabelText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
+                        <Border Grid.Column="1" HorizontalAlignment="Right" CornerRadius="10" Padding="7,2"
+                                Background="{Binding PowerProvenance, Converter={StaticResource HealthSoftBrushConverter}}">
+                            <TextBlock Text="{Binding PowerProvenanceLabel}" FontSize="9.5" FontWeight="Bold"
+                                       Foreground="{Binding PowerProvenance, Converter={StaticResource HealthBrushConverter}}"/>
+                        </Border>
+                    </Grid>
+                    <StackPanel Grid.Row="1" Margin="0,6,0,4">
+                        <TextBlock Text="{Binding PowerDisplay}" Style="{StaticResource KpiValueText}"/>
+                        <TextBlock Text="{Binding PowerSubtext}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <controls:SparklineControl Grid.Row="2" Values="{Binding PowerSparkline}" StrokeColor="#14B8A6" FixedMax="{x:Null}" Margin="0,4"/>
+                    <TextBlock Grid.Row="3" Text="{Binding PowerSessionEnergyDisplay}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                </Grid>
+            </Border>
+        </UniformGrid>
+
+        <!-- SECONDARY SUBSYSTEM STRIP -->
+        <UniformGrid Columns="3" Margin="-6,0,-6,16">
+            <Border Style="{StaticResource PulseCard}" Margin="6" Padding="16,14">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.StorageSubsystem}" Style="{StaticResource KpiLabelText}"/>
+                    <TextBlock Text="{Binding StorageSummaryDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,5,0,3" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding StorageTempDisplay}" FontSize="12" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource PulseCard}" Margin="6" Padding="16,14">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.ThermalsCooling}" Style="{StaticResource KpiLabelText}"/>
+                    <TextBlock Text="{Binding MaxTempDisplay, StringFormat='Peak: {0}'}" FontSize="15" FontWeight="SemiBold" Margin="0,5,0,3" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding FanCountDisplay}" FontSize="12" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource PulseCard}" Margin="6" Padding="16,14">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.BatteryUpsStatus}" Style="{StaticResource KpiLabelText}"/>
+                    <TextBlock Text="{Binding BatterySummaryDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,5,0,3" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <TextBlock Text="{Binding BatterySubtext}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- COMPUTER AGE, FIRMWARE & USAGE HISTORY CARD -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,16">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="{DynamicResource Loc.Dashboard.AgeHistory}" Style="{StaticResource SectionTitleText}" VerticalAlignment="Center"/>
+                        <Border CornerRadius="10" Padding="8,2" Margin="10,1,0,1"
+                                Background="{Binding AgeConfidence, Converter={StaticResource HealthSoftBrushConverter}}">
+                            <TextBlock Text="{Binding AgeConfidenceLabel}" FontSize="10" FontWeight="Bold"
+                                       Foreground="{Binding AgeConfidence, Converter={StaticResource HealthBrushConverter}}"/>
+                        </Border>
+                        <Border CornerRadius="10" Padding="8,2" Margin="6,1,0,1"
+                                Background="{DynamicResource AccentSoftBrush}">
+                            <TextBlock Text="{Binding FirmwareBootModeDisplay, StringFormat='Boot: {0}'}" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                        </Border>
+                    </WrapPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding BootHistorySummary}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                               Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </Grid>
+
+                <UniformGrid Columns="5" Margin="-4,0,-4,10">
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="EST. COMPUTER AGE" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding EstimatedAgeDisplay}" Style="{StaticResource MonoDataText}" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="BIOS RELEASE DATE" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding BiosReleaseDateDisplay}" Style="{StaticResource MonoDataText}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="WINDOWS INSTALL DATE" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding WindowsInstallDateDisplay}" Style="{StaticResource MonoDataText}" FontSize="13.5" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="LAST BOOT TIME" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding LastBootTimeDisplay}" Style="{StaticResource MonoDataText}" FontSize="13" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="CURRENT UPTIME" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding UptimeDisplay}" Style="{StaticResource MonoDataText}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <TextBlock Text="{Binding AgeEvidenceSummary}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding AgeCaveatDisclaimer}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- LIVE REAL-TIME CHARTS -->
+        <Grid Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource PulseCard}">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.LiveUtilization}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
+                    <controls:LiveChartControl Height="215"
+                                               Series="{Binding UtilizationSeries}"
+                                               Timestamps="{Binding ChartTimestamps}"
+                                               YMin="0" YMax="100" UnitSuffix="%"/>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource PulseCard}">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.LiveThermals}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
+                    <controls:LiveChartControl Height="215"
+                                               Series="{Binding ThermalSeries}"
+                                               Timestamps="{Binding ChartTimestamps}"
+                                               YMin="20" YMax="105" UnitSuffix="°"
+                                               EmptyMessage="Thermal sensors require Admin + PawnIO or GPU vendor driver telemetry."/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- DIAGNOSTICS & STORAGE SUMMARY -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.2*"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource PulseCard}">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.DetectedDrives}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
+                    <DataGrid ItemsSource="{Binding DriveOverview}" MaxHeight="210">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Model" Binding="{Binding Model}" Width="1.4*"/>
+                            <DataGridTextColumn Header="Type" Binding="{Binding MediaKindLabel}" Width="82"/>
+                            <DataGridTextColumn Header="Style" Binding="{Binding PartitionStyleDisplay}" Width="62"/>
+                            <DataGridTextColumn Header="Volumes" Binding="{Binding DriveLettersDisplay}" Width="72"/>
+                            <DataGridTextColumn Header="Power-On" Binding="{Binding PowerOnFormatted}" Width="1.1*"/>
+                            <DataGridTextColumn Header="Health" Binding="{Binding HealthState}" Width="78"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource PulseCard}">
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.HealthNotices}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
+
+                    <ItemsControl ItemsSource="{Binding Diagnostics}" Visibility="{Binding HasDiagnostics, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SubTileCard}" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="12.5"
+                                                   Foreground="{Binding Severity, Converter={StaticResource HealthBrushConverter}}"/>
+                                        <TextBlock Text="{Binding Detail}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Style="{StaticResource SubTileCard}" Margin="0,0,0,8"
+                            Visibility="{Binding HasDiagnostics, Converter={StaticResource InverseBoolToVis}}">
+                        <TextBlock Text="No active hardware warnings or faults detected." Foreground="{DynamicResource StatusHealthyBrush}" FontSize="12.5" FontWeight="Medium"/>
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding UnavailableSensorNotices}" Visibility="{Binding HasUnavailableSensorNotices, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SubTileCard}" Margin="0,0,0,6" Padding="10,7">
+                                    <StackPanel>
+                                        <DockPanel LastChildFill="True">
+                                            <Border DockPanel.Dock="Right" CornerRadius="8" Padding="6,1" Margin="6,0,0,0"
+                                                    Background="{Binding Status, Converter={StaticResource HealthSoftBrushConverter}}">
+                                                <TextBlock Text="{Binding StatusLabel}" FontSize="9.5" FontWeight="Bold"
+                                                           Foreground="{Binding Status, Converter={StaticResource HealthBrushConverter}}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding MetricName}" FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding ReasonDetail}" Style="{StaticResource MutedCaptionText}" FontSize="11" Margin="0,2,0,0"/>
+                                        <TextBlock Text="{Binding ActionableSolution, StringFormat='Fix: {0}'}" FontSize="11"
+                                                   Foreground="{DynamicResource AccentPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>
