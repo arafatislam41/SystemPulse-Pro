@@ -18,7 +18,7 @@ public static class AppIdentity
         "Developed by Md. Arafat Islam, a Computer Science and Engineering student at United International University, Bangladesh.";
     public const string InstitutionalAffiliationNotice =
         "Independent student project by Md. Arafat Islam. United International University (UIU) is listed solely as the developer's academic affiliation and does not own, sponsor, or officially endorse this software.";
-    public const string Version = "1.1.3";
+    public const string Version = "1.2.0";
     public const string ProductCategory = "Hardware Monitoring, Diagnostics & Performance Analysis";
     public const string Copyright = "© 2026 Md. Arafat Islam";
     public const string Publisher = "Md. Arafat Islam";

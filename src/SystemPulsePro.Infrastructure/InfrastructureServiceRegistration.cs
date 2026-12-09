@@ -5,6 +5,7 @@ using SystemPulsePro.Core.Services;
 using SystemPulsePro.Infrastructure.Diagnostics;
 using SystemPulsePro.Infrastructure.Hardware;
 using SystemPulsePro.Infrastructure.Persistence;
+using SystemPulsePro.Infrastructure.Suite;
 using SystemPulsePro.Infrastructure.System;
 
 namespace SystemPulsePro.Infrastructure;
@@ -26,6 +27,15 @@ public static class InfrastructureServiceRegistration
         services.AddSingleton<ISystemPrivilegeService, SystemPrivilegeService>();
         services.AddSingleton<IReportExportService, ReportExportService>();
         services.AddSingleton<AlertEvaluator>();
+
+        // v1.2.0 Advanced Performance & Stability Suite services
+        services.AddSingleton<IHardwareTopologyService, WindowsHardwareTopologyService>();
+        services.AddSingleton<IThermalThrottlingDetector, ThermalThrottlingDetectorService>();
+        services.AddSingleton<IBottleneckAnalyzer, BottleneckAnalyzerService>();
+        services.AddSingleton<IWheaMonitorService, WheaEventMonitorService>();
+        services.AddSingleton<SafetySupervisorService>();
+        services.AddSingleton<ISafetySupervisor>(sp => sp.GetRequiredService<SafetySupervisorService>());
+        services.AddSingleton<IGpuAdapterDiscoveryService>(sp => sp.GetRequiredService<SafetySupervisorService>());
         return services;
     }
 }

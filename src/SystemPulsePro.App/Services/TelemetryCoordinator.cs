@@ -1,6 +1,7 @@
 using System.Windows;
 using Microsoft.Win32;
 using SystemPulsePro.Core.Analytics;
+using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
 using SystemPulsePro.Infrastructure.Hardware;
@@ -105,6 +106,8 @@ public sealed class TelemetryCoordinator : IDisposable
     private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
     private readonly AlertEvaluator _alertEvaluator;
+    private readonly IThermalThrottlingDetector _throttlingDetector;
+    private readonly IBottleneckAnalyzer _bottleneckAnalyzer;
 
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
@@ -121,6 +124,8 @@ public sealed class TelemetryCoordinator : IDisposable
     public LiveTelemetryRingBuffer LiveBuffer { get; } = new(90);
     public HardwareSnapshot LatestSnapshot { get; private set; } = new();
     public HardwareInventory LatestInventory { get; private set; } = new();
+    public ThrottlingStatusSnapshot LatestThrottling => _throttlingDetector.LatestStatus;
+    public BottleneckAnalysisResult LatestBottleneck => _bottleneckAnalyzer.LatestAnalysis;
     public bool IsPaused { get; set; }
 
     public event EventHandler<HardwareSnapshot>? SnapshotUpdated;
@@ -132,13 +137,17 @@ public sealed class TelemetryCoordinator : IDisposable
         IHardwareInventoryService inventoryService,
         IHistoryRepository historyRepo,
         ISettingsService settingsService,
-        AlertEvaluator alertEvaluator)
+        AlertEvaluator alertEvaluator,
+        IThermalThrottlingDetector throttlingDetector,
+        IBottleneckAnalyzer bottleneckAnalyzer)
     {
         _monitor = monitor;
         _inventoryService = inventoryService;
         _historyRepo = historyRepo;
         _settingsService = settingsService;
         _alertEvaluator = alertEvaluator;
+        _throttlingDetector = throttlingDetector;
+        _bottleneckAnalyzer = bottleneckAnalyzer;
     }
 
     public async Task StartAsync()
@@ -266,6 +275,13 @@ public sealed class TelemetryCoordinator : IDisposable
             var snapshot = await _monitor.CaptureSnapshotAsync(settings, ct);
             LatestSnapshot = snapshot;
             LiveBuffer.Push(snapshot);
+
+            try
+            {
+                var throttle = _throttlingDetector.EvaluateSnapshot(snapshot);
+                _bottleneckAnalyzer.IngestSnapshot(snapshot, throttle);
+            }
+            catch { }
 
             // Persist historical sample & batched daily energy rollup to SQLite WAL database
             // Throttle DB commits to >= 5s (first sample writes immediately) to reduce disk/WAL overhead

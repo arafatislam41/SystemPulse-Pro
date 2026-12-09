@@ -17,7 +17,7 @@
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="0,0,0,16">
-            <TextBlock x:Name="HeaderTitle" Text="Install SystemPulse Pro v1.1.2" FontSize="22" FontWeight="SemiBold" Foreground="#F1F5F9"/>
+            <TextBlock x:Name="HeaderTitle" Text="Install SystemPulse Pro v1.2.0" FontSize="22" FontWeight="SemiBold" Foreground="#F1F5F9"/>
             <TextBlock x:Name="HeaderSubtitle"
                        Text="Hardware Monitoring, Diagnostics &amp; Performance Analysis · Developed by Md. Arafat Islam (CSE, UIU · Bangladesh)"
                        FontSize="12" Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>

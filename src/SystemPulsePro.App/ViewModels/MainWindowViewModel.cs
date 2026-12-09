@@ -3,6 +3,7 @@ using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SystemPulsePro.App.Services;
+using SystemPulsePro.App.ViewModels.Suite;
 using SystemPulsePro.Core.Localization;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
@@ -123,7 +124,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ExportViewModel exportVm,
         SettingsViewModel settingsVm,
         AboutViewModel aboutVm,
-        AdvancedHardwareAccessViewModel accessPanelVm)
+        AdvancedHardwareAccessViewModel accessPanelVm,
+        CpuBenchmarkViewModel cpuBenchVm,
+        GpuBenchmarkViewModel gpuBenchVm,
+        MemoryBenchmarkViewModel memBenchVm,
+        CpuStressViewModel cpuStressVm,
+        GpuStressViewModel gpuStressVm,
+        RamTesterViewModel ramTestVm,
+        VramTesterViewModel vramTestVm,
+        ThermalThrottlingViewModel throttlingVm,
+        BottleneckAnalyzerViewModel bottleneckVm,
+        HardwareTopologyViewModel topologyVm)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -152,6 +163,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         storageCat.AddChild("hdd", "Nav.Hdd", "\uE7F1", hddVm, _localization);
         storageCat.AddChild("benchmark", "Nav.Benchmark", "\uE9D9", benchmarkVm, _localization);
         NavigationTree.Add(storageCat);
+
+        // v1.2.0 Single Collapsible Performance & Diagnostics Suite Category (Benchmarks · Stability · Analysis)
+        var perfSuiteCat = new NavigationNode("perfsuite", "Nav.Cat.PerfSuite", "\uEC4A", _localization, isExpanded: false);
+        perfSuiteCat.AddChild("cpu-bench", "Nav.CpuBench", "\uE950", cpuBenchVm, _localization);
+        perfSuiteCat.AddChild("gpu-bench", "Nav.GpuBench", "\uE7F4", gpuBenchVm, _localization);
+        perfSuiteCat.AddChild("mem-bench", "Nav.MemBench", "\uE964", memBenchVm, _localization);
+        perfSuiteCat.AddChild("cpu-stress", "Nav.CpuStress", "\uE945", cpuStressVm, _localization);
+        perfSuiteCat.AddChild("gpu-stress", "Nav.GpuStress", "\uE7F4", gpuStressVm, _localization);
+        perfSuiteCat.AddChild("ram-test", "Nav.RamTest", "\uE964", ramTestVm, _localization);
+        perfSuiteCat.AddChild("vram-test", "Nav.VramTest", "\uE7F4", vramTestVm, _localization);
+        perfSuiteCat.AddChild("throttling", "Nav.Throttling", "\uE9CA", throttlingVm, _localization);
+        perfSuiteCat.AddChild("bottleneck", "Nav.Bottleneck", "\uE9D2", bottleneckVm, _localization);
+        perfSuiteCat.AddChild("topology", "Nav.Topology", "\uE839", topologyVm, _localization);
+        NavigationTree.Add(perfSuiteCat);
 
         var systemCat = new NavigationNode("system", "Nav.Cat.System", "\uE770", _localization, isExpanded: false);
         systemCat.AddChild("hwinfo", "Nav.HwInfo", "\uE770", hwInfoVm, _localization);

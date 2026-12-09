@@ -5,11 +5,14 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.App.ViewModels;
+using SystemPulsePro.App.ViewModels.Suite;
 using SystemPulsePro.App.Views;
 using SystemPulsePro.Core.Analytics;
+using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
 using SystemPulsePro.Infrastructure.Diagnostics;
+using SystemPulsePro.Infrastructure.Suite;
 using Xunit;
 
 namespace SystemPulsePro.Tests;
@@ -269,14 +272,14 @@ public sealed class V113AuditAndUiTests
         var harness = CreateTestHarness();
         await harness.MainVm.InitializeAsync();
 
-        // Exact 7 top-level nodes matching Section 3 grouping: Overview, Hardware, Storage, System, Analytics, Settings, About
+        // Exact 8 top-level nodes: Overview, Hardware, Storage, Performance & Diagnostics (v1.2.0), System, Analytics, Settings, About
         Assert.Equal(
-            ["dashboard", "hardware", "storage", "system", "analytics", "settings", "about"],
+            ["dashboard", "hardware", "storage", "perfsuite", "system", "analytics", "settings", "about"],
             harness.MainVm.NavigationTree.Select(n => n.Key).ToArray());
 
-        // Exact 17 distinct leaf modules preserved (0 duplicates, 0 removed)
-        Assert.Equal(17, harness.MainVm.AllLeafPages.Count);
-        Assert.Equal(17, harness.MainVm.AllLeafPages.Select(n => n.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        // Exact 27 distinct leaf modules (all 17 original + 10 v1.2.0 Advanced Suite modules, 0 duplicates, 0 removed)
+        Assert.Equal(27, harness.MainVm.AllLeafPages.Count);
+        Assert.Equal(27, harness.MainVm.AllLeafPages.Select(n => n.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         // Collapsing a category persists to AppSettings.ExpandedNavigationGroups
         var hardwareCat = harness.MainVm.NavigationTree.First(n => n.Key == "hardware");
@@ -451,7 +454,13 @@ public sealed class V113AuditAndUiTests
         var exporter = new Core.Export.ReportExportService();
         var theme = new ThemeService();
         var loc = new LocalizationService();
-        var coordinator = new TelemetryCoordinator(monitor, inventory, history, settings, new AlertEvaluator());
+        var uiState = new UiStateService(settings);
+        var throttlingDetector = new ThermalThrottlingDetectorService();
+        var bottleneckAnalyzer = new BottleneckAnalyzerService(enablePdhCounters: false);
+        var whea = new WheaEventMonitorService();
+        var supervisor = new SafetySupervisorService(whea, throttlingDetector);
+        var topologyService = new WindowsHardwareTopologyService();
+        var coordinator = new TelemetryCoordinator(monitor, inventory, history, settings, new AlertEvaluator(), throttlingDetector, bottleneckAnalyzer);
 
         var accessVm = new AdvancedHardwareAccessViewModel(coordinator, settings, privilege, loc);
         var dashVm = new DashboardViewModel(loc, accessVm);
@@ -472,10 +481,23 @@ public sealed class V113AuditAndUiTests
         var settingsVm = new SettingsViewModel(settings, privilege, theme, loc, accessVm);
         var aboutVm = new AboutViewModel(coordinator, settings, privilege, exporter, loc);
 
+        var cpuBenchVm = new CpuBenchmarkViewModel(supervisor, history, exporter, settings, coordinator, uiState);
+        var gpuBenchVm = new GpuBenchmarkViewModel(supervisor, supervisor, history, exporter, settings, coordinator, uiState);
+        var memBenchVm = new MemoryBenchmarkViewModel(supervisor, history, exporter, settings, coordinator, uiState);
+        var cpuStressVm = new CpuStressViewModel(supervisor, history, exporter, settings, coordinator, uiState);
+        var gpuStressVm = new GpuStressViewModel(supervisor, supervisor, history, exporter, settings, coordinator, uiState);
+        var ramTestVm = new RamTesterViewModel(supervisor, history, exporter, settings, coordinator, uiState);
+        var vramTestVm = new VramTesterViewModel(supervisor, supervisor, history, exporter, settings, coordinator, uiState);
+        var throttlingVm = new ThermalThrottlingViewModel(throttlingDetector, exporter, settings, uiState);
+        var bottleneckVm = new BottleneckAnalyzerViewModel(bottleneckAnalyzer, exporter, settings, uiState);
+        var topologyVm = new HardwareTopologyViewModel(topologyService, exporter, settings, uiState);
+
         var mainVm = new MainWindowViewModel(
             coordinator, settings, privilege, theme, loc,
             dashVm, ssdVm, hddVm, cpuVm, gpuVm, ramVm, benchVm, powerVm, thermalVm, batVm,
-            hwInfoVm, diagVm, historyVm, alertsVm, exportVm, settingsVm, aboutVm, accessVm);
+            hwInfoVm, diagVm, historyVm, alertsVm, exportVm, settingsVm, aboutVm, accessVm,
+            cpuBenchVm, gpuBenchVm, memBenchVm, cpuStressVm, gpuStressVm, ramTestVm, vramTestVm,
+            throttlingVm, bottleneckVm, topologyVm);
 
         return new TestHarness(monitor, inventory, history, settings, privilege, loc, coordinator, dashVm, benchVm, powerVm, historyVm, alertsVm, settingsVm, diagVm, accessVm, mainVm);
     }

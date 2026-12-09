@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
 
@@ -138,6 +139,14 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
                     sum_watts REAL NOT NULL DEFAULT 0,
                     sample_count INTEGER NOT NULL DEFAULT 0
                 );
+
+                CREATE TABLE IF NOT EXISTS diagnostic_runs (
+                    id TEXT PRIMARY KEY,
+                    tool_kind TEXT NOT NULL,
+                    executed_at_utc TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_diag_runs_tool_ts ON diagnostic_runs(tool_kind, executed_at_utc DESC);
                 """;
             await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
@@ -599,6 +608,72 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
         if (File.Exists(wal))
             size += new FileInfo(wal).Length;
         return Task.FromResult(size);
+    }
+
+    public async Task InsertDiagnosticRunAsync(DiagnosticRunRecord record, CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            var conn = await GetOpenConnectionAsync(cancellationToken);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO diagnostic_runs (id, tool_kind, executed_at_utc, payload_json)
+                VALUES ($id, $tool, $ts, $json);
+                """;
+            cmd.Parameters.AddWithValue("$id", record.Id);
+            cmd.Parameters.AddWithValue("$tool", record.ToolKind.ToString());
+            cmd.Parameters.AddWithValue("$ts", record.ExecutedAtUtc.ToString("O", CultureInfo.InvariantCulture));
+            cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(record));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<DiagnosticRunRecord>> GetDiagnosticRunsAsync(
+        DiagnosticToolKind? toolKind = null,
+        int limit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        var list = new List<DiagnosticRunRecord>();
+        await using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(cancellationToken);
+
+        await using var cmd = conn.CreateCommand();
+        if (toolKind.HasValue)
+        {
+            cmd.CommandText = """
+                SELECT payload_json FROM diagnostic_runs
+                WHERE tool_kind = $tool
+                ORDER BY executed_at_utc DESC
+                LIMIT $limit;
+                """;
+            cmd.Parameters.AddWithValue("$tool", toolKind.Value.ToString());
+        }
+        else
+        {
+            cmd.CommandText = """
+                SELECT payload_json FROM diagnostic_runs
+                ORDER BY executed_at_utc DESC
+                LIMIT $limit;
+                """;
+        }
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            try
+            {
+                var rec = JsonSerializer.Deserialize<DiagnosticRunRecord>(reader.GetString(0));
+                if (rec is not null) list.Add(rec);
+            }
+            catch { }
+        }
+        return list;
     }
 
     private static object DbVal(object? val) => val ?? DBNull.Value;

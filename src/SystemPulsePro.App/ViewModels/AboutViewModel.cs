@@ -68,7 +68,14 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         new("PawnIO Driver (Optional External)", "2.2.0", "Freeware binary / GPLv2 source", "namazso (pawnio.eu)", "NOT bundled; optional user-approved Microsoft-signed kernel driver"),
         new("Microsoft DiskSpd (Optional External)", "Official", "MIT source / MS EULA binary", "Microsoft", "NOT bundled (binary non-redistributable); optional external benchmark CLI"),
         new("CrystalDiskInfo (Upstream Reference)", "9.9.5", "MIT", "hiyohiyo / Noriyuki Miyazaki & Minkyu Kim", "Clean-room C# adaptation of NVMe IOCTL probe, PCIe link speed & CheckDiskStatus rules"),
-        new("CrystalDiskMark (Upstream Reference)", "9.0.3", "MIT", "hiyohiyo / Noriyuki Miyazaki", "Clean-room C# adaptation of DiskSpd profiles, CLI flags & peak/min-latency aggregation")
+        new("CrystalDiskMark (Upstream Reference)", "9.0.3", "MIT", "hiyohiyo / Noriyuki Miyazaki", "Clean-room C# adaptation of DiskSpd profiles, CLI flags & peak/min-latency aggregation"),
+        new("Vortice.Direct3D11 / DXGI / D3DCompiler", "3.8.3", "MIT", "Amer Koleci (Vortice.Windows)", "Managed bindings to Windows Direct3D 11, DXGI & HLSL compiler in isolated worker"),
+        new("open-mpi/hwloc (Upstream Adaptation)", "commit 560beb3", "BSD-3-Clause", "Inria / Open MPI Contributors", "Windows GetLogicalProcessorInformationEx CPU/Cache/NUMA topology discovery logic"),
+        new("microsoft/X-Mem (Upstream Adaptation)", "commit 5c2d5c6", "MIT", "Microsoft (Mark Gottscho)", "Pointer-chasing random-access latency & NUMA-aware memory benchmark methodology"),
+        new("ssvb/tinymembench (Upstream Adaptation)", "commit a2cf6d7", "MIT", "Siarhei Siamashka", "Cache-to-RAM working-set sweep & latency chain methodology"),
+        new("wilicc/gpu-burn (Upstream Adaptation)", "commit 0d19c94", "BSD-2-Clause", "Ville Timonen", "FP32 SGEMM + atomic epsilon error-compare GPU stress methodology ported to HLSL"),
+        new("GpuZelenograd/memtest_vulkan (Upstream Adaptation)", "commit fd9ff59", "zlib", "galkinvv / GpuZelenograd", "Reversed-write/rotated-read VRAM test & bit-offset error reporting ported to HLSL"),
+        new("7-Zip Public Domain (Reference Study)", "commit d3296e3", "Public Domain", "Igor Pavlov", "Compression/SHA-256 throughput study (LGPL & unRAR files excluded)")
     ];
 
     public AboutViewModel(

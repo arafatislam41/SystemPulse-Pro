@@ -6,7 +6,7 @@
 
   <p>
     <a href="../../releases/tag/v1.1.2-beta"><img src="https://img.shields.io/badge/public%20beta-v1.1.2--beta-0284C7?style=flat-square" alt="Public Beta v1.1.2-beta" /></a>
-    <img src="https://img.shields.io/badge/dev%20branch-v1.1.3-0EA5E9?style=flat-square" alt="Dev v1.1.3" />
+    <img src="https://img.shields.io/badge/dev%20branch-v1.2.0-0EA5E9?style=flat-square" alt="Dev v1.2.0" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0EA5E9?style=flat-square" alt="Platform Windows x64" />
     <img src="https://img.shields.io/badge/.NET-10%20LTS%20%2F%20WPF-512BD4?style=flat-square" alt=".NET 10 LTS WPF" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/code%20license-MIT-22C55E?style=flat-square" alt="Project Source License MIT" /></a>
@@ -47,13 +47,14 @@ It launches in **Standard Mode** with normal user privileges by default—never 
 
 ---
 
-## Feature Highlights (17 Modules)
+## Feature Highlights (27 Modules)
 
 | Category | Modules & Capabilities |
 |---|---|
 | **Overview** | **System Health Dashboard** — Streamlined essential summary showing overall status (numeric score only when thermal/SMART evidence is sufficient), CPU/GPU/RAM utilization, key temperatures, available power reading, SSD/HDD health summary, active warnings, and current hardware access mode. |
 | **Hardware** | **CPU** (Tctl/Tdie & CCD thermals, package & per-core SMU power, reported vs. effective clocks, measured SVI2 voltage vs. VID, PPT/TDC/EDC, per-core & expandable raw sensor tables) · **GPU** (multi-GPU NVIDIA/AMD/Intel via LHM + native `nvml.dll`, core/hotspot/VRAM temps, board power & cap, PCIe gen/width, throttling) · **Memory** (live physical usage, commit charge, SMBIOS DDR3/DDR4/DDR5 module inventory) · **Motherboard & Cooling** (strictly read-only SuperIO thermals, fan RPM/PWM, ATX voltage rails) · **Battery & UPS** (internal ACPI laptop batteries + external HID/USB UPS detection). |
 | **Storage** | **SSD & NVMe** & **HDD & SMART** — CrystalDiskInfo-aligned native NVMe IOCTL probing, PCIe transfer mode (`PCIe 4.0 x4`), `Good`/`Caution`/`Bad` health evaluation, exact IEC (`GiB`/`TiB`) & SI (`GB`/`TB`) units, privacy-masked serials with one-click Reveal/Copy, 3-level progressive disclosure tabs (Specifications, Read-Only GPT/MBR Partition Map, Searchable/Copyable SMART Attributes) · **Disk Benchmark** (CrystalDiskMark-compatible profiles, configurable Queue Depth/Threads/individual workloads, optional Microsoft DiskSpd or built-in unbuffered async engine, **SMART unhealthy-drive hard-blocking**, and **strict Read-Only zero-write consent gate**). |
+| **Performance & Diagnostics *(New in v1.2.0)*** | **Benchmarks**: **CPU Benchmark** (Single/Multi-Core Int, FP64, AVX2/SSE2 SIMD, Brotli Compression, SHA-256 & AES-GCM, deterministic `SP-CPU v1` scoring) · **GPU Benchmark** (Direct3D 11 shader & texture rendering FPS/1% Low, DirectCompute 5.0 FP32 GFLOP/s, device-local VRAM bandwidth across NVIDIA/AMD/Intel) · **Memory Benchmark** (`microsoft/X-Mem` + `ssvb/tinymembench` MIT adaptations: Sequential Read/Write/Copy GB/s, Sattolo pointer-chasing latency ns, Cache-to-RAM sweep, NUMA pinning). **Stability Testing** *(all isolated inside JobObject worker + Unified Safety Supervisor)*: **CPU Stress Test** (golden-checksum + WHEA correlation + Standard-Mode safety guard) · **GPU Stress Test** (`wilicc/gpu-burn` BSD-2-Clause SGEMM + atomic epsilon compare ported to DirectCompute HLSL + DXGI TDR detection) · **RAM Integrity Tester** (Walking Bits, Alternating, Address, Seeded PRNG, Moving Inversions with strict `>= 25%` / `>= 2 GiB` OS free-RAM reserve) · **VRAM Integrity Tester** (`GpuZelenograd/memtest_vulkan` zlib reversed-write/rotated-read ported to DirectCompute HLSL with exact byte-offset error reporting). **Advanced Analysis**: **Thermal Throttling Detector** (confirmed hardware vs telemetry-inferred + idle downclocking protection) · **Intelligent Bottleneck Analyzer** (evidence-based live telemetry classifier — zero fabricated percentages) · **Hardware Topology Explorer** (`open-mpi/hwloc` BSD-3-Clause Win32 topology + CfgMgr32 PCIe negotiated/max link speeds + USB tree). |
 | **System** | **Hardware Information** (WMI/SMBIOS inventory, honest evidence-based Computer Age estimation with explicit non-purchase-date caveat, Event Log boot/shutdown history) · **Power Consumption** (strictly separates `Measured Component`, `Estimated System`, and `Measured Wall/PSU` draw; sleep-gap-safe trapezoidal Wh/kWh integration; Idle vs. Load; daily SQLite history; BDT `৳` & international tariff costing) · **Sensor Diagnostics** (read-only access status, 8-state availability matrix, 5-state PawnIO lifecycle probe, HVCI & Secure Boot posture readout, interactive `smartctl` test). |
 | **Analytics** | **Performance History** (SQLite WAL 15m–7d explorer with dynamic °C/°F & multi-day date axes) · **Alerts** (validated warning/critical rules, cooldowns & persisted event log) · **Export Reports** (offline HTML5, RFC-4180 CSV, diagnostic & per-user compatibility reports with **Privacy Redaction ON by default**). |
 | **Settings & About** | **Settings** (Dark/Light themes, runtime **English / Bengali (`বাংলা`)** switching, polling cadence, HDD standby protection, read-only access status) · **About** (dedicated Developer Profile card, Copy Email, privacy-safe `mailto:` contact, live compatibility report, and open-source notices). |
@@ -82,6 +83,15 @@ All screenshots below are privacy-audited and contain no private hostnames, driv
 | In-App PawnIO Approval Workflow (When Missing) | Official Developer Profile Card (Light Mode) |
 |---|---|
 | ![Integrated PawnIO Driver Approval](docs/images/driver-setup-approval-dark.png) | ![Developer Profile Card Light Mode](docs/images/developer-profile-light.png) |
+
+### Advanced Performance & Stability Suite (v1.2.0)
+| Hardware Topology Explorer (`open-mpi/hwloc` Win32 Adaptation) | GPU Benchmark (Direct3D 11 & DirectCompute 5.0) |
+|---|---|
+| ![Hardware Topology Explorer](docs/images/topology-v120.png) | ![GPU Benchmark](docs/images/gpu-benchmark-v120.png) |
+
+| Intelligent Bottleneck Analyzer (Evidence-Based) | CPU Stress Test (Unified Safety Supervisor Guard) |
+|---|---|
+| ![Intelligent Bottleneck Analyzer](docs/images/bottleneck-v120.png) | ![CPU Stress Test](docs/images/cpu-stress-v120.png) |
 
 ---
 
@@ -164,10 +174,10 @@ dotnet restore SystemPulsePro.sln
 dotnet build SystemPulsePro.sln -c Debug --no-restore
 dotnet build SystemPulsePro.sln -c Release --no-restore
 
-# 3. Run CI-safe unit, regression, simulated-hardware & UI tests (74 tests — no physical sensors or admin required)
+# 3. Run CI-safe unit, regression, simulated-hardware & UI tests (95 tests — no physical sensors or admin required)
 dotnet test SystemPulsePro.sln -c Release --no-build --filter "Category!=PhysicalHardware"
 
-# 4. Run full local test suite including physical-host integration checks (78 tests)
+# 4. Run full local test suite including physical-host integration checks (101 tests)
 dotnet test SystemPulsePro.sln -c Debug --no-build
 
 # 5. Launch SystemPulse Pro
@@ -226,5 +236,7 @@ Contributions, bug reports, hardware compatibility tests, and translations are w
 - **Microsoft .NET 10 / WPF, CommunityToolkit.Mvvm, Microsoft.Data.Sqlite, DiskInfoToolkit, BlackSharp.Core, RAMSPDToolkit-NDD, Mono.Posix.NETStandard**: MIT License.
 - **SQLitePCLRaw (`2.1.13`), HidSharp (`2.6.4`), xUnit (`2.9.3`, tests only)**: Apache License 2.0.
 - **SQLite Native Library**: Public Domain.
+- **Vortice.Direct3D11 / DXGI / D3DCompiler (`3.8.3`), `microsoft/X-Mem` (`5c2d5c6`), `ssvb/tinymembench` (`a2cf6d7`), CrystalDiskInfo (`9.9.5`), CrystalDiskMark (`9.0.3`)**: MIT License.
+- **open-mpi/hwloc (`560beb3`)**: BSD-3-Clause; **wilicc/gpu-burn (`0d19c94`)**: BSD-2-Clause; **GpuZelenograd/memtest_vulkan (`fd9ff59`)**: zlib License.
 
-See [**THIRD_PARTY_LICENSES.txt**](THIRD_PARTY_LICENSES.txt) for complete notices, source links, and redistribution obligations.
+See [**THIRD_PARTY_NOTICES.md**](THIRD_PARTY_NOTICES.md), [**THIRD_PARTY_LICENSES.txt**](THIRD_PARTY_LICENSES.txt), [**docs/UPSTREAM_INTEGRATION_v1.2.0.md**](docs/UPSTREAM_INTEGRATION_v1.2.0.md), and [**SBOM_v1.2.0.json**](SBOM_v1.2.0.json) for complete notices, commit hashes, audited license exclusions, and redistribution obligations.

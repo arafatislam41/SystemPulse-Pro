@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
 
@@ -510,5 +512,133 @@ public sealed class ReportExportService : IReportExportService
         if (s.Contains(',') || s.Contains('"') || s.Contains('\n') || s.Contains('\r'))
             return $"\"{s.Replace("\"", "\"\"")}\"";
         return s;
+    }
+
+    public async Task<string> ExportDiagnosticRunHtmlAsync(
+        string filePath,
+        DiagnosticRunRecord run,
+        DiagnosticRunRecord? previousRun = null,
+        bool redactSensitiveData = true,
+        DeveloperProfile? developerProfile = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureDirectory(filePath);
+        static string E(string? s) => WebUtility.HtmlEncode(s ?? string.Empty);
+        var host = ReportPrivacyRedactor.RedactHost(Environment.MachineName, redactSensitiveData);
+        var hwSummary = ReportPrivacyRedactor.RedactFreeText(run.HardwareSummary, Environment.MachineName, redactSensitiveData);
+        var notes = ReportPrivacyRedactor.RedactFreeText(run.Notes, Environment.MachineName, redactSensitiveData);
+
+        var sb = new StringBuilder(4096);
+        sb.Append("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
+        sb.Append($"<title>{E(AppIdentity.ProductName)} — {E(run.ToolDisplayName)} Report</title>");
+        sb.Append("<style>body{font-family:'Segoe UI',sans-serif;background:#0f172a;color:#e2e8f0;margin:24px;} .wrap{max-width:960px;margin:0 auto;background:#1e293b;border-radius:10px;padding:24px;border:1px solid #334155;} h1{margin:0 0 6px;font-size:22px;color:#f8fafc;} h2{margin:20px 0 8px;font-size:15px;color:#38bdf8;border-bottom:1px solid #334155;padding-bottom:4px;} table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;} th,td{text-align:left;padding:7px 10px;border-bottom:1px solid #334155;} th{color:#94a3b8;font-weight:600;} .mono{font-family:Consolas,monospace;} .meta{color:#94a3b8;font-size:12px;} footer{margin-top:22px;padding-top:12px;border-top:1px solid #334155;font-size:11.5px;color:#94a3b8;}</style></head><body><div class='wrap'>");
+        sb.Append($"<h1>{E(AppIdentity.ProductName)} v{E(AppIdentity.Version)} — {E(run.ToolDisplayName)}</h1>");
+        sb.Append($"<div class='meta'>Executed: {E(run.ExecutedAtDisplay)} | Host: {E(host)} | State: {E(run.FinalState.ToString())} | Privacy Redaction: {(redactSensitiveData ? "Enabled" : "Disabled")}</div>");
+
+        sb.Append("<h2>Execution Summary</h2><table><tbody>");
+        sb.Append($"<tr><th>Engine</th><td>{E(run.EngineName)} (v{E(run.EngineVersion)})</td><th>Duration</th><td class='mono'>{run.DurationSeconds:F2} s</td></tr>");
+        sb.Append($"<tr><th>Primary Result</th><td class='mono'>{E(run.PrimaryScoreLabel)}: {E(run.PrimaryScoreDisplay)}</td><th>Completion</th><td>{E(run.CompletionReason)}</td></tr>");
+        sb.Append($"<tr><th>Hardware</th><td colspan='3'>{E(hwSummary)}</td></tr>");
+        sb.Append($"<tr><th>Parameters</th><td colspan='3' class='mono'>{E(run.ParametersSummary)}</td></tr>");
+        sb.Append($"<tr><th>Max CPU / GPU Temp</th><td class='mono'>{FormatNum(run.MaxCpuTempC)} °C / {FormatNum(run.MaxGpuTempC)} °C</td><th>Errors / Throttling / WHEA</th><td class='mono'>{run.ErrorsDetected} / {run.ThrottlingEventsDetected} / {run.WheaEventsDetected}</td></tr>");
+        if (!string.IsNullOrWhiteSpace(run.UpstreamAttribution))
+            sb.Append($"<tr><th>Upstream Attribution</th><td colspan='3'>{E(run.UpstreamAttribution)}</td></tr>");
+        sb.Append("</tbody></table>");
+
+        if (previousRun is not null && run.PrimaryScoreValue.HasValue && previousRun.PrimaryScoreValue.HasValue && previousRun.PrimaryScoreValue.Value > 0)
+        {
+            double delta = run.PrimaryScoreValue.Value - previousRun.PrimaryScoreValue.Value;
+            double pct = (delta / previousRun.PrimaryScoreValue.Value) * 100.0;
+            sb.Append($"<h2>Comparison vs Previous Run ({E(previousRun.ExecutedAtDisplay)})</h2>");
+            sb.Append($"<p class='mono'>Current: {E(run.PrimaryScoreDisplay)} | Previous: {E(previousRun.PrimaryScoreDisplay)} | Delta: {(delta >= 0 ? "+" : "")}{delta:F2} ({(pct >= 0 ? "+" : "")}{pct:F1}%)</p>");
+        }
+
+        sb.Append("<h2>Measured Metrics</h2><table><thead><tr><th>Category</th><th>Metric</th><th>Value</th><th>Unit</th><th>Comparison</th></tr></thead><tbody>");
+        foreach (var m in run.Metrics)
+        {
+            sb.Append($"<tr><td>{E(m.Category)}</td><td>{E(m.Name)}</td><td class='mono'>{E(m.Value)}</td><td>{E(m.Unit)}</td><td class='mono'>{E(m.ComparisonDelta ?? "—")}</td></tr>");
+        }
+        sb.Append("</tbody></table>");
+
+        if (run.ErrorSamples.Count > 0)
+        {
+            sb.Append("<h2>Detected Error Samples</h2><ul>");
+            foreach (var err in run.ErrorSamples)
+                sb.Append($"<li class='mono'>{E(ReportPrivacyRedactor.RedactFreeText(err, Environment.MachineName, redactSensitiveData))}</li>");
+            sb.Append("</ul>");
+        }
+
+        if (!string.IsNullOrWhiteSpace(notes))
+            sb.Append($"<h2>Technical Notes</h2><p>{E(notes)}</p>");
+
+        var profile = developerProfile ?? new DeveloperProfile();
+        sb.Append($"<footer><div>Generated offline by {E(AppIdentity.ProductName)} v{E(AppIdentity.Version)} · {E(AppIdentity.DeveloperDescription)} · {E(AppIdentity.Copyright)} · {E(FormatContactLine(profile))} · Zero telemetry</div><div style='margin-top:4px;'>{E(AppIdentity.InstitutionalAffiliationNotice)}</div></footer></div></body></html>");
+        await File.WriteAllTextAsync(filePath, sb.ToString(), Encoding.UTF8, cancellationToken);
+        return filePath;
+    }
+
+    public async Task<string> ExportDiagnosticRunCsvAsync(
+        string filePath,
+        DiagnosticRunRecord run,
+        bool redactSensitiveData = true,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureDirectory(filePath);
+        var sb = new StringBuilder(2048);
+        sb.AppendLine("Category,Metric,Value,Unit,Comparison");
+        sb.AppendLine($"Summary,Tool,{Csv(run.ToolDisplayName)},,");
+        sb.AppendLine($"Summary,Engine,{Csv(run.EngineName)},{Csv(run.EngineVersion)},");
+        sb.AppendLine($"Summary,ExecutedUtc,{Csv(run.ExecutedAtUtc.ToString("O", CultureInfo.InvariantCulture))},,");
+        sb.AppendLine($"Summary,DurationSeconds,{run.DurationSeconds.ToString("F2", CultureInfo.InvariantCulture)},s,");
+        sb.AppendLine($"Summary,FinalState,{Csv(run.FinalState.ToString())},,");
+        sb.AppendLine($"Summary,CompletionReason,{Csv(run.CompletionReason)},,");
+        sb.AppendLine($"Summary,Hardware,{Csv(ReportPrivacyRedactor.RedactFreeText(run.HardwareSummary, Environment.MachineName, redactSensitiveData))},,");
+        sb.AppendLine($"Summary,Parameters,{Csv(run.ParametersSummary)},,");
+        sb.AppendLine($"Summary,MaxCpuTempC,{FormatNum(run.MaxCpuTempC)},C,");
+        sb.AppendLine($"Summary,MaxGpuTempC,{FormatNum(run.MaxGpuTempC)},C,");
+        sb.AppendLine($"Summary,ErrorsDetected,{run.ErrorsDetected},count,");
+        sb.AppendLine($"Summary,ThrottlingEvents,{run.ThrottlingEventsDetected},count,");
+        sb.AppendLine($"Summary,WheaEvents,{run.WheaEventsDetected},count,");
+        foreach (var m in run.Metrics)
+        {
+            sb.AppendLine($"{Csv(m.Category)},{Csv(m.Name)},{Csv(m.Value)},{Csv(m.Unit)},{Csv(m.ComparisonDelta)}");
+        }
+        await File.WriteAllTextAsync(filePath, sb.ToString(), Encoding.UTF8, cancellationToken);
+        return filePath;
+    }
+
+    public async Task<string> ExportDiagnosticRunJsonAsync(
+        string filePath,
+        DiagnosticRunRecord run,
+        DiagnosticRunRecord? previousRun = null,
+        bool redactSensitiveData = true,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureDirectory(filePath);
+        var safeRun = run with
+        {
+            HardwareSummary = ReportPrivacyRedactor.RedactFreeText(run.HardwareSummary, Environment.MachineName, redactSensitiveData),
+            Notes = ReportPrivacyRedactor.RedactFreeText(run.Notes, Environment.MachineName, redactSensitiveData),
+            ErrorSamples = run.ErrorSamples.Select(e => ReportPrivacyRedactor.RedactFreeText(e, Environment.MachineName, redactSensitiveData)).ToList()
+        };
+
+        var payload = new
+        {
+            Product = AppIdentity.ProductName,
+            Version = AppIdentity.Version,
+            Developer = AppIdentity.DeveloperName,
+            PrivacyRedacted = redactSensitiveData,
+            Host = ReportPrivacyRedactor.RedactHost(Environment.MachineName, redactSensitiveData),
+            Run = safeRun,
+            PreviousRun = previousRun is null ? null : previousRun with
+            {
+                HardwareSummary = ReportPrivacyRedactor.RedactFreeText(previousRun.HardwareSummary, Environment.MachineName, redactSensitiveData),
+                Notes = ReportPrivacyRedactor.RedactFreeText(previousRun.Notes, Environment.MachineName, redactSensitiveData)
+            }
+        };
+
+        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        await File.WriteAllTextAsync(filePath, json, Encoding.UTF8, cancellationToken);
+        return filePath;
     }
 }

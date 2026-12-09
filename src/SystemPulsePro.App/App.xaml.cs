@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.App.ViewModels;
+using SystemPulsePro.App.ViewModels.Suite;
 using SystemPulsePro.App.Views;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
@@ -118,6 +119,19 @@ public partial class App : Application
             services.AddSingleton<SettingsViewModel>();
             services.AddSingleton<AboutViewModel>();
             services.AddSingleton<AdvancedHardwareAccessViewModel>();
+
+            // v1.2.0 Advanced Performance & Stability Suite (10 Native Modules)
+            services.AddSingleton<CpuBenchmarkViewModel>();
+            services.AddSingleton<GpuBenchmarkViewModel>();
+            services.AddSingleton<MemoryBenchmarkViewModel>();
+            services.AddSingleton<CpuStressViewModel>();
+            services.AddSingleton<GpuStressViewModel>();
+            services.AddSingleton<RamTesterViewModel>();
+            services.AddSingleton<VramTesterViewModel>();
+            services.AddSingleton<ThermalThrottlingViewModel>();
+            services.AddSingleton<BottleneckAnalyzerViewModel>();
+            services.AddSingleton<HardwareTopologyViewModel>();
+
             services.AddSingleton<MainWindowViewModel>();
             services.AddSingleton<MainWindow>();
 

@@ -15,7 +15,7 @@
         SnapsToDevicePixels="True">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarColumn" Width="236"/>
+            <ColumnDefinition x:Name="SidebarColumn" Width="256"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 

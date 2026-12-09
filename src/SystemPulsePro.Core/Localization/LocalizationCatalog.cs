@@ -479,7 +479,53 @@ public static class LocalizationCatalog
         ["Ui.Expander.TariffConfig"] = "Electricity Tariff Configuration",
         ["Ui.Expander.BatteryDetails"] = "Capacity, Electrical & Longevity Specifications",
         ["Settings.StorageUnitsLabel"] = "Storage Unit Standard",
-        ["Settings.MaskSerialsCheck"] = "Mask hardware serial numbers in UI by default (privacy protection for screenshots)"
+        ["Settings.MaskSerialsCheck"] = "Mask hardware serial numbers in UI by default (privacy protection for screenshots)",
+
+        // v1.2.0 Performance & Diagnostics Suite Navigation & Controls
+        ["Nav.Cat.PerfSuite"] = "Performance & Diagnostics",
+        ["Nav.CpuBench"] = "CPU Benchmark",
+        ["Nav.GpuBench"] = "GPU Benchmark",
+        ["Nav.MemBench"] = "Memory Benchmark",
+        ["Nav.CpuStress"] = "CPU Stress Test",
+        ["Nav.GpuStress"] = "GPU Stress Test",
+        ["Nav.RamTest"] = "RAM Tester",
+        ["Nav.VramTest"] = "VRAM Tester",
+        ["Nav.Throttling"] = "Thermal Throttling",
+        ["Nav.Bottleneck"] = "Bottleneck Analyzer",
+        ["Nav.Topology"] = "Hardware Topology",
+
+        ["Suite.Btn.Start"] = "Start Test",
+        ["Suite.Btn.Stop"] = "Emergency Stop",
+        ["Suite.Kpi.LiveTemps"] = "LIVE TEMPERATURES",
+        ["Suite.Kpi.LiveLoad"] = "LIVE LOAD & POWER",
+        ["Suite.Kpi.RunState"] = "ENGINE STATUS",
+        ["Suite.Tab.Overview"] = "Overview & Controls",
+        ["Suite.Tab.History"] = "History & Comparison",
+        ["Suite.Tab.Technical"] = "Technical & Upstream",
+        ["Suite.Expander.Advanced"] = "Advanced Parameters & Safety Limits",
+        ["Suite.Section.Results"] = "Measured Results",
+
+        // v1.2.0 Page Header Titles & Subtitles (English)
+        ["Page.cpu-bench.Title"] = "CPU Benchmark",
+        ["Page.cpu-bench.Subtitle"] = "Deterministic Single-Core & Multi-Core Integer, FP64, SIMD, Compression & Crypto workloads",
+        ["Page.gpu-bench.Title"] = "GPU Benchmark",
+        ["Page.gpu-bench.Subtitle"] = "Direct3D 11 graphics shader & texture rendering (FPS / 1% Low), DirectCompute FP32 & VRAM bandwidth",
+        ["Page.mem-bench.Title"] = "Memory Benchmark",
+        ["Page.mem-bench.Subtitle"] = "Sequential Read/Write/Copy bandwidth (GB/s), Cache-to-RAM sweep & Sattolo pointer-chasing latency (ns)",
+        ["Page.cpu-stress.Title"] = "CPU Stress Test",
+        ["Page.cpu-stress.Subtitle"] = "Controlled processor stability testing with golden-checksum verification, WHEA correlation & thermal cutoff",
+        ["Page.gpu-stress.Title"] = "GPU Stress Test",
+        ["Page.gpu-stress.Subtitle"] = "Controlled DirectCompute SGEMM stability stress with atomic error verification, TDR detection & thermal cutoff",
+        ["Page.ram-test.Title"] = "RAM Integrity Tester",
+        ["Page.ram-test.Subtitle"] = "Non-destructive multi-threaded user-mode memory verification (Walking Bits, Alternating, Address, PRNG, Moving Inversions)",
+        ["Page.vram-test.Title"] = "VRAM Integrity Tester",
+        ["Page.vram-test.Subtitle"] = "DirectCompute GPU memory integrity testing with Walking Bits, Alternating, PRNG, Address-Rotated & byte-offset error reporting",
+        ["Page.throttling.Title"] = "Thermal Throttling Detector",
+        ["Page.throttling.Subtitle"] = "Confirmed hardware vs inferred thermal, power & current throttling diagnostics with idle protection",
+        ["Page.bottleneck.Title"] = "Intelligent Bottleneck Analyzer",
+        ["Page.bottleneck.Subtitle"] = "Evidence-based live workload bottleneck classification — zero fabricated bottleneck percentages",
+        ["Page.topology.Title"] = "Hardware Topology Explorer",
+        ["Page.topology.Subtitle"] = "Read-only CPU cores, caches, NUMA, ISA, memory DIMMs, PCIe link widths & USB controller tree"
     };
 
     private static Dictionary<string, string> BuildBengali() => new(StringComparer.Ordinal)
@@ -901,6 +947,52 @@ public static class LocalizationCatalog
         ["Ui.Expander.TariffConfig"] = "বিদ্যুৎ ট্যারিফ কনফিগারেশন",
         ["Ui.Expander.BatteryDetails"] = "ক্ষমতা, বৈদ্যুতিক ও স্থায়িত্বের বিবরণ",
         ["Settings.StorageUnitsLabel"] = "স্টোরেজ ইউনিট মানদণ্ড",
-        ["Settings.MaskSerialsCheck"] = "স্ক্রিনশট গোপনীয়তার জন্য UI-তে হার্ডওয়্যার সিরিয়াল নম্বর মাস্ক করুন"
+        ["Settings.MaskSerialsCheck"] = "স্ক্রিনশট গোপনীয়তার জন্য UI-তে হার্ডওয়্যার সিরিয়াল নম্বর মাস্ক করুন",
+
+        // v1.2.0 Performance & Diagnostics Suite Navigation & Controls (Bengali)
+        ["Nav.Cat.PerfSuite"] = "পারফরম্যান্স ও ডায়াগনস্টিকস",
+        ["Nav.CpuBench"] = "সিপিইউ বেঞ্চমার্ক",
+        ["Nav.GpuBench"] = "জিপিইউ বেঞ্চমার্ক",
+        ["Nav.MemBench"] = "মেমরি বেঞ্চমার্ক",
+        ["Nav.CpuStress"] = "সিপিইউ স্ট্রেস টেস্ট",
+        ["Nav.GpuStress"] = "জিপিইউ স্ট্রেস টেস্ট",
+        ["Nav.RamTest"] = "র‍্যাম টেস্টার",
+        ["Nav.VramTest"] = "ভির‍্যাম টেস্টার",
+        ["Nav.Throttling"] = "থার্মাল থ্রটলিং",
+        ["Nav.Bottleneck"] = "বটলনেক অ্যানালাইজার",
+        ["Nav.Topology"] = "হার্ডওয়্যার টপোলজি",
+
+        ["Suite.Btn.Start"] = "টেস্ট শুরু করুন",
+        ["Suite.Btn.Stop"] = "জরুরি বন্ধ",
+        ["Suite.Kpi.LiveTemps"] = "লাইভ তাপমাত্রা",
+        ["Suite.Kpi.LiveLoad"] = "লাইভ লোড ও বিদ্যুৎ",
+        ["Suite.Kpi.RunState"] = "ইঞ্জিন অবস্থা",
+        ["Suite.Tab.Overview"] = "সারসংক্ষেপ ও নিয়ন্ত্রণ",
+        ["Suite.Tab.History"] = "ইতিহাস ও তুলনা",
+        ["Suite.Tab.Technical"] = "টেকনিক্যাল ও আপস্ট্রিম",
+        ["Suite.Expander.Advanced"] = "অ্যাডভান্সড প্যারামিটার ও নিরাপত্তা সীমা",
+        ["Suite.Section.Results"] = "পরিমাপকৃত ফলাফল",
+
+        // v1.2.0 Page Header Titles & Subtitles (Bengali)
+        ["Page.cpu-bench.Title"] = "সিপিইউ বেঞ্চমার্ক",
+        ["Page.cpu-bench.Subtitle"] = "সিঙ্গেল-কোর ও মাল্টি-কোর ইন্টিজার, FP64, SIMD, কম্প্রেশন ও ক্রিপ্টোগ্রাফি পারফরম্যান্স পরিমাপ",
+        ["Page.gpu-bench.Title"] = "জিপিইউ বেঞ্চমার্ক",
+        ["Page.gpu-bench.Subtitle"] = "Direct3D 11 গ্রাফিক্স শেডার রেন্ডারিং (FPS / 1% Low), DirectCompute FP32 ও VRAM ব্যান্ডউইথ",
+        ["Page.mem-bench.Title"] = "মেমরি বেঞ্চমার্ক",
+        ["Page.mem-bench.Subtitle"] = "সিকোয়েন্সিয়াল Read/Write/Copy ব্যান্ডউইথ (GB/s), ক্যাশ-থেকে-র‍্যাম সুইপ ও র‍্যান্ডম ল্যাটেন্সি (ns)",
+        ["Page.cpu-stress.Title"] = "সিপিইউ স্ট্রেস টেস্ট",
+        ["Page.cpu-stress.Subtitle"] = "গোল্ডেন-চেকসাম যাচাই, WHEA এরর পর্যবেক্ষণ ও থার্মাল কাটঅফসহ নিয়ন্ত্রিত সিপিইউ স্থায়িত্ব পরীক্ষা",
+        ["Page.gpu-stress.Title"] = "জিপিইউ স্ট্রেস টেস্ট",
+        ["Page.gpu-stress.Subtitle"] = "DirectCompute SGEMM এরর যাচাই, TDR শনাক্তকরণ ও থার্মাল কাটঅফসহ নিয়ন্ত্রিত জিপিইউ স্ট্রেস পরীক্ষা",
+        ["Page.ram-test.Title"] = "র‍্যাম টেস্টার",
+        ["Page.ram-test.Subtitle"] = "ওএস রিজার্ভ সুরক্ষাসহ মাল্টি-থ্রেডেড ইউজার-মোড র‍্যাম ইন্টেগ্রিটি যাচাই (Walking Bits, Alternating, PRNG, Moving Inversions)",
+        ["Page.vram-test.Title"] = "ভির‍্যাম টেস্টার",
+        ["Page.vram-test.Subtitle"] = "DirectCompute জিপিইউ মেমরি ইন্টেগ্রিটি পরীক্ষা ও বাইট-অফসেট এরর রিপোর্টিং",
+        ["Page.throttling.Title"] = "থার্মাল থ্রটলিং ডিটেক্টর",
+        ["Page.throttling.Subtitle"] = "নিশ্চিত হার্ডওয়্যার সূচক বনাম টেলিমেট্রি থ্রটলিং বিশ্লেষণ ও আইডল সুরক্ষা",
+        ["Page.bottleneck.Title"] = "বটলনেক অ্যানালাইজার",
+        ["Page.bottleneck.Subtitle"] = "প্রমাণভিত্তিক লাইভ ওয়ার্কলোড বটলনেক শ্রেণিবিন্যাস — কোনো কাল্পনিক শতাংশ ছাড়াই",
+        ["Page.topology.Title"] = "হার্ডওয়্যার টপোলজি এক্সপ্লোরার",
+        ["Page.topology.Subtitle"] = "রিড-অনলি সিপিইউ কোর, ক্যাশ, NUMA, ISA, মেমরি DIMM, PCIe লিংক ও USB কন্ট্রোলার ট্রি"
     };
 }

@@ -3,7 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="clr-namespace:SystemPulsePro.App.Converters"
              xmlns:vm="clr-namespace:SystemPulsePro.App.ViewModels"
-             xmlns:views="clr-namespace:SystemPulsePro.App.Views">
+             xmlns:vmSuite="clr-namespace:SystemPulsePro.App.ViewModels.Suite"
+             xmlns:views="clr-namespace:SystemPulsePro.App.Views"
+             xmlns:viewsSuite="clr-namespace:SystemPulsePro.App.Views.Suite">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -70,6 +72,38 @@
             </DataTemplate>
             <DataTemplate DataType="{x:Type vm:AboutViewModel}">
                 <views:AboutView/>
+            </DataTemplate>
+
+            <!-- v1.2.0 Advanced Performance & Stability Suite (10 Native Modules) -->
+            <DataTemplate DataType="{x:Type vmSuite:CpuBenchmarkViewModel}">
+                <viewsSuite:CpuBenchmarkView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:GpuBenchmarkViewModel}">
+                <viewsSuite:GpuBenchmarkView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:MemoryBenchmarkViewModel}">
+                <viewsSuite:MemoryBenchmarkView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:CpuStressViewModel}">
+                <viewsSuite:CpuStressView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:GpuStressViewModel}">
+                <viewsSuite:GpuStressView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:RamTesterViewModel}">
+                <viewsSuite:RamTesterView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:VramTesterViewModel}">
+                <viewsSuite:VramTesterView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:ThermalThrottlingViewModel}">
+                <viewsSuite:ThermalThrottlingView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:BottleneckAnalyzerViewModel}">
+                <viewsSuite:BottleneckAnalyzerView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vmSuite:HardwareTopologyViewModel}">
+                <viewsSuite:HardwareTopologyView/>
             </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>

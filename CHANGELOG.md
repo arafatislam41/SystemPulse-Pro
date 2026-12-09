@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.2.0] — 2026-12-09 (Development Branch — Advanced Performance & Stability Suite)
+
+### Added
+- **10 Native Advanced Performance, Stability & Analysis Modules** (expanding SystemPulse Pro from `17` to **`27` modules**, organized inside one clean collapsible **`Performance & Diagnostics`** navigation group while preserving all 17 existing modules):
+  1. **CPU Benchmark**: Deterministic Single-Core & Multi-Core Integer, FP64, SIMD (`AVX2+FMA3`/`SSE2` auto-detected), lossless Brotli compression/decompression, SHA-256 & AES-256-GCM cryptography, scaling efficiency, and documented `SP-CPU v1` composite scoring (zero fabricated third-party score claims).
+  2. **Memory Benchmark** (`microsoft/X-Mem` + `ssvb/tinymembench` MIT adaptations): 64-byte aligned AVX2/SSE2 Sequential Read/Write/Copy (`GB/s`), Sattolo single-cycle pointer-chasing Random Latency (`ns`), `32 KiB`–`256 MiB` Cache-to-RAM working-set sweep, multi-thread scaling, and optional NUMA node pinning.
+  3. **GPU Benchmark** (Original MIT Direct3D 11 + DirectCompute 5.0 HLSL via `Vortice.Windows` v3.8.3): Hardware-accelerated offscreen 3D shader & procedural texture rendering (`Avg FPS`, `1% Low FPS`, `Avg/P99 Frame Time`), DirectCompute FP32 FMA (`GFLOP/s`), and device-local VRAM bandwidth (`GB/s`) across NVIDIA, AMD, and Intel GPUs.
+  4. **CPU Stress Test**: Quick/Standard/Custom profiles, Int/FP64/SSE2/AVX2+FMA3/Mixed workloads, configurable threads & duty-cycle intensity, deterministic golden-checksum error detection, native `wevtapi.dll` WHEA Event Log correlation, and strict Standard-Mode missing-thermal-sensor safety gating.
+  5. **GPU Stress Test** (`wilicc/gpu-burn` BSD-2-Clause adaptation ported to vendor-neutral HLSL): Tiled 1024×1024 FP32 SGEMM + atomic epsilon error-comparison stability testing with DXGI `DEVICE_REMOVED`/TDR detection and live thermal cutoffs.
+  6. **RAM Integrity Tester**: Multi-threaded unmanaged memory pattern verifier (Walking 1s, Walking 0s, Alternating, Address-Dependent, Deterministic Seeded PRNG, Moving Inversions) with strict `>= 25%` / `>= 2 GiB` OS free-memory headroom reservation (preventing OS paging onto unhealthy disks) and guaranteed `NativeMemory.AlignedFree` cleanup.
+  7. **VRAM Integrity Tester** (`GpuZelenograd/memtest_vulkan` zlib adaptation ported to HLSL): Reversed-write/rotated-read GPU compute memory verification plus Walking 1s/0s, Alternating & Seeded PRNG patterns, atomic byte-offset & XOR bitmask reporting, and strict desktop VRAM reservation (`<= 70%` and `>= 512 MiB` free).
+  8. **Thermal Throttling Detector**: Separates Confirmed Hardware indicators (`PROCHOT`, `PPT`/`TDC`/`EDC`, NVML thermal/power caps) from Suspected Telemetry inferences, enforces strict idle downclocking protection (`< 40%` CPU / `< 35%` GPU), and records a session throttling event timeline.
+  9. **Intelligent Bottleneck Analyzer**: Rolling multi-window telemetry evaluator combining per-core CPU load, GPU load, VRAM pressure, RAM pressure, read-only Windows `pdh.dll` PhysicalDisk queue depth/latency/throughput, and throttling flags to produce evidence-based classifications (`Insufficient Evidence`, `Balanced`, `CPU-Limited`, `GPU-Limited`, `RAM Capacity`, `VRAM Capacity`, `Storage I/O`, `Thermal`, `Power`, `Mixed`) with **zero fabricated bottleneck percentages**.
+  10. **Advanced Hardware Topology Explorer** (`open-mpi/hwloc` BSD-3-Clause `topology-windows.c` adaptation): Interactive hierarchical TreeView + property inspector displaying CPU packages/sockets, physical/logical cores, P/E `EfficiencyClass`, SMT, L1/L2/L3 caches, NUMA nodes, Processor Groups, runtime ISA extensions, SMBIOS memory DIMMs/ECC, CfgMgr32 PCIe Root Complex/Bridge/Endpoint negotiated vs max link speeds, and USB controller trees.
+- **Unified Safety Supervisor & Isolated Worker Architecture (`SystemPulsePro.Worker.exe`)**: All intensive workloads execute out-of-process inside a Windows **Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** with parent watchdog heartbeat, strict mutual exclusion, live thermal/WHEA/TDR/error emergency abort, immediate Stop button, and zero UI blocking.
+- **Unified SQLite Diagnostic History & Privacy-Redacted Exports**: Added `diagnostic_runs` persistence table, previous-run comparison deltas, and privacy-redacted **HTML, CSV, and JSON** exports across all new tools.
+- **Compliance & Transparency Deliverables**: Added `THIRD_PARTY_NOTICES.md`, `docs/UPSTREAM_INTEGRATION_v1.2.0.md`, and `SBOM_v1.2.0.json` documenting every audited, integrated, and license-excluded upstream repository (`prime95`, `stress-ng`, `memtester`, `memtest86plus`, `clpeak`, and `CoreMark®` trademark boundaries).
+
+### Testing
+- Preserved all `91` existing regression tests and added `10` new `v1.2.0` automated tests (`V120AdvancedSuiteTests`) for **`101 / 101` passing tests** (`95` CI-safe + `6` PhysicalHardware), `0` warnings, `0` errors, `0` vulnerable NuGet packages.
+
+---
+
 ## [1.1.3] — 2026-12-09 (Development Branch — Stability, Upstream Storage Integration & Progressive Disclosure UX)
 
 ### Added
