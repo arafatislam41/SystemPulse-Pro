@@ -10,6 +10,12 @@ namespace SystemPulsePro.Infrastructure.Diagnostics;
 public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
 {
     private readonly DiskPartitionService _partitionService;
+    private readonly CrystalDiskStorageProbeService _crystalProbe;
+    private readonly object _scanCacheLock = new();
+    private List<SmartCtlScannedDevice>? _cachedScannedDevices;
+    private DateTime _cachedScanUtc = DateTime.MinValue;
+    private string? _cachedScanSmartCtlPath;
+    private string? _cachedSmartCtlVersion;
     private volatile SmartCtlProbeDiagnostics _lastDiagnostics = new(
         IsInstalled: false,
         IsBundled: false,
@@ -25,9 +31,12 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
 
     public SmartCtlProbeDiagnostics LastDiagnostics => _lastDiagnostics;
 
-    public SmartCtlDiagnosticsService(DiskPartitionService? partitionService = null)
+    public SmartCtlDiagnosticsService(
+        DiskPartitionService? partitionService = null,
+        CrystalDiskStorageProbeService? crystalProbe = null)
     {
         _partitionService = partitionService ?? new DiskPartitionService();
+        _crystalProbe = crystalProbe ?? new CrystalDiskStorageProbeService();
     }
 
     public static string BundledSmartCtlExpectedPath =>
@@ -163,11 +172,15 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
 
         if (string.IsNullOrWhiteSpace(smartCtlPath))
         {
+            var nativeEnriched = EnrichWindowsDrivesWithNativeCrystalProbe(wmiDrives);
+            int nativeCount = nativeEnriched.Count(d => d.SmartSource.Contains("Native NVMe", StringComparison.OrdinalIgnoreCase));
             _lastDiagnostics = new SmartCtlProbeDiagnostics(
-                false, false, null, null, DateTime.UtcNow, 0, 0, false, 0,
-                "smartctl.exe not found (using Windows WMI Storage fallback).",
+                false, false, null, null, DateTime.UtcNow, 0, nativeCount, false, 0,
+                nativeCount > 0
+                    ? $"smartctl.exe not found; queried {nativeCount} NVMe drive(s) via native StorageQuery + Windows Storage API."
+                    : "smartctl.exe not found (using Windows WMI Storage fallback).",
                 [$"Expected bundled binary at {BundledSmartCtlExpectedPath}"]);
-            return wmiDrives;
+            return nativeEnriched;
         }
 
         var smartDrives = new List<StorageDriveInfo>();
@@ -179,13 +192,45 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
 
         try
         {
-            var scanRes = await RunProcessAsync(smartCtlPath, "--scan --json", TimeSpan.FromSeconds(10), cancellationToken);
-            var scanMeta = SmartCtlJsonParser.ParseDiagnosticMetadata(scanRes.StdOut);
-            versionStr = scanMeta.VersionString;
-            permDenied |= scanMeta.IsPermissionDenied;
-            diagMessages.AddRange(scanMeta.Messages);
+            List<SmartCtlScannedDevice> scanned;
+            bool usedCachedScan = false;
+            lock (_scanCacheLock)
+            {
+                if (_cachedScannedDevices is { Count: > 0 } &&
+                    string.Equals(_cachedScanSmartCtlPath, smartCtlPath, StringComparison.OrdinalIgnoreCase) &&
+                    (DateTime.UtcNow - _cachedScanUtc).TotalMinutes < 10 &&
+                    _cachedScannedDevices.Count >= wmiDrives.Count)
+                {
+                    scanned = new List<SmartCtlScannedDevice>(_cachedScannedDevices);
+                    versionStr = _cachedSmartCtlVersion;
+                    usedCachedScan = true;
+                }
+                else
+                {
+                    scanned = [];
+                }
+            }
 
-            var scanned = SmartCtlJsonParser.ParseScanOutput(scanRes.StdOut ?? string.Empty).ToList();
+            if (!usedCachedScan)
+            {
+                var scanRes = await RunProcessAsync(smartCtlPath, "--scan --json", TimeSpan.FromSeconds(10), cancellationToken);
+                var scanMeta = SmartCtlJsonParser.ParseDiagnosticMetadata(scanRes.StdOut);
+                versionStr = scanMeta.VersionString;
+                permDenied |= scanMeta.IsPermissionDenied;
+                diagMessages.AddRange(scanMeta.Messages);
+
+                scanned = SmartCtlJsonParser.ParseScanOutput(scanRes.StdOut ?? string.Empty).ToList();
+                if (scanned.Count > 0)
+                {
+                    lock (_scanCacheLock)
+                    {
+                        _cachedScannedDevices = new List<SmartCtlScannedDevice>(scanned);
+                        _cachedScanSmartCtlPath = smartCtlPath;
+                        _cachedSmartCtlVersion = versionStr;
+                        _cachedScanUtc = DateTime.UtcNow;
+                    }
+                }
+            }
             scannedCount = scanned.Count;
 
             // If --scan returned empty on Windows despite WMI finding physical disks, probe /dev/pd{idx} directly
@@ -276,10 +321,40 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
             diagMessages.Distinct().Take(12).ToList());
 
         if (smartDrives.Count == 0)
-            return wmiDrives;
+            return EnrichWindowsDrivesWithNativeCrystalProbe(wmiDrives);
 
         // Merge Windows volume/drive-letter/partition metadata into smartctl results without dropping unmatched WMI drives
-        return MergeSmartWithWindowsDrives(smartDrives, wmiDrives, standbySkipped > 0);
+        var merged = MergeSmartWithWindowsDrives(smartDrives, wmiDrives, standbySkipped > 0);
+        return merged.Select(d => _crystalProbe.EnrichDriveWithNativeMetadata(d)).ToList();
+    }
+
+    private IReadOnlyList<StorageDriveInfo> EnrichWindowsDrivesWithNativeCrystalProbe(IReadOnlyList<StorageDriveInfo> wmiDrives)
+    {
+        var result = new List<StorageDriveInfo>(wmiDrives.Count);
+        foreach (var wd in wmiDrives)
+        {
+            if (wd.MediaKind == StorageMediaKind.NvmeSsd)
+            {
+                var nativeNvme = _crystalProbe.TryProbeNvmeDriveNative(wd.DiskIndex, wd.CapacityBytes);
+                if (nativeNvme is not null)
+                {
+                    result.Add(nativeNvme with
+                    {
+                        DiskIndex = wd.DiskIndex,
+                        DeviceId = wd.DeviceId,
+                        DriveLetters = wd.DriveLetters,
+                        Volumes = wd.Volumes,
+                        CapacityBytes = nativeNvme.CapacityBytes ?? wd.CapacityBytes,
+                        PartitionLayout = wd.PartitionLayout
+                    });
+                    continue;
+                }
+            }
+
+            result.Add(_crystalProbe.EnrichDriveWithNativeMetadata(wd));
+        }
+
+        return result;
     }
 
     private static IReadOnlyList<StorageDriveInfo> MergeSmartWithWindowsDrives(
@@ -365,7 +440,8 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
         {
             using var diskSearcher = new ManagementObjectSearcher("SELECT Index, DeviceID, Manufacturer, Model, SerialNumber, FirmwareRevision, InterfaceType, MediaType, Size FROM Win32_DiskDrive");
             diskSearcher.Options.Timeout = TimeSpan.FromSeconds(5);
-            foreach (ManagementObject disk in diskSearcher.Get())
+            using var diskCollection = diskSearcher.Get();
+            foreach (ManagementObject disk in diskCollection)
             {
                 using (disk)
                 {
@@ -423,7 +499,8 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
                 "SELECT DeviceId, Manufacturer, FriendlyName, SerialNumber, FirmwareVersion, BusType, MediaType, HealthStatus, Size, SpindleSpeed FROM MSFT_PhysicalDisk");
             pdSearcher.Options.Timeout = TimeSpan.FromSeconds(5);
 
-            foreach (ManagementObject pd in pdSearcher.Get())
+            using var pdCollection = pdSearcher.Get();
+            foreach (ManagementObject pd in pdCollection)
             {
                 using (pd)
                 {
@@ -462,7 +539,8 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
                             @"root\Microsoft\Windows\Storage",
                             $"SELECT Temperature, Wear, PowerOnHours, ReadErrorsUncorrected, WriteErrorsUncorrected, StartStopCycleCount, LoadUnloadCycleCount FROM MSFT_StorageReliabilityCounter WHERE DeviceId = '{idx}'");
                         relSearcher.Options.Timeout = TimeSpan.FromSeconds(4);
-                        foreach (ManagementObject rel in relSearcher.Get())
+                        using var relCollection = relSearcher.Get();
+                        foreach (ManagementObject rel in relCollection)
                         {
                             using (rel)
                             {
@@ -638,7 +716,8 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
             var escaped = deviceId.Replace("\\", "\\\\");
             using var partSearcher = new ManagementObjectSearcher(
                 $"ASSOCIATORS OF {{Win32_DiskDrive.DeviceID='{escaped}'}} WHERE AssocClass = Win32_DiskDriveToDiskPartition");
-            foreach (ManagementObject part in partSearcher.Get())
+            using var partCollection = partSearcher.Get();
+            foreach (ManagementObject part in partCollection)
             {
                 using (part)
                 {
@@ -646,7 +725,8 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
                     if (string.IsNullOrWhiteSpace(partId)) continue;
                     using var logSearcher = new ManagementObjectSearcher(
                         $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{partId}'}} WHERE AssocClass = Win32_LogicalDiskToPartition");
-                    foreach (ManagementObject logical in logSearcher.Get())
+                    using var logCollection = logSearcher.Get();
+                    foreach (ManagementObject logical in logCollection)
                     {
                         using (logical)
                         {

@@ -204,6 +204,20 @@ public sealed record StorageDriveInfo
     public double? WriteRateMbPerSec { get; init; }
     public double? ActivityPercent { get; init; }
 
+    // Upstream CrystalDiskInfo-equivalent storage classification, transfer mode & SMART evaluation
+    public CrystalDiskHealthStatus CrystalHealthStatus { get; init; } = CrystalDiskHealthStatus.Unknown;
+    public string CrystalHealthLabel { get; init; } = "Unknown";
+    public CrystalDiskSsdVendor VendorSchema { get; init; } = CrystalDiskSsdVendor.Unknown;
+    public string CurrentTransferMode { get; init; } = "N/A";
+    public string MaxTransferMode { get; init; } = "N/A";
+    public string StandardVersion { get; init; } = "N/A";
+    public string SupportedFeatures { get; init; } = "N/A";
+    public long? HostReadCommands { get; init; }
+    public long? HostWriteCommands { get; init; }
+    public long? ControllerBusyMinutes { get; init; }
+    public long? WarningCompositeTempMinutes { get; init; }
+    public long? CriticalCompositeTempMinutes { get; init; }
+
     public string SmartSource { get; init; } = "Unavailable";
     public string? DiagnosticNotes { get; init; }
     public HealthState HealthState { get; init; } = HealthState.Unknown;
@@ -213,6 +227,12 @@ public sealed record StorageDriveInfo
 
     // Read-only disk partition layout
     public DiskPartitionLayout? PartitionLayout { get; init; }
+
+    public string TransferModeDisplay =>
+        (!string.IsNullOrWhiteSpace(CurrentTransferMode) && CurrentTransferMode != "N/A") ||
+        (!string.IsNullOrWhiteSpace(MaxTransferMode) && MaxTransferMode != "N/A")
+            ? $"{(string.IsNullOrWhiteSpace(CurrentTransferMode) || CurrentTransferMode == "N/A" ? "----" : CurrentTransferMode)} | {(string.IsNullOrWhiteSpace(MaxTransferMode) || MaxTransferMode == "N/A" ? "----" : MaxTransferMode)}"
+            : "N/A";
 
     public double? PowerOnDays => PowerOnHours.HasValue ? Math.Round(PowerOnHours.Value / 24.0, 1) : null;
     public double? PowerOnYears => PowerOnHours.HasValue ? Math.Round(PowerOnHours.Value / 8760.0, 2) : null;

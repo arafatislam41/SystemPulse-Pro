@@ -13,7 +13,8 @@ public static class DiskSpdXmlParser
         int blockSizeKb,
         int queueDepth,
         int threads,
-        bool isWriteWorkload)
+        bool isWriteWorkload,
+        bool useDecimalMegabytes = false)
     {
         if (string.IsNullOrWhiteSpace(xmlContent))
             return null;
@@ -21,7 +22,10 @@ public static class DiskSpdXmlParser
         try
         {
             var doc = XDocument.Parse(xmlContent);
-            var timeSpan = doc.Descendants("TimeSpan").FirstOrDefault();
+            // Microsoft DiskSpd v2.0-v2.3 emits <Results><Profile><TimeSpans><TimeSpan> (configuration)
+            // BEFORE <Results><TimeSpan> (measured output containing <TestTimeSeconds>).
+            var timeSpan = doc.Root?.Elements("TimeSpan").FirstOrDefault(ts => ts.Element("TestTimeSeconds") is not null)
+                           ?? doc.Descendants("TimeSpan").FirstOrDefault(ts => ts.Element("TestTimeSeconds") is not null);
             if (timeSpan is null)
                 return null;
 
@@ -55,7 +59,8 @@ public static class DiskSpdXmlParser
             if (relevantOps == 0)
                 relevantOps = totalReadOps + totalWriteOps;
 
-            double throughputMbPerSec = (relevantBytes / (1024.0 * 1024.0)) / testSeconds;
+            double throughputMbPerSec = Analytics.CrystalDiskMarkMethodology.ComputeThroughputMbPerSec(
+                relevantBytes, testSeconds, useDecimalMegabytes);
             double iops = relevantOps / testSeconds;
 
             double? avgLatency = null;

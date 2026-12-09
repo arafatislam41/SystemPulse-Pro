@@ -3,64 +3,85 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:SystemPulsePro.App.Controls">
     <StackPanel>
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="140"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-
-                <controls:RadialGaugeControl Grid.Column="0" Width="126" Height="126"
-                                             Value="{Binding UsagePercentNumeric}" Minimum="0" Maximum="100"
-                                             Unit="%" Label="RAM USED" ValueFormat="F1"/>
-
-                <UniformGrid Grid.Column="1" Columns="3" Margin="14,0,0,0" VerticalAlignment="Center">
-                    <Border Style="{StaticResource SubTileCard}" Margin="4">
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Loc.Ram.UsedTotal}" Style="{StaticResource KpiLabelText}"/>
-                            <TextBlock Text="{Binding UsedPhysicalDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            <TextBlock Text="{Binding TotalPhysicalDisplay, StringFormat='of {0} total'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SubTileCard}" Margin="4">
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Loc.Ram.Available}" Style="{StaticResource KpiLabelText}"/>
-                            <TextBlock Text="{Binding AvailablePhysicalDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            <TextBlock Text="{Binding CommitDisplay, StringFormat='Commit: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SubTileCard}" Margin="4">
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Loc.Ram.SpeedThermal}" Style="{StaticResource KpiLabelText}"/>
-                            <TextBlock Text="{Binding ClockDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            <TextBlock Text="{Binding TemperatureDisplay, StringFormat='DIMM Temp: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        </StackPanel>
-                    </Border>
-                </UniformGrid>
-            </Grid>
+        <!-- LEVEL 1: Compact Memory Summary Strip (Exact IEC GiB Units) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13">
+            <UniformGrid Columns="4" Margin="-4,0">
+                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                    <StackPanel>
+                        <TextBlock Text="MEMORY UTILIZATION" Style="{StaticResource KpiLabelText}"/>
+                        <TextBlock Text="{Binding UsagePercentDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,4"/>
+                        <ProgressBar Value="{Binding UsageBarValue, Mode=OneWay}" Minimum="0" Maximum="100" Height="5"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Ram.UsedTotal}" Style="{StaticResource KpiLabelText}"/>
+                        <TextBlock Text="{Binding UsedPhysicalDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
+                        <TextBlock Text="{Binding TotalPhysicalDisplay, StringFormat='of {0} total'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Ram.Available}" Style="{StaticResource KpiLabelText}"/>
+                        <TextBlock Text="{Binding AvailablePhysicalDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
+                        <TextBlock Text="{Binding CommitDisplay, StringFormat='Commit: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Ram.SpeedThermal}" Style="{StaticResource KpiLabelText}"/>
+                        <TextBlock Text="{Binding ClockDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
+                        <TextBlock Text="{Binding TemperatureDisplay, StringFormat='DIMM Temp: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
         </Border>
 
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Loc.Ram.TrendTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
-                <controls:LiveChartControl Height="200" Series="{Binding RamSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%"/>
-            </StackPanel>
-        </Border>
+        <!-- LEVEL 2 & LEVEL 3 INTERNAL TABS (PERSISTED) -->
+        <Border Style="{StaticResource PulseCard}" Padding="14,10,14,14">
+            <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+                <TabItem Header="{DynamicResource Loc.Ui.Tab.Overview}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Ram.TrendTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                        <controls:LiveChartControl Height="195" Series="{Binding RamSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%" Margin="0,0,0,12"/>
+                        <DataGrid ItemsSource="{Binding MemoryDetails}" MaxHeight="240">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Metric" Binding="{Binding Property}" Width="210">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/></Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="1.1*">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock"><Setter Property="FontFamily" Value="{StaticResource MonoFont}"/></Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="Details" Binding="{Binding Detail}" Width="1.4*">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                            <Setter Property="FontSize" Value="11.5"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </TabItem>
 
-        <Border Style="{StaticResource PulseCard}">
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Loc.Ram.ModulesTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
-                <DataGrid ItemsSource="{Binding Modules}" MaxHeight="260">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="110"/>
-                        <DataGridTextColumn Header="Capacity" Binding="{Binding Capacity}" Width="105"/>
-                        <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="145"/>
-                        <DataGridTextColumn Header="Speed" Binding="{Binding Speed}" Width="100"/>
-                        <DataGridTextColumn Header="Manufacturer" Binding="{Binding Manufacturer}" Width="140"/>
-                        <DataGridTextColumn Header="Part Number" Binding="{Binding PartNumber}" Width="*"/>
-                    </DataGrid.Columns>
-                </DataGrid>
-            </StackPanel>
+                <TabItem Header="{DynamicResource Loc.Ram.ModulesTitle}">
+                    <DataGrid ItemsSource="{Binding Modules}" MaxHeight="340">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="110"/>
+                            <DataGridTextColumn Header="Capacity" Binding="{Binding Capacity}" Width="105"/>
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="145"/>
+                            <DataGridTextColumn Header="Speed" Binding="{Binding Speed}" Width="100"/>
+                            <DataGridTextColumn Header="Manufacturer" Binding="{Binding Manufacturer}" Width="140"/>
+                            <DataGridTextColumn Header="Part Number" Binding="{Binding PartNumber}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+            </TabControl>
         </Border>
     </StackPanel>
 </UserControl>

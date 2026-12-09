@@ -108,7 +108,8 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
         ISystemPrivilegeService privilegeService,
         ISmartDiagnosticsService smartService,
         IReportExportService exportService,
-        AdvancedHardwareAccessViewModel accessPanel)
+        AdvancedHardwareAccessViewModel accessPanel,
+        UiStateService? uiState = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -116,6 +117,24 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
         _smartService = smartService;
         _exportService = exportService;
         _accessPanel = accessPanel;
+        AttachUiState(uiState, defaultTab: 0);
+    }
+
+    [RelayCommand]
+    private void CopyDiagnosticsTable()
+    {
+        var tsv = UiStateService.BuildTsv(
+            FilteredDiagnostics,
+            ("Domain", d => d.Domain),
+            ("Metric", d => d.MetricName),
+            ("Value", d => d.CurrentValue),
+            ("Status", d => d.StatusLabel),
+            ("Source", d => d.DataSource),
+            ("Last OK", d => d.LastSuccessDisplay),
+            ("Reason", d => d.ReasonDetail),
+            ("Solution", d => d.ActionableSolution));
+        if (UiStateService.TryCopyText(tsv))
+            ActionNotice = $"Copied {FilteredDiagnostics.Count} sensor diagnostic rows (TSV).";
     }
 
     [RelayCommand]

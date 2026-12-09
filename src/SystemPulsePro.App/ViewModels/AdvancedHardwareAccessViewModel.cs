@@ -27,6 +27,7 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
     private readonly ISettingsService _settingsService;
     private readonly ISystemPrivilegeService _privilegeService;
     private readonly LocalizationService _localization;
+    private readonly object _syncLock = new();
 
     private HardwareAccessEvaluation? _latestEvaluation;
     private bool _dismissedInSession;
@@ -97,6 +98,15 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
 
     public void RefreshFromCurrentState(bool forceInvalidateCache = false)
     {
+        var app = Application.Current;
+        if (app is not null && !app.Dispatcher.CheckAccess() &&
+            !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished &&
+            app.Dispatcher.Thread.IsAlive)
+        {
+            app.Dispatcher.Invoke(() => RefreshFromCurrentState(forceInvalidateCache));
+            return;
+        }
+
         if (forceInvalidateCache)
             _privilegeService.InvalidateDiagnosticCache();
 
@@ -153,7 +163,8 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
 
         HeaderStatusText = _localization.Get(eval.StatusTitleKey);
         var baseTooltip = _localization.Get(eval.StatusTooltipKey);
-        HeaderStatusTooltip = $"{baseTooltip}\n({eval.DynamicSummaryLine})";
+        var clickCue = _localization.Get("PermStatus.ClickToTogglePanel");
+        HeaderStatusTooltip = $"{baseTooltip}\n({eval.DynamicSummaryLine})\n{clickCue}";
 
         DetectedPrivilegeDisplay = _localization.Get(eval.IsAdministrator
             ? "AccessPanel.PrivilegeAdmin"
@@ -206,18 +217,13 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
     {
         if (IsOpen)
         {
+            _dismissedInSession = true;
             IsOpen = false;
             return;
         }
 
-        if (IsAdvancedModeActiveAndFunctioning && NavigateToDiagnosticsAsync is not null)
-        {
-            // When Advanced Mode is already active & functioning, clicking header status opens Sensor Diagnostics
-            // instead of showing a promotional upgrade prompt.
-            _ = NavigateToDiagnosticsAsync();
-            return;
-        }
-
+        // Always allow reopening the centralized Hardware Access Panel after dismissal
+        // (in Advanced Mode Active, the panel displays a non-promotional Active status banner — never an upgrade button).
         OpenPanel();
     }
 
@@ -527,25 +533,28 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
         ObservableCollection<LocalizedCapabilityRow> target,
         IReadOnlyList<HardwareCapabilityItem> source)
     {
-        var desired = source.Select(item => new LocalizedCapabilityRow(
-            item.Key,
-            _localization.Get(item.TitleKey),
-            item.State,
-            _localization.Get(item.StatusBadgeKey),
-            item.DetailText)).ToList();
-
-        if (target.Count == desired.Count)
+        lock (_syncLock)
         {
-            for (int i = 0; i < desired.Count; i++)
-            {
-                if (!Equals(target[i], desired[i]))
-                    target[i] = desired[i];
-            }
-            return;
-        }
+            var desired = source.Select(item => new LocalizedCapabilityRow(
+                item.Key,
+                _localization.Get(item.TitleKey),
+                item.State,
+                _localization.Get(item.StatusBadgeKey),
+                item.DetailText)).ToList();
 
-        target.Clear();
-        foreach (var row in desired)
-            target.Add(row);
+            if (target.Count == desired.Count)
+            {
+                for (int i = 0; i < desired.Count; i++)
+                {
+                    if (!Equals(target[i], desired[i]))
+                        target[i] = desired[i];
+                }
+                return;
+            }
+
+            target.Clear();
+            foreach (var row in desired)
+                target.Add(row);
+        }
     }
 }

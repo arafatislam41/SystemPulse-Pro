@@ -7,15 +7,59 @@ namespace SystemPulsePro.App.ViewModels;
 
 public abstract partial class ModuleViewModelBase : ObservableObject
 {
+    private UiStateService? _uiState;
+    private bool _restoringUiState;
+
     public abstract string ModuleKey { get; }
     public abstract string Title { get; }
     public abstract string Subtitle { get; }
 
     protected TemperatureUnit TempUnit { get; private set; } = TemperatureUnit.Celsius;
+    protected StorageUnitStandard StorageUnits { get; private set; } = StorageUnitStandard.BinaryIec;
+    protected bool MaskSerials { get; private set; } = true;
+
+    [ObservableProperty] private int _selectedTabIndex;
+
+    partial void OnSelectedTabIndexChanged(int value)
+    {
+        if (_restoringUiState)
+            return;
+        _uiState?.SetSelectedTab(ModuleKey, value);
+    }
+
+    protected void AttachUiState(UiStateService? uiState, int defaultTab = 0)
+    {
+        _uiState = uiState;
+        if (uiState is null)
+            return;
+
+        _restoringUiState = true;
+        try
+        {
+            SelectedTabIndex = uiState.GetSelectedTab(ModuleKey, defaultTab);
+            StorageUnits = uiState.StorageUnitStandard;
+            MaskSerials = uiState.MaskSerialNumbersInUi;
+        }
+        finally
+        {
+            _restoringUiState = false;
+        }
+    }
+
+    protected bool GetSavedSectionExpanded(string sectionKey, bool defaultExpanded = false) =>
+        _uiState?.GetSectionExpanded(sectionKey, defaultExpanded) ?? defaultExpanded;
+
+    protected void SaveSectionExpanded(string sectionKey, bool isExpanded)
+    {
+        if (!_restoringUiState)
+            _uiState?.SetSectionExpanded(sectionKey, isExpanded);
+    }
 
     public void ApplySnapshot(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
     {
         TempUnit = settings.TemperatureUnit;
+        StorageUnits = settings.StorageUnitStandard;
+        MaskSerials = settings.MaskSerialNumbersInUi;
         OnSnapshotUpdated(snapshot, buffer, settings);
     }
 
@@ -25,7 +69,11 @@ public abstract partial class ModuleViewModelBase : ObservableObject
 
     protected string FormatTemp(double? celsius) => MetricFormatter.FormatTemperature(celsius, TempUnit);
     protected static string FormatVal(double? value, string unit = "", string fmt = "F1") => MetricFormatter.FormatNullable(value, unit, fmt);
-    protected static string FormatBytes(long? bytes) => MetricFormatter.FormatBytes(bytes);
+    protected string FormatStorageBytes(long? bytes) => MetricFormatter.FormatStorageBytes(bytes, StorageUnits);
+    protected string FormatCapacityDual(long? bytes) => MetricFormatter.FormatCapacityDual(bytes, StorageUnits);
+    protected string FormatDataVolume(long? bytes) => MetricFormatter.FormatDataVolume(bytes, StorageUnits);
+    protected string FormatSerial(string? serial) => MetricFormatter.MaskSerialNumber(serial, MaskSerials);
+    protected static string FormatBytes(long? bytes) => MetricFormatter.FormatBinaryBytes(bytes);
     protected static string FormatInt(long? value, string unit = "") => MetricFormatter.FormatInt(value, unit);
 
     /// <summary>

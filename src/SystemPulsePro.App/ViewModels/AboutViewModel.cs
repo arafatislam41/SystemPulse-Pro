@@ -66,7 +66,9 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         new("Microsoft.Data.Sqlite / SQLite", "10.0 / Public Domain", "MIT / Public Domain", "Microsoft & SQLite Authors", "Local WAL telemetry & energy history"),
         new("CommunityToolkit.Mvvm", "8.4.2", "MIT", ".NET Foundation", "Source-generated MVVM framework"),
         new("PawnIO Driver (Optional External)", "2.2.0", "Freeware binary / GPLv2 source", "namazso (pawnio.eu)", "NOT bundled; optional user-approved Microsoft-signed kernel driver"),
-        new("Microsoft DiskSpd (Optional External)", "Official", "MIT", "Microsoft", "NOT bundled; optional benchmark CLI (built-in Direct I/O fallback)")
+        new("Microsoft DiskSpd (Optional External)", "Official", "MIT source / MS EULA binary", "Microsoft", "NOT bundled (binary non-redistributable); optional external benchmark CLI"),
+        new("CrystalDiskInfo (Upstream Reference)", "9.9.5", "MIT", "hiyohiyo / Noriyuki Miyazaki & Minkyu Kim", "Clean-room C# adaptation of NVMe IOCTL probe, PCIe link speed & CheckDiskStatus rules"),
+        new("CrystalDiskMark (Upstream Reference)", "9.0.3", "MIT", "hiyohiyo / Noriyuki Miyazaki", "Clean-room C# adaptation of DiskSpd profiles, CLI flags & peak/min-latency aggregation")
     ];
 
     public AboutViewModel(
@@ -74,13 +76,15 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         ISettingsService settingsService,
         ISystemPrivilegeService privilegeService,
         IReportExportService exportService,
-        LocalizationService localization)
+        LocalizationService localization,
+        UiStateService? uiState = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
         _privilegeService = privilegeService;
         _exportService = exportService;
         _localization = localization;
+        AttachUiState(uiState, defaultTab: 0);
 
         _localization.LanguageChanged += (_, _) =>
         {

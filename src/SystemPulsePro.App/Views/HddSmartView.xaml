@@ -3,134 +3,102 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:SystemPulsePro.App.Controls">
     <StackPanel>
-        <!-- Drive Selector -->
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
+        <!-- LEVEL 1: Compact Drive Selector -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="14,12">
             <StackPanel>
-                <Grid Margin="0,0,0,10">
+                <Grid Margin="0,0,0,8">
                     <StackPanel>
                         <TextBlock Text="{DynamicResource Loc.Hdd.InspectorTitle}" Style="{StaticResource SectionTitleText}"/>
-                        <TextBlock Text="{Binding HddCountSummary}" Style="{StaticResource MutedCaptionText}" Margin="0,3,0,0"/>
+                        <TextBlock Text="{Binding HddCountSummary}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <CheckBox Content="Include SSDs in SMART Inspector" IsChecked="{Binding ShowAllDrivesInSmartInspector}" Margin="0,0,14,0"/>
+                        <CheckBox Content="Include SSDs" IsChecked="{Binding ShowAllDrivesInSmartInspector}" Margin="0,0,12,0" FontSize="12"/>
                         <Button Content="{DynamicResource Loc.Hdd.ScanButton}" Command="{Binding RefreshSmartCommand}" Style="{StaticResource SubtleButton}"/>
                     </StackPanel>
                 </Grid>
 
-                <DataGrid ItemsSource="{Binding Drives}" SelectedItem="{Binding SelectedDrive}" MaxHeight="220">
+                <DataGrid ItemsSource="{Binding Drives}" SelectedItem="{Binding SelectedDrive}" MaxHeight="160">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Manufacturer" Binding="{Binding Raw.Manufacturer}" Width="110"/>
-                        <DataGridTextColumn Header="Drive Model" Binding="{Binding Raw.Model}" Width="1.4*"/>
+                        <DataGridTextColumn Header="Drive Model" Binding="{Binding Raw.Model}" Width="1.5*"/>
                         <DataGridTextColumn Header="Type" Binding="{Binding Raw.MediaKindLabel}" Width="84"/>
-                        <DataGridTextColumn Header="Style" Binding="{Binding PartitionStyleDisplay}" Width="60"/>
-                        <DataGridTextColumn Header="Temp" Binding="{Binding TemperatureDisplay}" Width="72"/>
-                        <DataGridTextColumn Header="Reallocated" Binding="{Binding ReallocatedDisplay}" Width="88"/>
-                        <DataGridTextColumn Header="Pending" Binding="{Binding PendingDisplay}" Width="75"/>
-                        <DataGridTextColumn Header="Uncorrectable" Binding="{Binding UncorrectableDisplay}" Width="95"/>
-                        <DataGridTextColumn Header="SMART" Binding="{Binding SmartStatusDisplay}" Width="75"/>
+                        <DataGridTextColumn Header="Capacity" Binding="{Binding CapacityDisplay}" Width="92"/>
+                        <DataGridTextColumn Header="Temp" Binding="{Binding TemperatureDisplay}" Width="70"/>
+                        <DataGridTextColumn Header="Realloc" Binding="{Binding ReallocatedDisplay}" Width="72"/>
+                        <DataGridTextColumn Header="Pending" Binding="{Binding PendingDisplay}" Width="72"/>
+                        <DataGridTextColumn Header="CDI Health" Binding="{Binding CrystalHealthDisplay}" Width="102"/>
+                        <DataGridTextColumn Header="SMART" Binding="{Binding SmartStatusDisplay}" Width="74"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </StackPanel>
         </Border>
 
-        <!-- Selected Drive Lifetime Statistics, Partition Map & SMART Details -->
+        <!-- LEVEL 1 SUMMARY + CRITICAL WARNINGS + INTERNAL TABS (LEVEL 2 & 3) -->
         <StackPanel Visibility="{Binding SelectedDrive, Converter={StaticResource BoolToVis}}">
-            <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
+            <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13">
                 <StackPanel>
-                    <Grid Margin="0,0,0,12">
-                        <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding SelectedDrive.Raw.Model}" FontSize="17.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                <Border CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center"
+                                <TextBlock Text="{Binding SelectedDrive.Raw.Model}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <Border CornerRadius="6" Padding="7,2" Margin="9,0,0,0" VerticalAlignment="Center"
                                         Background="{DynamicResource AccentSoftBrush}">
-                                    <TextBlock Text="{Binding SelectedDrive.Raw.MediaKindLabel}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                                    <TextBlock Text="{Binding SelectedDrive.Raw.MediaKindLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                                </Border>
+                                <Border CornerRadius="6" Padding="7,2" Margin="6,0,0,0" VerticalAlignment="Center"
+                                        Background="{Binding SelectedDrive.Raw.HealthState, Converter={StaticResource HealthSoftBrushConverter}}">
+                                    <TextBlock Text="{Binding SelectedDrive.CrystalHealthDisplay}" FontSize="10" FontWeight="Bold"
+                                               Foreground="{Binding SelectedDrive.Raw.HealthState, Converter={StaticResource HealthBrushConverter}}"/>
                                 </Border>
                             </StackPanel>
-                            <TextBlock FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0">
-                                <Run Text="Manufacturer: "/><Run Text="{Binding SelectedDrive.Raw.Manufacturer, Mode=OneWay}"/>
-                                <Run Text="  ·  Serial: "/><Run Text="{Binding SelectedDrive.Raw.SerialNumber, Mode=OneWay}"/>
-                                <Run Text="  ·  Firmware: "/><Run Text="{Binding SelectedDrive.Raw.FirmwareVersion, Mode=OneWay}"/>
-                                <Run Text="  ·  Spindle RPM: "/><Run Text="{Binding SelectedDrive.Raw.RotationRateRpm, Converter={StaticResource NullableMetric}, ConverterParameter='RPM', Mode=OneWay}"/>
-                            </TextBlock>
+                            <WrapPanel Margin="0,5,0,0">
+                                <TextBlock Text="{Binding SelectedDrive.Raw.Manufacturer, StringFormat='Vendor: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,2"/>
+                                <TextBlock Text="{Binding SelectedDrive.Raw.FirmwareVersion, StringFormat='FW: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,2"/>
+                                <TextBlock Text="{Binding SelectedDrive.SerialDisplay, StringFormat='Serial: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                                <Button Command="{Binding ToggleSerialRevealCommand}" Style="{StaticResource SubtleButton}" Padding="7,2" FontSize="10.5" Margin="0,0,6,2"
+                                        Content="{DynamicResource Loc.Ui.Btn.RevealSerial}"
+                                        Visibility="{Binding IsSerialRevealed, Converter={StaticResource InverseBoolToVis}}"/>
+                                <Button Command="{Binding ToggleSerialRevealCommand}" Style="{StaticResource SubtleButton}" Padding="7,2" FontSize="10.5" Margin="0,0,6,2"
+                                        Content="{DynamicResource Loc.Ui.Btn.HideSerial}"
+                                        Visibility="{Binding IsSerialRevealed, Converter={StaticResource BoolToVis}}"/>
+                                <Button Command="{Binding CopySerialCommand}" Style="{StaticResource SubtleButton}" Padding="7,2" FontSize="10.5" Margin="0,0,0,2"
+                                        Content="{DynamicResource Loc.Ui.Btn.CopySerial}"/>
+                            </WrapPanel>
                         </StackPanel>
-                        <Border HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="12" Padding="10,4"
+                        <Border Grid.Column="1" VerticalAlignment="Top" CornerRadius="6" Padding="9,4"
                                 Background="{Binding SelectedDrive.Raw.HealthState, Converter={StaticResource HealthSoftBrushConverter}}">
-                            <TextBlock Text="{Binding SelectedDrive.Raw.HealthSummary}" FontSize="12" FontWeight="SemiBold"
+                            <TextBlock Text="{Binding SelectedDrive.Raw.HealthSummary}" FontSize="11.5" FontWeight="SemiBold"
                                        Foreground="{Binding SelectedDrive.Raw.HealthState, Converter={StaticResource HealthBrushConverter}}"/>
                         </Border>
                     </Grid>
 
-                    <!-- SMART Warnings -->
-                    <Border Style="{StaticResource SubTileCard}" Margin="0,0,0,12"
+                    <!-- CRITICAL SMART WARNINGS ALWAYS VISIBLE (NEVER COLLAPSED) -->
+                    <Border Style="{StaticResource SubTileCard}" Margin="0,0,0,10" Padding="11,8"
                             Background="{DynamicResource StatusWarningSoftBrush}"
                             BorderBrush="{DynamicResource StatusWarningBrush}"
                             Visibility="{Binding SelectedDrive.HasSmartWarnings, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
-                            <TextBlock Text="SMART WARNINGS &amp; FAULT INDICATORS" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,0,0,4"/>
+                            <TextBlock Text="SMART WARNINGS &amp; FAULT INDICATORS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,0,0,3"/>
                             <ItemsControl ItemsSource="{Binding SelectedSmartWarnings}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
+                                        <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Text="{DynamicResource Loc.Hdd.LifetimeTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
-
-                    <!-- Row 1: Power-On, Cycles, Lifetime, Mechanical Counts -->
-                    <UniformGrid Columns="4" Margin="-4,0,-4,8">
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="POWER-ON TIME (HRS / D / YRS)" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.PowerOnDisplay}" Style="{StaticResource MonoDataText}" FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,2"/>
-                                <TextBlock Text="{Binding SelectedDrive.PowerCyclesDisplay, StringFormat='Power Cycles: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="RUNTIME &amp; WEAR SUMMARY" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.EstimatedLifetimeDisplay}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,0,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="HDD START / STOP COUNT" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.StartStopDisplay}" Style="{StaticResource MonoDataText}" FontSize="17" FontWeight="SemiBold" Margin="0,4,0,2"/>
-                                <TextBlock Text="ATA 0x04 / Storage API" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="HDD LOAD / UNLOAD CYCLES" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.LoadUnloadDisplay}" Style="{StaticResource MonoDataText}" FontSize="17" FontWeight="SemiBold" Margin="0,4,0,2"/>
-                                <TextBlock Text="ATA 0xC1 Head Park Cycles" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-
-                    <!-- Row 2: Data Volume, Unsafe Shutdowns, Sectors, Media Errors -->
+                    <!-- Level 1 Essential 4-Metric Strip -->
                     <UniformGrid Columns="4" Margin="-4,0">
                         <Border Style="{StaticResource SubTileCard}" Margin="4">
                             <StackPanel>
-                                <TextBlock Text="TOTAL WRITTEN / READ" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.WrittenDisplay, StringFormat='W: {0}'}" Style="{StaticResource MonoDataText}" FontSize="12.5" FontWeight="SemiBold" Margin="0,4,0,2"/>
-                                <TextBlock Text="{Binding SelectedDrive.ReadDisplay, StringFormat='R: {0}'}" Style="{StaticResource MonoDataText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="UNSAFE SHUTDOWNS" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.UnsafeShutdownsDisplay}" Style="{StaticResource MonoDataText}" FontSize="17" FontWeight="SemiBold" Margin="0,4,0,2"/>
-                                <TextBlock Text="{Binding SelectedDrive.HealthDisplay, StringFormat='SSD Lifespan Left: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="REALLOC / PENDING / UNCORR" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="SECTOR INTEGRITY" Style="{StaticResource KpiLabelText}"/>
                                 <TextBlock FontSize="12" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0">
-                                    <Run Text="Reallocated: "/><Run Text="{Binding SelectedDrive.ReallocatedDisplay, Mode=OneWay}"/>
+                                    <Run Text="Realloc: "/><Run Text="{Binding SelectedDrive.ReallocatedDisplay, Mode=OneWay}" FontWeight="SemiBold"/>
                                     <LineBreak/>
                                     <Run Text="Pending: "/><Run Text="{Binding SelectedDrive.PendingDisplay, Mode=OneWay}"/>
                                     <Run Text=" · Uncorr: "/><Run Text="{Binding SelectedDrive.UncorrectableDisplay, Mode=OneWay}"/>
@@ -140,102 +108,169 @@
                         <Border Style="{StaticResource SubTileCard}" Margin="4">
                             <StackPanel>
                                 <TextBlock Text="MEDIA &amp; INTEGRITY ERRORS" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.MediaErrorsDisplay}" Style="{StaticResource MonoDataText}" FontSize="17" FontWeight="SemiBold" Margin="0,4,0,2"/>
-                                <TextBlock Text="{Binding SelectedDrive.TemperatureDisplay, StringFormat='Drive Temp: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding SelectedDrive.MediaErrorsDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
+                                <TextBlock Text="SMART 0xBB / NVMe Log" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubTileCard}" Margin="4">
+                            <StackPanel>
+                                <TextBlock Text="DRIVE TEMPERATURE" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="{Binding SelectedDrive.TemperatureDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
+                                <TextBlock Text="{Binding SelectedDrive.LoadUnloadDisplay, StringFormat='Head Cycles: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubTileCard}" Margin="4">
+                            <StackPanel>
+                                <TextBlock Text="POWER-ON TIME" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="{Binding SelectedDrive.PowerOnDisplay}" Style="{StaticResource MonoDataText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,1"/>
+                                <TextBlock Text="{Binding SelectedDrive.PowerCyclesDisplay, StringFormat='Power Cycles: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>
                     </UniformGrid>
+
+                    <TextBlock Text="{Binding ActionFeedback}" FontSize="11" Foreground="{DynamicResource StatusHealthyBrush}" Margin="0,6,0,0"
+                               Visibility="{Binding ActionFeedback, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Border>
 
-            <!-- Read-Only Disk Partition Information & Visual Map -->
-            <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
-                <StackPanel>
-                    <Grid Margin="0,0,0,10">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="{DynamicResource Loc.Ssd.PartitionTitle}" Style="{StaticResource SectionTitleText}" VerticalAlignment="Center"/>
-                            <Border CornerRadius="10" Padding="8,2" Margin="10,0,0,0" Background="{DynamicResource AccentSoftBrush}">
-                                <TextBlock Text="{Binding SelectedDrive.PartitionStyleDisplay}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
-                            </Border>
-                            <Border CornerRadius="10" Padding="8,2" Margin="6,0,0,0" Background="{DynamicResource CardElevatedBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
-                                <TextBlock Text="{Binding SelectedDrive.BootModeDisplay, StringFormat='Firmware: {0}'}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                            </Border>
+            <!-- LEVEL 2 & LEVEL 3 INTERNAL TABS (PERSISTED) -->
+            <Border Style="{StaticResource PulseCard}" Padding="14,10,14,14">
+                <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+                    <!-- TAB 0 (Level 2): Specifications & Mechanical Lifetime Key-Value Table -->
+                    <TabItem Header="{DynamicResource Loc.Ui.Tab.Details}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock Text="Drive Specifications, Mechanical Wear &amp; Lifetime Counters" Style="{StaticResource MutedCaptionText}" VerticalAlignment="Center"/>
+                                <Button Content="{DynamicResource Loc.Ui.Btn.CopyTable}" Command="{Binding CopySpecificationsTableCommand}"
+                                        Style="{StaticResource SubtleButton}" Padding="10,4" FontSize="11.5" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <DataGrid ItemsSource="{Binding SelectedSpecifications}" MaxHeight="420">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Property" Binding="{Binding Property}" Width="210">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Value" Binding="{Binding Value}" Width="1.4*">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+                                                <Setter Property="FontSize" Value="12"/>
+                                                <Setter Property="TextWrapping" Value="Wrap"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Notes" Binding="{Binding Detail}" Width="1.4*">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                                <Setter Property="FontSize" Value="11.5"/>
+                                                <Setter Property="TextWrapping" Value="Wrap"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
                         </StackPanel>
-                        <TextBlock Text="{Binding SelectedDrive.Raw.DriveLettersDisplay, StringFormat='Drive Letters: {0}'}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                   Style="{StaticResource MonoDataText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    </Grid>
+                    </TabItem>
 
-                    <UniformGrid Columns="5" Margin="-4,0,-4,12">
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="PHYSICAL CAPACITY" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.CapacityDisplay}" Style="{StaticResource MonoDataText}" FontSize="14.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="ALLOCATED SPACE" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.AllocatedDisplay}" Style="{StaticResource MonoDataText}" FontSize="14.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="UNALLOCATED SPACE" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.UnallocatedDisplay}" Style="{StaticResource MonoDataText}" FontSize="14.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="PARTITIONS" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.PartitionCountDisplay}" Style="{StaticResource MonoDataText}" FontSize="14.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
-                            <StackPanel>
-                                <TextBlock Text="SECTOR SIZE (LOG / PHY)" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.SectorSizeDisplay}" Style="{StaticResource MonoDataText}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
+                    <!-- TAB 1 (Level 2): Partition Map & Geometry -->
+                    <TabItem Header="{DynamicResource Loc.Ui.Tab.Partitions}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border CornerRadius="6" Padding="8,2" Margin="0,0,6,0" Background="{DynamicResource AccentSoftBrush}">
+                                        <TextBlock Text="{Binding SelectedDrive.PartitionStyleDisplay}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                                    </Border>
+                                    <Border CornerRadius="6" Padding="8,2" Margin="0,0,10,0" Background="{DynamicResource CardElevatedBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                                        <TextBlock Text="{Binding SelectedDrive.BootModeDisplay, StringFormat='Firmware: {0}'}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding SelectedDrive.CapacityDualDisplay}" Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding SelectedDrive.Raw.DriveLettersDisplay, StringFormat='Volumes: {0}'}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </Grid>
 
-                    <controls:DiskPartitionMapControl Layout="{Binding SelectedDrive.Raw.PartitionLayout}" Height="78" Margin="0,0,0,12"/>
+                            <UniformGrid Columns="4" Margin="-4,0,-4,10">
+                                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                    <StackPanel>
+                                        <TextBlock Text="ALLOCATED" Style="{StaticResource KpiLabelText}"/>
+                                        <TextBlock Text="{Binding SelectedDrive.AllocatedDisplay}" Style="{StaticResource MonoDataText}" FontSize="13.5" FontWeight="SemiBold" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                    <StackPanel>
+                                        <TextBlock Text="UNALLOCATED" Style="{StaticResource KpiLabelText}"/>
+                                        <TextBlock Text="{Binding SelectedDrive.UnallocatedDisplay}" Style="{StaticResource MonoDataText}" FontSize="13.5" FontWeight="SemiBold" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                    <StackPanel>
+                                        <TextBlock Text="PARTITIONS" Style="{StaticResource KpiLabelText}"/>
+                                        <TextBlock Text="{Binding SelectedDrive.PartitionCountDisplay}" Style="{StaticResource MonoDataText}" FontSize="13.5" FontWeight="SemiBold" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                    <StackPanel>
+                                        <TextBlock Text="SECTOR SIZE (LOG / PHY)" Style="{StaticResource KpiLabelText}"/>
+                                        <TextBlock Text="{Binding SelectedDrive.SectorSizeDisplay}" Style="{StaticResource MonoDataText}" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
 
-                    <DataGrid ItemsSource="{Binding SelectedPartitions}" MaxHeight="220">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="#" Binding="{Binding PartitionNumber, Converter={StaticResource NullableMetric}}" Width="46"/>
-                            <DataGridTextColumn Header="Partition / Volume" Binding="{Binding DisplayTitle}" Width="1.3*"/>
-                            <DataGridTextColumn Header="File System" Binding="{Binding FileSystem}" Width="95"/>
-                            <DataGridTextColumn Header="Role" Binding="{Binding RoleLabel}" Width="110"/>
-                            <DataGridTextColumn Header="Flags" Binding="{Binding FlagsDisplay}" Width="130"/>
-                            <DataGridTextColumn Header="Size" Binding="{Binding SizeDisplay}" Width="95"/>
-                            <DataGridTextColumn Header="% Disk" Binding="{Binding PercentOfDisk, StringFormat='{}{0:F1}%'}" Width="70"/>
-                            <DataGridTextColumn Header="Start Offset" Binding="{Binding OffsetDisplay}" Width="95"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </StackPanel>
-            </Border>
+                            <controls:DiskPartitionMapControl Layout="{Binding SelectedDrive.Raw.PartitionLayout}" Height="74" Margin="0,0,0,10"/>
 
-            <!-- Full SMART Attribute Inspector -->
-            <Border Style="{StaticResource PulseCard}">
-                <StackPanel>
-                    <Grid Margin="0,0,0,10">
-                        <TextBlock Text="{Binding SelectedDrive.Raw.Model, StringFormat='SMART Attributes — {0}'}" Style="{StaticResource SectionTitleText}"/>
-                        <TextBlock Text="{Binding SelectedDrive.Raw.SmartSource, StringFormat='Backend: {0}'}" HorizontalAlignment="Right"
-                                   VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    </Grid>
+                            <DataGrid ItemsSource="{Binding SelectedPartitions}" MaxHeight="260">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="#" Binding="{Binding PartitionNumber, Converter={StaticResource NullableMetric}}" Width="44"/>
+                                    <DataGridTextColumn Header="Partition / Volume" Binding="{Binding DisplayTitle}" Width="1.3*"/>
+                                    <DataGridTextColumn Header="File System" Binding="{Binding FileSystem}" Width="112"/>
+                                    <DataGridTextColumn Header="Role" Binding="{Binding RoleLabel}" Width="106"/>
+                                    <DataGridTextColumn Header="Flags" Binding="{Binding FlagsDisplay}" Width="152"/>
+                                    <DataGridTextColumn Header="Size" Binding="{Binding SizeDisplay}" Width="92"/>
+                                    <DataGridTextColumn Header="% Disk" Binding="{Binding PercentOfDisk, StringFormat='{}{0:F1}%'}" Width="68"/>
+                                    <DataGridTextColumn Header="Start Offset" Binding="{Binding OffsetDisplay}" Width="92"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </TabItem>
 
-                    <DataGrid ItemsSource="{Binding SelectedSmartAttributes}" MaxHeight="340">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="ID" Binding="{Binding IdHex}" Width="65"/>
-                            <DataGridTextColumn Header="SMART Attribute" Binding="{Binding Name}" Width="1.8*"/>
-                            <DataGridTextColumn Header="Current" Binding="{Binding CurrentValue, Converter={StaticResource NullableMetric}}" Width="80"/>
-                            <DataGridTextColumn Header="Worst" Binding="{Binding WorstValue, Converter={StaticResource NullableMetric}}" Width="80"/>
-                            <DataGridTextColumn Header="Threshold" Binding="{Binding Threshold, Converter={StaticResource NullableMetric}}" Width="85"/>
-                            <DataGridTextColumn Header="Raw Data" Binding="{Binding RawDisplay}" Width="*"/>
-                            <DataGridTextColumn Header="Health" Binding="{Binding Status}" Width="90"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </StackPanel>
+                    <!-- TAB 2 (Level 3): Searchable, Sortable & Copyable Raw SMART Attributes -->
+                    <TabItem Header="{DynamicResource Loc.Ui.Tab.SmartTechnical}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="240"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Filter SMART:" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,8,0"/>
+                                <TextBox Grid.Column="1" Text="{Binding SmartSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="Filter SMART attributes by ID, name, raw data, or health status"/>
+                                <TextBlock Grid.Column="2" Text="{Binding SelectedDrive.Raw.SmartSource, StringFormat='Backend: {0}'}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}" Margin="10,0"/>
+                                <Button Grid.Column="3" Content="{DynamicResource Loc.Ui.Btn.CopyTable}" Command="{Binding CopySmartTableCommand}"
+                                        Style="{StaticResource SubtleButton}" Padding="10,4" FontSize="11.5"/>
+                            </Grid>
+
+                            <DataGrid ItemsSource="{Binding SelectedSmartAttributes}" MaxHeight="380">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="ID" Binding="{Binding IdHex}" Width="62"/>
+                                    <DataGridTextColumn Header="SMART Attribute" Binding="{Binding Name}" Width="1.8*"/>
+                                    <DataGridTextColumn Header="Current" Binding="{Binding CurrentValue, Converter={StaticResource NullableMetric}}" Width="74"/>
+                                    <DataGridTextColumn Header="Worst" Binding="{Binding WorstValue, Converter={StaticResource NullableMetric}}" Width="74"/>
+                                    <DataGridTextColumn Header="Threshold" Binding="{Binding Threshold, Converter={StaticResource NullableMetric}}" Width="82"/>
+                                    <DataGridTextColumn Header="Raw Data" Binding="{Binding RawDisplay}" Width="*"/>
+                                    <DataGridTextColumn Header="Health" Binding="{Binding Status}" Width="88"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </TabItem>
+                </TabControl>
             </Border>
         </StackPanel>
     </StackPanel>

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SystemPulsePro.Core.Analytics;
 using SystemPulsePro.Core.Models;
 
 namespace SystemPulsePro.Core.Parsers;
@@ -178,6 +179,39 @@ public static class SmartCtlJsonParser
             long? pending = null;
             long? uncorrectable = null;
             int? criticalWarning = null;
+            long? hostReadCmds = null;
+            long? hostWriteCmds = null;
+            long? controllerBusyMin = null;
+            long? warnCompTempMin = null;
+            long? critCompTempMin = null;
+
+            string standardVer = "N/A";
+            if (root.TryGetProperty("nvme_version", out var nvmeVerEl))
+                standardVer = $"NVM Express {GetString(nvmeVerEl, "string") ?? ""}".Trim();
+            else if (root.TryGetProperty("ata_version", out var ataVerEl))
+                standardVer = GetString(ataVerEl, "string") ?? "ATA";
+
+            string currentTransferMode = "N/A";
+            string maxTransferMode = "N/A";
+            if (root.TryGetProperty("interface_speed", out var ifSpeedEl) && ifSpeedEl.ValueKind == JsonValueKind.Object)
+            {
+                if (ifSpeedEl.TryGetProperty("current", out var curSp))
+                    currentTransferMode = CrystalDiskInfoSmartEvaluator.FormatSataSpeed(GetString(curSp, "string"));
+                if (ifSpeedEl.TryGetProperty("max", out var maxSp))
+                    maxTransferMode = CrystalDiskInfoSmartEvaluator.FormatSataSpeed(GetString(maxSp, "string"));
+            }
+            if (maxTransferMode == "N/A" && root.TryGetProperty("sata_version", out var sataVerEl))
+                maxTransferMode = CrystalDiskInfoSmartEvaluator.FormatSataSpeed(GetString(sataVerEl, "string"));
+
+            var featuresList = new List<string>();
+            if (root.TryGetProperty("smart_support", out var ssEl) && GetBool(ssEl, "available") == true)
+                featuresList.Add("S.M.A.R.T.");
+            if (root.TryGetProperty("trim", out var trimEl) && GetBool(trimEl, "supported") == true)
+                featuresList.Add("TRIM");
+            if (root.TryGetProperty("sata_version", out _))
+                featuresList.Add("NCQ");
+            if (root.TryGetProperty("ata_security", out _))
+                featuresList.Add("LBA48");
 
             bool isNvme = protocol.Equals("NVMe", StringComparison.OrdinalIgnoreCase)
                           || root.TryGetProperty("nvme_smart_health_information_log", out _);
@@ -207,6 +241,13 @@ public static class SmartCtlJsonParser
                 unsafeShutdowns = GetLong(nvmeEl, "unsafe_shutdowns");
                 mediaErrors = GetLong(nvmeEl, "media_errors");
                 errorLogEntries = GetLong(nvmeEl, "num_err_log_entries");
+                hostReadCmds = GetLong(nvmeEl, "host_reads");
+                hostWriteCmds = GetLong(nvmeEl, "host_writes");
+                controllerBusyMin = GetLong(nvmeEl, "controller_busy_time");
+                warnCompTempMin = GetLong(nvmeEl, "warning_temp_time");
+                critCompTempMin = GetLong(nvmeEl, "critical_comp_time");
+                if (featuresList.Count == 0)
+                    featuresList.Add("S.M.A.R.T.");
 
                 if (nvmeEl.TryGetProperty("temperature_sensors", out var tsEl) && tsEl.ValueKind == JsonValueKind.Array)
                 {
@@ -234,6 +275,9 @@ public static class SmartCtlJsonParser
                     totalBytesRead.HasValue ? MetricFormatter.FormatBytes(totalBytesRead) : "N/A");
                 AddNvmeAttr(attributes, 0x07, "Data Units Written", dataUnitsWritten, HealthState.Healthy,
                     totalBytesWritten.HasValue ? MetricFormatter.FormatBytes(totalBytesWritten) : "N/A");
+                AddNvmeAttr(attributes, 0x08, "Host Read Commands", hostReadCmds, HealthState.Healthy);
+                AddNvmeAttr(attributes, 0x09, "Host Write Commands", hostWriteCmds, HealthState.Healthy);
+                AddNvmeAttr(attributes, 0x0A, "Controller Busy Time (min)", controllerBusyMin, HealthState.Healthy);
                 AddNvmeAttr(attributes, 0x0C, "Power Cycles", powerCycles, HealthState.Healthy);
                 AddNvmeAttr(attributes, 0x0D, "Power-On Hours", powerOnHours, HealthState.Healthy);
                 AddNvmeAttr(attributes, 0x0E, "Unsafe Shutdowns", unsafeShutdowns, HealthState.Healthy);
@@ -241,6 +285,12 @@ public static class SmartCtlJsonParser
                     mediaErrors is > 0 ? HealthState.Critical : HealthState.Healthy);
                 AddNvmeAttr(attributes, 0x10, "Error Information Log Entries", errorLogEntries,
                     errorLogEntries is > 10 ? HealthState.Warning : HealthState.Healthy);
+                if (warnCompTempMin.HasValue)
+                    AddNvmeAttr(attributes, 0x11, "Warning Composite Temp Time (min)", warnCompTempMin,
+                        warnCompTempMin > 0 ? HealthState.Warning : HealthState.Healthy);
+                if (critCompTempMin.HasValue)
+                    AddNvmeAttr(attributes, 0x12, "Critical Composite Temp Time (min)", critCompTempMin,
+                        critCompTempMin > 0 ? HealthState.Critical : HealthState.Healthy);
             }
 
             if (root.TryGetProperty("ata_smart_attributes", out var ataEl) &&
@@ -413,7 +463,7 @@ public static class SmartCtlJsonParser
             var smartWarnings = BuildSmartWarnings(
                 smartPassed, criticalWarning, mediaErrors, reallocated, pending, uncorrectable, wearUsed, tempC, mediaKind, attributes);
 
-            return new StorageDriveInfo
+            var parsedDrive = new StorageDriveInfo
             {
                 DiskIndex = diskIndex,
                 DeviceId = $@"\\.\PhysicalDrive{diskIndex}",
@@ -439,6 +489,15 @@ public static class SmartCtlJsonParser
                 LoadUnloadCycleCount = loadUnloadCycleCount,
                 TotalBytesWritten = totalBytesWritten,
                 TotalBytesRead = totalBytesRead,
+                HostReadCommands = hostReadCmds,
+                HostWriteCommands = hostWriteCmds,
+                ControllerBusyMinutes = controllerBusyMin,
+                WarningCompositeTempMinutes = warnCompTempMin,
+                CriticalCompositeTempMinutes = critCompTempMin,
+                CurrentTransferMode = currentTransferMode,
+                MaxTransferMode = maxTransferMode,
+                StandardVersion = standardVer,
+                SupportedFeatures = featuresList.Count > 0 ? string.Join(", ", featuresList) : "N/A",
                 MediaErrors = mediaErrors,
                 ErrorLogEntries = errorLogEntries,
                 ReallocatedSectors = reallocated,
@@ -452,6 +511,8 @@ public static class SmartCtlJsonParser
                 SmartWarnings = smartWarnings,
                 SmartAttributes = attributes
             };
+
+            return CrystalDiskInfoSmartEvaluator.EnrichDrive(parsedDrive);
         }
         catch (JsonException)
         {

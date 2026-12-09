@@ -71,6 +71,8 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
                 PRAGMA journal_mode = WAL;
                 PRAGMA synchronous = NORMAL;
                 PRAGMA busy_timeout = 5000;
+                PRAGMA cache_size = -2000;
+                PRAGMA wal_autocheckpoint = 200;
 
                 CREATE TABLE IF NOT EXISTS telemetry_samples (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -609,6 +611,12 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
         _disposed = true;
         try
         {
+            if (_sharedConnection is not null && _sharedConnection.State == global::System.Data.ConnectionState.Open)
+            {
+                using var ck = _sharedConnection.CreateCommand();
+                ck.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                ck.ExecuteNonQuery();
+            }
             _sharedConnection?.Dispose();
             _sharedConnection = null;
             SqliteConnection.ClearAllPools();

@@ -63,6 +63,7 @@ public sealed class V113AuditAndUiTests
                 TestFileSizeMb = 32,
                 DurationSecondsPerPhase = 2,
                 ReadOnlyMode = false,
+                AllowReadOnlyScratchFileCreation = true,
                 Preset = BenchmarkPreset.ThoroughReadOnly
             };
 
@@ -338,6 +339,8 @@ public sealed class V113AuditAndUiTests
         return dispatcher!;
     });
 
+    internal static void RunOnWpfSta(Action action) => WpfStaDispatcher.Value.Invoke(action);
+
     [Fact]
     public void WpfUiInteraction_MainWindowHasExactlyOneEnableAdvancedModeButtonAndTreeExpandsOnClick()
     {
@@ -418,7 +421,7 @@ public sealed class V113AuditAndUiTests
         return list;
     }
 
-    private sealed record TestHarness(
+    internal sealed record TestHarness(
         FakeMonitorService Monitor,
         FakeInventoryService Inventory,
         FakeHistoryRepository History,
@@ -433,9 +436,10 @@ public sealed class V113AuditAndUiTests
         AlertsViewModel AlertsVm,
         SettingsViewModel SettingsVm,
         SensorDiagnosticsViewModel DiagnosticsVm,
+        AdvancedHardwareAccessViewModel AccessVm,
         MainWindowViewModel MainVm);
 
-    private static TestHarness CreateTestHarness()
+    internal static TestHarness CreateTestHarness()
     {
         var monitor = new FakeMonitorService();
         var inventory = new FakeInventoryService();
@@ -473,10 +477,10 @@ public sealed class V113AuditAndUiTests
             dashVm, ssdVm, hddVm, cpuVm, gpuVm, ramVm, benchVm, powerVm, thermalVm, batVm,
             hwInfoVm, diagVm, historyVm, alertsVm, exportVm, settingsVm, aboutVm, accessVm);
 
-        return new TestHarness(monitor, inventory, history, settings, privilege, loc, coordinator, dashVm, benchVm, powerVm, historyVm, alertsVm, settingsVm, diagVm, mainVm);
+        return new TestHarness(monitor, inventory, history, settings, privilege, loc, coordinator, dashVm, benchVm, powerVm, historyVm, alertsVm, settingsVm, diagVm, accessVm, mainVm);
     }
 
-    private sealed class FakeMonitorService : IHardwareMonitorService
+    internal sealed class FakeMonitorService : IHardwareMonitorService
     {
         public bool IsInitialized { get; private set; }
         public HardwareSnapshot SnapshotToReturn { get; set; } = new()
@@ -494,13 +498,13 @@ public sealed class V113AuditAndUiTests
         public void Dispose() { }
     }
 
-    private sealed class FakeInventoryService : IHardwareInventoryService
+    internal sealed class FakeInventoryService : IHardwareInventoryService
     {
         public Task<HardwareInventory> CollectInventoryAsync(CancellationToken ct = default) =>
             Task.FromResult(new HardwareInventory { ComputerName = "SIM-PC", OsName = "Windows 11 Pro" });
     }
 
-    private sealed class FakeSmartService : ISmartDiagnosticsService
+    internal sealed class FakeSmartService : ISmartDiagnosticsService
     {
         public SmartCtlProbeDiagnostics LastDiagnostics => new(false, false, null, null, null, 0, 0, false, 0, "Simulated", []);
         public string? ResolveSmartCtlPath(string? configuredPath) => null;
@@ -510,7 +514,7 @@ public sealed class V113AuditAndUiTests
             Task.FromResult(new SmartCtlDiagnosticTestResult(false, null, null, 0, 0, false, "Simulated", ""));
     }
 
-    private sealed class FakeHistoryRepository : IHistoryRepository
+    internal sealed class FakeHistoryRepository : IHistoryRepository
     {
         public string DatabasePath => "memory.db";
         public List<TelemetryHistorySample> Samples { get; } = [];
@@ -534,7 +538,7 @@ public sealed class V113AuditAndUiTests
         public Task<long> GetDatabaseSizeBytesAsync(CancellationToken ct = default) => Task.FromResult(4096L);
     }
 
-    private sealed class InMemorySettingsService : ISettingsService
+    internal sealed class InMemorySettingsService : ISettingsService
     {
         public AppSettings Current { get; private set; } = new();
         public string SettingsFilePath => "memory-settings.json";
@@ -548,7 +552,7 @@ public sealed class V113AuditAndUiTests
         }
     }
 
-    private sealed class StubPrivilegeService : ISystemPrivilegeService
+    internal sealed class StubPrivilegeService : ISystemPrivilegeService
     {
         public bool IsAdmin { get; set; }
         public PawnIoDriverState PawnState { get; set; } = PawnIoDriverState.NotInstalled;

@@ -15,6 +15,7 @@ public static class InfrastructureServiceRegistration
     {
         services.AddSingleton<ComputerAgeAndUsageService>();
         services.AddSingleton<DiskPartitionService>();
+        services.AddSingleton<CrystalDiskStorageProbeService>();
         services.AddSingleton<WmiHardwareInventoryService>();
         services.AddSingleton<IHardwareInventoryService>(sp => sp.GetRequiredService<WmiHardwareInventoryService>());
         services.AddSingleton<ISmartDiagnosticsService, SmartCtlDiagnosticsService>();

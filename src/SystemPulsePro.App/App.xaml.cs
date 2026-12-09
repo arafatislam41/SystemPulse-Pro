@@ -26,10 +26,12 @@ public partial class App : Application
         bool isSelfCheck = e.Args.Any(a => a.Equals("--self-check", StringComparison.OrdinalIgnoreCase));
         bool simulatePawnIoMissing = e.Args.Any(a => a.Equals("--simulate-pawnio-missing", StringComparison.OrdinalIgnoreCase));
         string? screenshotDir = ParseArgValue(e.Args, "--capture-screenshots");
+        string? soakPollsStr = ParseArgValue(e.Args, "--soak-polls");
+        int soakPolls = int.TryParse(soakPollsStr, out int parsedSoak) ? Math.Clamp(parsedSoak, 0, 120) : 0;
         string? initialPageKey = ParseArgValue(e.Args, "--page");
         string? waitPidStr = ParseArgValue(e.Args, "--wait-for-pid");
         string? pendingPawnIoPath = ParseArgValue(e.Args, "--install-pawnio");
-        bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir);
+        bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir) || soakPolls > 0;
 
         // Wait gracefully for exiting parent instance during elevated restart handoff
         if (int.TryParse(waitPidStr, out int parentPid) && parentPid > 0)
@@ -94,6 +96,7 @@ public partial class App : Application
 
             services.AddSingleton<ThemeService>();
             services.AddSingleton<LocalizationService>();
+            services.AddSingleton<UiStateService>();
             services.AddSingleton<TelemetryCoordinator>();
 
             // 17 Core Module ViewModels + Shell ViewModel
@@ -162,7 +165,7 @@ public partial class App : Application
 
             if (isAutomatedRun)
             {
-                await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, errors);
+                await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, soakPolls, errors);
                 Shutdown(errors.Count == 0 ? 0 : 1);
             }
         }
@@ -201,6 +204,7 @@ public partial class App : Application
         long initMs,
         string? screenshotDir,
         bool simulatePawnIoMissing,
+        int soakPolls,
         List<string> errors)
     {
         var coordinator = sp.GetRequiredService<TelemetryCoordinator>();
@@ -271,7 +275,8 @@ public partial class App : Application
         {
             lines.Add(
                 $"Drive[{d.DiskIndex}]={d.Model} | SN={d.SerialNumber} | FW={d.FirmwareVersion} | Kind={d.MediaKindLabel} | " +
-                $"Src={d.SmartSource} | Health={d.HealthState} | Temp={MetricFormatter.FormatTemperature(d.TemperatureC)} | " +
+                $"Src={d.SmartSource} | Health={d.HealthState} | CDI={d.CrystalHealthLabel} | Mode={d.TransferModeDisplay} | Std={d.StandardVersion} | Feat={d.SupportedFeatures} | " +
+                $"Temp={MetricFormatter.FormatTemperature(d.TemperatureC)} | " +
                 $"POH={MetricFormatter.FormatInt(d.PowerOnHours)} | Cycles={MetricFormatter.FormatInt(d.PowerCycleCount)} | " +
                 $"Written={d.TotalDataWrittenDisplay} | Read={d.TotalDataReadDisplay} | Wear={MetricFormatter.FormatNullable(d.WearLevelUsedPercent, "%", "F0")} | " +
                 $"Rem={MetricFormatter.FormatNullable(d.HealthRemainingPercent, "%", "F0")} | Unsafe={MetricFormatter.FormatInt(d.UnsafeShutdowns)} | " +
@@ -379,9 +384,33 @@ public partial class App : Application
             if (!string.IsNullOrWhiteSpace(screenshotDir))
                 CaptureWindowPng(win, Path.Combine(screenshotDir, $"{item.Key}.png"));
 
+            // Exercise internal progressive-disclosure tabs on SSD view (Partition Map + SMART & Technical)
+            if (item.Target is SsdNvmeViewModel ssdVm && !string.IsNullOrWhiteSpace(screenshotDir))
+            {
+                int origTab = ssdVm.SelectedTabIndex;
+                ssdVm.SelectedTabIndex = 1;
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "ssd_partitions.png"));
+                ssdVm.SelectedTabIndex = 2;
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "ssd_smart.png"));
+                ssdVm.SelectedTabIndex = origTab;
+                await WaitForRenderAsync(win);
+            }
+
             // Read-only UI verification of SMART unhealthy-drive benchmark guard (NEVER runs any benchmark or disk I/O)
             if (item.Target is BenchmarkViewModel benchVm)
             {
+                bool origAdv = benchVm.IsAdvancedExpanded;
+                lines.Add($"BenchmarkAdvancedDefaultCollapsed={!origAdv}");
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                {
+                    benchVm.IsAdvancedExpanded = true;
+                    await WaitForRenderAsync(win);
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "benchmark_advanced.png"));
+                    benchVm.IsAdvancedExpanded = origAdv;
+                    await WaitForRenderAsync(win);
+                }
                 string initialDrive = benchVm.SelectedDriveRoot;
                 lines.Add($"BenchmarkDefaultDrive={initialDrive} | DefaultBlocked={benchVm.IsTargetDriveBlocked} | CanStart={benchVm.CanStartBenchmark}");
 
@@ -408,6 +437,15 @@ public partial class App : Application
                         await WaitForRenderAsync(win);
                     }
                 }
+
+                // Read-only UI verification of strict Read-Only disclosure & consent gate (ZERO disk writes)
+                benchVm.ReadOnlyMode = true;
+                await WaitForRenderAsync(win);
+                lines.Add($"BenchmarkReadOnlyConsentGateCheck=ConsentMissing:{benchVm.IsReadOnlyConsentMissing} | CanStart:{benchVm.CanStartBenchmark}");
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "benchmark_ro_consent.png"));
+                benchVm.ReadOnlyMode = false;
+                await WaitForRenderAsync(win);
             }
         }
 
@@ -488,16 +526,65 @@ public partial class App : Application
         await WaitForRenderAsync(win);
         lines.Add($"LanguageAfterToggle2={vm.LanguageButtonLabel} | Title={vm.CurrentPageTitle}");
 
-        // Exercise Pause / Resume / Refresh buttons
+        // Exercise Pause / Resume / Refresh buttons and verify Dismiss -> Reopen of centralized Access Panel
         vm.TogglePauseCommand.Execute(null);
         vm.TogglePauseCommand.Execute(null);
         await vm.RefreshNowCommand.ExecuteAsync(null);
+
+        await vm.AccessPanel.ContinueInStandardModeCommand.ExecuteAsync(null);
+        bool closedAfterDismiss = !vm.AccessPanel.IsOpen;
+        vm.AccessPanel.TogglePanelFromHeaderCommand.Execute(null);
+        bool reopenedFromHeader = vm.AccessPanel.IsOpen;
+        vm.AccessPanel.ClosePanelCommand.Execute(null);
+        lines.Add($"AccessPanelDismissReopenOk={closedAfterDismiss && reopenedFromHeader}");
+
+        // Optional sustained steady-state memory & background process soak audit (zero screenshot bitmap allocations)
+        if (soakPolls > 0)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            using var soakProc = Process.GetCurrentProcess();
+            soakProc.Refresh();
+            double startWs = soakProc.WorkingSet64 / (1024.0 * 1024.0);
+            double startPriv = soakProc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            double startHeap = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+            int startHandles = soakProc.HandleCount;
+            int startThreads = soakProc.Threads.Count;
+
+            var soakTimes = new List<long>(soakPolls);
+            for (int i = 0; i < soakPolls; i++)
+            {
+                var ssw = Stopwatch.StartNew();
+                await coordinator.ForceRefreshAsync(includeSmart: false);
+                soakTimes.Add(ssw.ElapsedMilliseconds);
+                await Task.Delay(200);
+            }
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            soakProc.Refresh();
+            double endWs = soakProc.WorkingSet64 / (1024.0 * 1024.0);
+            double endPriv = soakProc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            double endHeap = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+            int endHandles = soakProc.HandleCount;
+            int endThreads = soakProc.Threads.Count;
+            int activeSmartCtl = Process.GetProcessesByName("smartctl").Length;
+
+            lines.Add($"SoakPolls={soakPolls} | AvgPollMs={soakTimes.Average():F1} | MaxPollMs={soakTimes.Max()}");
+            lines.Add($"SoakWorkingSetMB={startWs:F1}->{endWs:F1} (Delta={endWs - startWs:+0.0;-0.0;0.0})");
+            lines.Add($"SoakPrivateMemMB={startPriv:F1}->{endPriv:F1} (Delta={endPriv - startPriv:+0.0;-0.0;0.0})");
+            lines.Add($"SoakManagedHeapMB={startHeap:F1}->{endHeap:F1} (Delta={endHeap - startHeap:+0.0;-0.0;0.0})");
+            lines.Add($"SoakHandles={startHandles}->{endHandles} | Threads={startThreads}->{endThreads} | LingeringSmartCtl={activeSmartCtl}");
+        }
 
         using var proc = Process.GetCurrentProcess();
         proc.Refresh();
         lines.Add($"WorkingSetMB={proc.WorkingSet64 / (1024.0 * 1024.0):F1}");
         lines.Add($"PrivateMemMB={proc.PrivateMemorySize64 / (1024.0 * 1024.0):F1}");
         lines.Add($"ManagedHeapMB={GC.GetTotalMemory(false) / (1024.0 * 1024.0):F1}");
+        lines.Add($"Handles={proc.HandleCount} | Threads={proc.Threads.Count}");
         lines.Add($"GCCounts=Gen0:{GC.CollectionCount(0)},Gen1:{GC.CollectionCount(1)},Gen2:{GC.CollectionCount(2)}");
         lines.Add($"TotalCpuSec={proc.TotalProcessorTime.TotalSeconds:F2}");
         lines.Add($"UnhandledErrors={errors.Count}");

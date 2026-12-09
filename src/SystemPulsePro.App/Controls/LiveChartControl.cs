@@ -43,8 +43,43 @@ public sealed class LiveChartControl : FrameworkElement
     private static readonly Typeface LegendTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface AxisTypeface = new(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface EmptyTypeface = new("Segoe UI");
+    private static readonly SolidColorBrush FallbackGridBrush = CreateFrozenBrush(Color.FromRgb(40, 50, 70));
+    private static readonly SolidColorBrush FallbackCardBgBrush = CreateFrozenBrush(Color.FromArgb(230, 20, 28, 43));
     private static readonly Pen WhiteDotBorderPen = CreateFrozenPen(Brushes.White, 1.5);
     private static readonly Dictionary<Color, (SolidColorBrush Solid, LinearGradientBrush Fill, Pen LinePen)> SeriesRenderCache = new();
+    private Brush? _cachedGridBrush;
+    private Pen? _cachedGridPen;
+    private Brush? _cachedBorderBrush;
+    private Pen? _cachedCrossPen;
+    private Pen? _cachedTipBorderPen;
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var b = new SolidColorBrush(color);
+        b.Freeze();
+        return b;
+    }
+
+    private Pen GetGridPen(Brush brush)
+    {
+        if (ReferenceEquals(_cachedGridBrush, brush) && _cachedGridPen is not null)
+            return _cachedGridPen;
+        _cachedGridBrush = brush;
+        _cachedGridPen = CreateFrozenPen(brush, 1);
+        return _cachedGridPen;
+    }
+
+    private (Pen CrossPen, Pen BorderPen) GetHoverPens(Brush brush)
+    {
+        if (ReferenceEquals(_cachedBorderBrush, brush) && _cachedCrossPen is not null && _cachedTipBorderPen is not null)
+            return (_cachedCrossPen, _cachedTipBorderPen);
+        _cachedBorderBrush = brush;
+        var cp = new Pen(brush, 1) { DashStyle = DashStyles.Dash };
+        cp.Freeze();
+        _cachedCrossPen = cp;
+        _cachedTipBorderPen = CreateFrozenPen(brush, 1);
+        return (_cachedCrossPen, _cachedTipBorderPen);
+    }
 
     private static Pen CreateFrozenPen(Brush brush, double thickness)
     {
@@ -134,10 +169,10 @@ public sealed class LiveChartControl : FrameworkElement
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
 
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var gridBrush = TryFindResource("ChartGridBrush") as Brush ?? new SolidColorBrush(Color.FromRgb(40, 50, 70));
+        var gridBrush = TryFindResource("ChartGridBrush") as Brush ?? FallbackGridBrush;
         var textSecondary = TryFindResource("TextSecondaryBrush") as Brush ?? Brushes.Gray;
         var textPrimary = TryFindResource("TextPrimaryBrush") as Brush ?? Brushes.White;
-        var cardBg = TryFindResource("CardElevatedBrush") as Brush ?? new SolidColorBrush(Color.FromArgb(230, 20, 28, 43));
+        var cardBg = TryFindResource("CardElevatedBrush") as Brush ?? FallbackCardBgBrush;
         var borderBrush = TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray;
 
         const double padLeft = 46;
@@ -204,7 +239,7 @@ public sealed class LiveChartControl : FrameworkElement
         if (yMax <= yMin) yMax = yMin + 10;
 
         // Horizontal grid & Y labels
-        var gridPen = CreateFrozenPen(gridBrush, 1);
+        var gridPen = GetGridPen(gridBrush);
         const int gridLines = 4;
         for (int i = 0; i <= gridLines; i++)
         {
@@ -305,8 +340,7 @@ public sealed class LiveChartControl : FrameworkElement
             int idx = Math.Clamp((int)Math.Round(ratio * (maxCount - 1)), 0, maxCount - 1);
             double snapX = padLeft + ((double)idx / (maxCount - 1)) * plotW;
 
-            var crossPen = new Pen(borderBrush, 1) { DashStyle = DashStyles.Dash };
-            crossPen.Freeze();
+            var (crossPen, tipBorderPen) = GetHoverPens(borderBrush);
             dc.DrawLine(crossPen, new Point(snapX, padTop), new Point(snapX, padTop + plotH));
 
             var lines = new List<string>(seriesList!.Count + 1);
@@ -334,8 +368,6 @@ public sealed class LiveChartControl : FrameworkElement
             double boxX = snapX + 12 + boxW > padLeft + plotW ? snapX - boxW - 12 : snapX + 12;
             double boxY = padTop + 8;
 
-            var tipBorderPen = new Pen(borderBrush, 1);
-            tipBorderPen.Freeze();
             dc.DrawRoundedRectangle(cardBg, tipBorderPen, new Rect(boxX, boxY, boxW, boxH), 6, 6);
             dc.DrawText(tipFt, new Point(boxX + 8, boxY + 6));
         }

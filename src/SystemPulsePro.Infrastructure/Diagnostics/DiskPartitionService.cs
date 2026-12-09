@@ -14,7 +14,7 @@ public sealed class DiskPartitionService
     private readonly object _cacheLock = new();
     private Dictionary<int, DiskPartitionLayout>? _cachedLayouts;
     private DateTime _cacheTimestampUtc = DateTime.MinValue;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
 
     public Dictionary<int, DiskPartitionLayout> ProbeAllDiskLayouts(bool forceRefresh = false)
     {
@@ -198,7 +198,8 @@ public sealed class DiskPartitionService
                         {
                             using var logSearcher = new ManagementObjectSearcher(
                                 $"ASSOCIATORS OF {{Win32_DiskPartition.DeviceID='{partDevId}'}} WHERE AssocClass = Win32_LogicalDiskToPartition");
-                            foreach (ManagementObject ld in logSearcher.Get())
+                            using var logCollection = logSearcher.Get();
+                            foreach (ManagementObject ld in logCollection)
                             {
                                 using (ld)
                                 {

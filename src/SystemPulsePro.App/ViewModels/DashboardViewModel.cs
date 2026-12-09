@@ -147,8 +147,8 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
             GpuLoadDisplay = FormatVal(primaryGpu.CoreLoadPercent, "%");
             GpuTempDisplay = FormatTemp(primaryGpu.TemperatureC);
             GpuVramDisplay = primaryGpu.VramUsedMb.HasValue && primaryGpu.VramTotalMb.HasValue
-                ? $"{primaryGpu.VramUsedMb / 1024.0:F1} / {primaryGpu.VramTotalMb / 1024.0:F1} GB"
-                : (primaryGpu.VramTotalMb.HasValue ? $"{primaryGpu.VramTotalMb / 1024.0:F1} GB VRAM" : "N/A");
+                ? $"{primaryGpu.VramUsedMb / 1024.0:F1} / {primaryGpu.VramTotalMb / 1024.0:F1} GiB"
+                : (primaryGpu.VramTotalMb.HasValue ? $"{primaryGpu.VramTotalMb / 1024.0:F1} GiB VRAM" : "N/A");
         }
         else
         {
@@ -160,10 +160,10 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
         GpuState = s.Health.GpuState;
         GpuSparkline = buffer.GpuLoad;
 
-        // RAM
+        // RAM (Win32 GlobalMemoryStatusEx divided by 1024^3 -> exact IEC GiB)
         RamUsageDisplay = s.Ram.TotalPhysicalGb > 0 ? $"{s.Ram.UsagePercent:F1} %" : "N/A";
         RamDetailDisplay = s.Ram.TotalPhysicalGb > 0
-            ? $"{s.Ram.UsedPhysicalGb:F1} / {s.Ram.TotalPhysicalGb:F1} GB used"
+            ? $"{s.Ram.UsedPhysicalGb:F1} / {s.Ram.TotalPhysicalGb:F1} GiB used"
             : "N/A";
         RamState = s.Health.MemoryState;
         RamSparkline = buffer.RamUsage;

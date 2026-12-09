@@ -80,6 +80,8 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
     [ObservableProperty] private CurrencyPreset _selectedCurrency;
     [ObservableProperty] private string _tariffRateInput = "8.95";
     [ObservableProperty] private string _tariffStatusNote = string.Empty;
+    [ObservableProperty] private bool _isTariffExpanded;
+    [ObservableProperty] private string _copyFeedback = string.Empty;
 
     [ObservableProperty] private IReadOnlyList<ChartSeries> _powerSeries = [];
     [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
@@ -99,12 +101,32 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
     public PowerViewModel(
         ISettingsService settingsService,
         IHistoryRepository historyRepo,
-        TelemetryCoordinator coordinator)
+        TelemetryCoordinator coordinator,
+        UiStateService? uiState = null)
     {
         _settingsService = settingsService;
         _historyRepo = historyRepo;
         _coordinator = coordinator;
         _selectedCurrency = CurrencyOptions[0];
+        AttachUiState(uiState, defaultTab: 0);
+        _isTariffExpanded = GetSavedSectionExpanded("power.tariff", defaultExpanded: false);
+    }
+
+    partial void OnIsTariffExpandedChanged(bool value) => SaveSectionExpanded("power.tariff", value);
+
+    [RelayCommand]
+    private void CopyRailsTable()
+    {
+        var tsv = UiStateService.BuildTsv(
+            Rails,
+            ("Component", r => r.Component),
+            ("Sensor", r => r.SensorName),
+            ("Power", r => r.WattsDisplay),
+            ("Type", r => r.ProvenanceBadge),
+            ("Scope", r => r.ScopeLabel),
+            ("Source", r => r.Source));
+        if (UiStateService.TryCopyText(tsv))
+            CopyFeedback = $"Copied {Rails.Count} power rail rows (TSV).";
     }
 
     partial void OnSelectedCurrencyChanged(CurrencyPreset value)
@@ -294,6 +316,7 @@ public sealed partial class ThermalFanViewModel : ModuleViewModelBase
     [ObservableProperty] private string _rail33VDisplay = "N/A";
 
     [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private string _copyFeedback = string.Empty;
     [ObservableProperty] private bool _hasTemperatures;
     [ObservableProperty] private bool _hasFans;
     [ObservableProperty] private bool _hasVoltages;
@@ -307,7 +330,31 @@ public sealed partial class ThermalFanViewModel : ModuleViewModelBase
     public ObservableCollection<FanSensorRow> Fans { get; } = [];
     public ObservableCollection<VoltageSensorRow> Voltages { get; } = [];
 
+    public ThermalFanViewModel(UiStateService? uiState = null)
+    {
+        AttachUiState(uiState, defaultTab: 0);
+    }
+
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
+
+    [RelayCommand]
+    private void CopyActiveTable()
+    {
+        string tsv = SelectedTabIndex switch
+        {
+            1 => UiStateService.BuildTsv(Fans,
+                ("Hardware", f => f.Hardware), ("Role", f => f.Role), ("Fan", f => f.Sensor),
+                ("Speed", f => f.RpmDisplay), ("Min/Max RPM", f => f.MinMaxDisplay), ("Duty", f => f.DutyDisplay), ("Source", f => f.Source)),
+            2 => UiStateService.BuildTsv(Voltages,
+                ("Hardware", v => v.Hardware), ("Role", v => v.Role), ("Sensor", v => v.Sensor),
+                ("Current", v => v.CurrentV), ("Min", v => v.MinV), ("Avg", v => v.AvgV), ("Max", v => v.MaxV), ("State", v => v.State.ToString())),
+            _ => UiStateService.BuildTsv(Temperatures,
+                ("Hardware", t => t.Hardware), ("Role", t => t.Role), ("Sensor", t => t.Sensor),
+                ("Current", t => t.Current), ("Min", t => t.Min), ("Avg", t => t.Avg), ("Max", t => t.Max), ("Source", t => t.Source))
+        };
+        if (UiStateService.TryCopyText(tsv))
+            CopyFeedback = "Copied active sensor table to clipboard (TSV).";
+    }
 
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
     {
@@ -408,11 +455,14 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
     public override string Subtitle => "ACPI battery capacity degradation, wear level, charge/discharge wattage, and cycle tracking";
 
     [ObservableProperty] private bool _hasBattery;
+    [ObservableProperty] private bool _isDetailsExpanded;
     [ObservableProperty] private string _batteryName = "Checking battery...";
     [ObservableProperty] private string _manufacturerAndChem = "N/A";
     [ObservableProperty] private string _statusText = "N/A";
     [ObservableProperty] private double? _chargeNumeric;
+    [ObservableProperty] private double _chargeBarValue;
     [ObservableProperty] private double? _healthNumeric;
+    [ObservableProperty] private double _healthBarValue;
     [ObservableProperty] private string _chargeDisplay = "N/A";
     [ObservableProperty] private string _healthDisplay = "N/A";
     [ObservableProperty] private string _wearDisplay = "N/A";
@@ -427,6 +477,16 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
     [ObservableProperty] private HealthState _batteryState = HealthState.Unknown;
     [ObservableProperty] private string? _notes;
 
+    public ObservableCollection<KeyValueRow> BatterySpecRows { get; } = [];
+
+    public BatteryViewModel(UiStateService? uiState = null)
+    {
+        AttachUiState(uiState, defaultTab: 0);
+        _isDetailsExpanded = GetSavedSectionExpanded("battery.details", defaultExpanded: false);
+    }
+
+    partial void OnIsDetailsExpandedChanged(bool value) => SaveSectionExpanded("battery.details", value);
+
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
     {
         var b = snapshot.Battery;
@@ -435,7 +495,9 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
         ManufacturerAndChem = $"{b.Manufacturer} · {b.Chemistry}";
         StatusText = b.StatusText;
         ChargeNumeric = b.ChargePercent;
+        ChargeBarValue = Math.Clamp(b.ChargePercent ?? 0, 0, 100);
         HealthNumeric = b.HealthPercent;
+        HealthBarValue = Math.Clamp(b.HealthPercent ?? 0, 0, 100);
         ChargeDisplay = FormatVal(b.ChargePercent, "%", "F0");
         HealthDisplay = FormatVal(b.HealthPercent, "%");
         WearDisplay = FormatVal(b.WearLevelPercent, "%");
@@ -455,5 +517,15 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
         TemperatureDisplay = FormatTemp(b.TemperatureC);
         BatteryState = b.HealthState;
         Notes = b.Notes;
+
+        SyncCollection(BatterySpecRows,
+        [
+            new("Manufacturer & Chemistry", ManufacturerAndChem, "ACPI Smart Battery"),
+            new("Design Capacity", DesignCapacityDisplay, "Factory rated capacity"),
+            new("Full Charge Capacity", FullCapacityDisplay, $"Health: {HealthDisplay} · Wear: {WearDisplay}"),
+            new("Remaining Charge", RemainingCapacityDisplay, $"Charge Level: {ChargeDisplay}"),
+            new("Terminal Voltage", VoltageDisplay, $"Charge / Discharge Rate: {RateDisplay}"),
+            new("Cycle Count", CycleCountDisplay, $"Battery Temperature: {TemperatureDisplay}")
+        ]);
     }
 }

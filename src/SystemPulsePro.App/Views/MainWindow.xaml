@@ -296,6 +296,9 @@
                                             <TextBlock Text="{Binding AccessPanel.HeaderStatusText}"
                                                        FontSize="11" FontWeight="SemiBold"
                                                        Foreground="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
+                                            <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                       FontSize="8.5" Margin="6,1,0,0" VerticalAlignment="Center" Opacity="0.85"
+                                                       Foreground="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
                                         </StackPanel>
                                     </Border>
                                     <ControlTemplate.Triggers>

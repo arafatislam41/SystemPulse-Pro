@@ -139,7 +139,8 @@ public partial class MainWindow : Window
             newVm.PropertyChanged += OnViewModelPropertyChanged;
     }
 
-    public bool SuppressAnimations { get; set; }
+    // Crisp desktop navigation without decorative slide/fade transition animations
+    public bool SuppressAnimations { get; set; } = true;
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

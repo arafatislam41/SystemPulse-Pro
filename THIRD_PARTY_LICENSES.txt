@@ -20,9 +20,9 @@ All components operate 100% offline during normal monitoring with zero telemetry
 
 1. .NET 10 Runtime, WPF Desktop Framework & System Libraries (Microsoft Corporation)
    Packages: Microsoft.NETCore.App, Microsoft.WindowsDesktop.App,
-             Microsoft.Extensions.DependencyInjection (10.0.15),
-             Microsoft.Extensions.DependencyInjection.Abstractions (10.0.15),
-             System.Management (10.0.15), System.CodeDom (10.0.15),
+             Microsoft.Extensions.DependencyInjection (10.0.16),
+             Microsoft.Extensions.DependencyInjection.Abstractions (10.0.16),
+             System.Management (10.0.16), System.CodeDom (10.0.16),
              System.IO.Ports (10.0.3), System.IO.FileSystem.AccessControl (5.0.0)
    License: MIT License
    Source: https://github.com/dotnet/runtime | https://github.com/dotnet/wpf
@@ -40,7 +40,7 @@ All components operate 100% offline during normal monitoring with zero telemetry
    License: MIT License
    Source: https://github.com/CommunityToolkit/dotnet
 
-4. Microsoft.Data.Sqlite (v10.0.15) & SQLitePCLRaw (v2.1.13) / SQLite
+4. Microsoft.Data.Sqlite (v10.0.16) & SQLitePCLRaw (v2.1.14) / SQLite
    Packages: Microsoft.Data.Sqlite, Microsoft.Data.Sqlite.Core (MIT),
              SQLitePCLRaw.bundle_e_sqlite3, SQLitePCLRaw.core,
              SQLitePCLRaw.lib.e_sqlite3, SQLitePCLRaw.provider.e_sqlite3 (Apache-2.0),
@@ -116,8 +116,44 @@ All components operate 100% offline during normal monitoring with zero telemetry
       UAC, and Windows Defender fully enabled.
 
 13. Microsoft DiskSpd (`diskspd.exe`, Optional External)
-    License: MIT License
+    License: Source code is MIT License; official Microsoft-signed precompiled
+             binary release (`DiskSpd.ZIP`) is governed by the Microsoft
+             Software License Terms (EULA Section 2 prohibits redistribution).
     Source: https://github.com/microsoft/diskspd
-    Integration: NOT bundled; optional external CLI invoked against isolated
-    temporary scratch files when configured by the user. SystemPulse Pro uses
-    its built-in safe Async Direct I/O fallback engine when absent.
+    Redistribution Restriction & Integration Policy:
+    - NOT bundled in this Git repository, Portable ZIP, or Windows Installer.
+    - Optional external CLI invoked only if the user obtains it independently
+      and configures its path in Settings. When absent, SystemPulse Pro uses
+      its built-in unbuffered async overlapped I/O engine (`FILE_FLAG_NO_BUFFERING`).
+
+-------------------------------------------------------------------------------
+4. UPSTREAM OPEN-SOURCE METHODOLOGY & CLEAN-ROOM C# ATTRIBUTIONS (MIT)
+-------------------------------------------------------------------------------
+
+14. CrystalDiskInfo (`v9.9.5`, upstream commit `cabe686`)
+    Copyright: (c) 2008-2026 hiyohiyo / Noriyuki Miyazaki;
+               NVMeInterpreter & SlotSpeedGetter modules (c) Minkyu Kim
+    License: MIT License
+    Source: https://github.com/hiyohiyo/CrystalDiskInfo
+    Integration:
+    - Clean-room C# adaptation in `NvmeSmartLogParser.cs`,
+      `CrystalDiskInfoSmartEvaluator.cs`, and `CrystalDiskStorageProbeService.cs`
+      for native Windows `IOCTL_STORAGE_QUERY_PROPERTY` NVMe SMART/Identify
+      probing, PCIe slot speed lookup (`SetupAPI DEVPKEY_PciDevice_*`), vendor-
+      calibrated SSD wear/write decoding, ATA POH normalization, and upstream-
+      equivalent `CheckDiskStatus` (`Good`/`Caution`/`Bad`/`Unknown`) evaluation.
+    - No CrystalDiskInfo executables or verbatim C++ source files are bundled.
+
+15. CrystalDiskMark (`v9.0.3`, upstream commit `0ceaa7a`)
+    Copyright: (c) 2008-2026 hiyohiyo / Noriyuki Miyazaki
+    License: MIT License
+    Source: https://github.com/hiyohiyo/CrystalDiskMark
+    Integration:
+    - Clean-room C# adaptation in `CrystalDiskMarkMethodology.cs` and
+      `DiskSpdBenchmarkService.cs` for official benchmark profiles (`Default`,
+      `NVMe SSD`, `Real World`), DiskSpd CLI argument generation (`-S`, `-ag`,
+      `-si`, `-Z`), NTFS compression disablement (`FSCTL_SET_COMPRESSION`),
+      decimal MB/s (`10^6 B/s`) reporting, and multi-pass Max-Throughput /
+      Min-Latency aggregation (plus SystemPulse Pro's strict unhealthy-drive
+      blocking and zero-write Read-Only consent protections).
+    - No CrystalDiskMark executables or verbatim C++ source files are bundled.

@@ -85,6 +85,7 @@ public sealed class InfrastructureIntegrationTests : IDisposable
             TestFileSizeMb = 32,
             DurationSecondsPerPhase = 2,
             ReadOnlyMode = true,
+            AllowReadOnlyScratchFileCreation = true,
             Preset = BenchmarkPreset.QuickSafe
         }, null);
 

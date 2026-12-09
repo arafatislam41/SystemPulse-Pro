@@ -2,6 +2,8 @@ namespace SystemPulsePro.Core.Models;
 
 public sealed record HardwareInfoEntry(string Category, string Property, string Value);
 
+public sealed record KeyValueRow(string Property, string Value, string? Detail = null);
+
 public sealed record HardwareInventory
 {
     public DateTime CollectedAtUtc { get; init; } = DateTime.UtcNow;
@@ -30,7 +32,25 @@ public enum BenchmarkPreset
 {
     QuickSafe,
     Standard,
-    ThoroughReadOnly
+    ThoroughReadOnly,
+    CrystalDiskMarkDefault,
+    CrystalDiskMarkNvme,
+    CrystalDiskMarkRealWorld
+}
+
+public enum BenchmarkTestDataPattern
+{
+    Random,
+    AllZeroFill
+}
+
+public enum BenchmarkWorkloadScope
+{
+    AllProfileWorkloads,
+    Seq1MOnly,
+    Seq128KOnly,
+    Rnd4KOnly,
+    CustomSingle
 }
 
 public sealed record BenchmarkRequest
@@ -39,7 +59,27 @@ public sealed record BenchmarkRequest
     public string? CustomDirectory { get; init; }
     public int TestFileSizeMb { get; init; } = 256;
     public int DurationSecondsPerPhase { get; init; } = 5;
+    public int PassCount { get; init; } = 1;
+    public int IntervalSeconds { get; init; }
+    public bool IncludeWarmupPass { get; init; }
+    public BenchmarkTestDataPattern TestDataPattern { get; init; } = BenchmarkTestDataPattern.Random;
+    public bool UseDecimalMegabytes { get; init; } = true;
+    public BenchmarkWorkloadScope WorkloadScope { get; init; } = BenchmarkWorkloadScope.AllProfileWorkloads;
+    public int? CustomBlockSizeKb { get; init; }
+    public int? CustomQueueDepth { get; init; }
+    public int? CustomThreads { get; init; }
+    public bool? CustomIsRandom { get; init; }
     public bool ReadOnlyMode { get; init; }
+    /// <summary>
+    /// Optional path to an existing readable file (>= 32 MB) for strictly zero-write Read-Only benchmarking.
+    /// SystemPulse Pro never modifies, truncates, or deletes this file.
+    /// </summary>
+    public string? ExistingReadOnlyFilePath { get; init; }
+    /// <summary>
+    /// Must be explicitly set to true after user disclosure and consent before Read-Only Mode is allowed
+    /// to create and write a one-time temporary scratch file. Defaults to false for strict zero-write safety.
+    /// </summary>
+    public bool AllowReadOnlyScratchFileCreation { get; init; }
     public BenchmarkPreset Preset { get; init; } = BenchmarkPreset.QuickSafe;
     public StorageDriveInfo? TargetPhysicalDrive { get; init; }
     public bool AllowUnhealthyDriveOverride { get; init; }
@@ -147,6 +187,8 @@ public sealed class AppSettings
 {
     public AppThemeMode Theme { get; set; } = AppThemeMode.Dark;
     public TemperatureUnit TemperatureUnit { get; set; } = TemperatureUnit.Celsius;
+    public StorageUnitStandard StorageUnitStandard { get; set; } = StorageUnitStandard.BinaryIec;
+    public bool MaskSerialNumbersInUi { get; set; } = true;
     public int PollingIntervalMs { get; set; } = 2000;
     public int SmartRefreshIntervalSeconds { get; set; } = 300;
     public bool AvoidWakingIdleHdds { get; set; } = true;
@@ -161,6 +203,8 @@ public sealed class AppSettings
     public double ElectricityTariffPerKwh { get; set; } = 8.95;
     public string? LastSelectedModuleKey { get; set; }
     public List<string> ExpandedNavigationGroups { get; set; } = ["hardware", "storage"];
+    public Dictionary<string, int> SelectedModuleTabs { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, bool> ExpandedSections { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int MaxHistoryRows { get; set; } = 500_000;
     public string LanguageCode { get; set; } = "en";
     public bool RedactSensitiveIdentifiersInExports { get; set; } = true;

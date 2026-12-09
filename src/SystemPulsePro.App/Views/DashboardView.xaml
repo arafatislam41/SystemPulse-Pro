@@ -66,6 +66,9 @@
                                                  Fill="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
                                         <TextBlock Text="{Binding AccessStatus.HeaderStatusText}" FontSize="11.5" FontWeight="SemiBold"
                                                    Foreground="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
+                                        <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                   FontSize="8.5" Margin="6,1,0,0" VerticalAlignment="Center" Opacity="0.85"
+                                                   Foreground="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
                                     </StackPanel>
                                 </Border>
                                 <ControlTemplate.Triggers>
@@ -242,9 +245,16 @@
                     </Grid>
                     <DataGrid ItemsSource="{Binding DriveOverview}" MaxHeight="190">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Drive" Binding="{Binding Model}" Width="1.25*"/>
-                            <DataGridTextColumn Header="Type" Binding="{Binding MediaKindLabel}" Width="78"/>
-                            <DataGridTextColumn Header="Power-On" Binding="{Binding PowerOnFormatted}" Width="1.35*"/>
+                            <DataGridTextColumn Header="Drive" Binding="{Binding Model}" Width="1.5*">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                        <Setter Property="ToolTip" Value="{Binding Model}"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn Header="Type" Binding="{Binding MediaKindLabel}" Width="88"/>
+                            <DataGridTextColumn Header="Power-On" Binding="{Binding PowerOnFormatted}" Width="1.2*"/>
                             <DataGridTemplateColumn Header="Health" Width="82">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>

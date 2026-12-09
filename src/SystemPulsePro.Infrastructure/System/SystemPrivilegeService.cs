@@ -365,7 +365,8 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 @"root\Microsoft\Windows\DeviceGuard",
                 "SELECT SecurityServicesRunning, VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard");
             searcher.Options.Timeout = TimeSpan.FromSeconds(3);
-            foreach (ManagementObject obj in searcher.Get())
+            using var collection = searcher.Get();
+            foreach (ManagementObject obj in collection)
             {
                 using (obj)
                 {
