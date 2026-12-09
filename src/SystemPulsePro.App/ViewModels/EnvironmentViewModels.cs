@@ -37,6 +37,8 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
     private readonly IHistoryRepository _historyRepo;
     private readonly TelemetryCoordinator _coordinator;
     private DateTime _lastEnergyHistoryLoadUtc = DateTime.MinValue;
+    private bool _isLoadingTariff;
+    private bool _isReloadingEnergyHistory;
 
     public override string ModuleKey => "power";
     public override string Title => "Power Consumption & Energy";
@@ -105,12 +107,26 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
         _selectedCurrency = CurrencyOptions[0];
     }
 
+    partial void OnSelectedCurrencyChanged(CurrencyPreset value)
+    {
+        if (_isLoadingTariff || value is null) return;
+        TariffRateInput = value.DefaultTariff.ToString("F2");
+    }
+
     public override async Task OnActivatedAsync()
     {
-        var s = _settingsService.Current;
-        var match = CurrencyOptions.FirstOrDefault(c => c.Code.Equals(s.ElectricityCurrencyCode, StringComparison.OrdinalIgnoreCase)) ?? CurrencyOptions[0];
-        SelectedCurrency = match;
-        TariffRateInput = s.ElectricityTariffPerKwh.ToString("F2");
+        _isLoadingTariff = true;
+        try
+        {
+            var s = _settingsService.Current;
+            var match = CurrencyOptions.FirstOrDefault(c => c.Code.Equals(s.ElectricityCurrencyCode, StringComparison.OrdinalIgnoreCase)) ?? CurrencyOptions[0];
+            SelectedCurrency = match;
+            TariffRateInput = s.ElectricityTariffPerKwh.ToString("F2");
+        }
+        finally
+        {
+            _isLoadingTariff = false;
+        }
         await ReloadEnergyHistoryAsync();
     }
 
@@ -137,6 +153,8 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
 
     private async Task ReloadEnergyHistoryAsync()
     {
+        if (_isReloadingEnergyHistory) return;
+        _isReloadingEnergyHistory = true;
         try
         {
             var s = _settingsService.Current;
@@ -163,6 +181,10 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
             MonthlyHistorySummary = $"Recorded 30-Day Energy: {total30dKwh:F3} kWh · Est. Cost: {s.ElectricityCurrencySymbol}{total30dCost:F2} {s.ElectricityCurrencyCode} (@ {s.ElectricityCurrencySymbol}{s.ElectricityTariffPerKwh:F2}/kWh)";
         }
         catch { }
+        finally
+        {
+            _isReloadingEnergyHistory = false;
+        }
     }
 
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)

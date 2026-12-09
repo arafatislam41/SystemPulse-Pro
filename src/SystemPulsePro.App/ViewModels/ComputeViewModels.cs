@@ -321,19 +321,17 @@ public sealed partial class RamViewModel : ModuleViewModelBase
             new ChartSeries("RAM Usage", Color.FromRgb(129, 140, 248), buffer.RamUsage, "%")
         ];
 
-        if (Modules.Count != r.Modules.Count)
+        var moduleRows = new List<RamModuleRow>(r.Modules.Count);
+        foreach (var m in r.Modules)
         {
-            Modules.Clear();
-            foreach (var m in r.Modules)
-            {
-                Modules.Add(new RamModuleRow(
-                    m.DeviceLocator,
-                    FormatBytes(m.CapacityBytes),
-                    $"{m.MemoryType} ({m.FormFactor})",
-                    (m.ConfiguredSpeedMhz ?? m.SpeedMhz) is int spd ? $"{spd} MHz" : "N/A",
-                    m.Manufacturer,
-                    m.PartNumber));
-            }
+            moduleRows.Add(new RamModuleRow(
+                m.DeviceLocator,
+                FormatBytes(m.CapacityBytes),
+                $"{m.MemoryType} ({m.FormFactor})",
+                (m.ConfiguredSpeedMhz ?? m.SpeedMhz) is int spd ? $"{spd} MHz" : "N/A",
+                m.Manufacturer,
+                m.PartNumber));
         }
+        SyncCollection(Modules, moduleRows);
     }
 }

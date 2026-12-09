@@ -142,7 +142,7 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
                 EngineUsed = engineLabel,
                 TestFileSizeMb = sizeMb,
                 DurationSecondsPerPhase = durationSec,
-                ReadOnlyMode = request.ReadOnlyMode,
+                ReadOnlyMode = request.ReadOnlyMode || request.Preset == BenchmarkPreset.ThoroughReadOnly,
                 SequentialReadMbPerSec = seqRead?.ThroughputMbPerSec,
                 SequentialWriteMbPerSec = seqWrite?.ThroughputMbPerSec,
                 Random4KReadMbPerSec = randRead?.ThroughputMbPerSec,
@@ -186,17 +186,19 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
 
     private static List<WorkloadSpec> BuildWorkloadPlan(BenchmarkRequest request, int durationSec)
     {
+        bool effectiveReadOnly = request.ReadOnlyMode || request.Preset == BenchmarkPreset.ThoroughReadOnly;
+
         var list = new List<WorkloadSpec>
         {
             new("Sequential 1M Read", "Sequential", 1024, 8, 1, durationSec, false, false)
         };
 
-        if (!request.ReadOnlyMode)
+        if (!effectiveReadOnly)
             list.Add(new("Sequential 1M Write", "Sequential", 1024, 8, 1, durationSec, false, true));
 
         list.Add(new("Random 4K Q32T4 Read", "Random", 4, 32, 4, durationSec, true, false));
 
-        if (!request.ReadOnlyMode)
+        if (!effectiveReadOnly)
             list.Add(new("Random 4K Q32T4 Write", "Random", 4, 32, 4, durationSec, true, true));
 
         if (request.Preset is BenchmarkPreset.Standard or BenchmarkPreset.ThoroughReadOnly)

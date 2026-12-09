@@ -9,40 +9,67 @@ using SystemPulsePro.Core.Services;
 
 namespace SystemPulsePro.App.ViewModels;
 
-public sealed partial class NavigationItem : ObservableObject
+/// <summary>
+/// Represents either a collapsible top-level navigation category or a selectable page node
+/// inside the two-level tree sidebar.
+/// </summary>
+public sealed partial class NavigationNode : ObservableObject
 {
-    public string SectionKey { get; }
-    public string LabelKey { get; }
-    public bool ShowSectionHeader { get; }
     public string Key { get; }
+    public string LabelKey { get; }
     public string IconGlyph { get; }
-    public ModuleViewModelBase Target { get; }
+    public ModuleViewModelBase? Target { get; }
+    public NavigationNode? Parent { get; }
+    public ObservableCollection<NavigationNode> Children { get; } = [];
 
-    [ObservableProperty] private string _section;
+    public bool IsCategory => Target is null;
+    public bool IsLeaf => Target is not null;
+
     [ObservableProperty] private string _label;
     [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private bool _isExpanded;
+    [ObservableProperty] private bool _hasSelectedChild;
     [ObservableProperty] private int _badgeCount;
 
-    public NavigationItem(string sectionKey, bool showSectionHeader, string key, string labelKey, string iconGlyph, ModuleViewModelBase target, LocalizationService loc)
+    public bool ShowCollapsedBadge => IsCategory && !IsExpanded && BadgeCount > 0;
+
+    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowCollapsedBadge));
+    partial void OnBadgeCountChanged(int value) => OnPropertyChanged(nameof(ShowCollapsedBadge));
+
+    public NavigationNode(
+        string key,
+        string labelKey,
+        string iconGlyph,
+        LocalizationService loc,
+        ModuleViewModelBase? target = null,
+        NavigationNode? parent = null,
+        bool isExpanded = false)
     {
-        SectionKey = sectionKey;
-        LabelKey = labelKey;
-        ShowSectionHeader = showSectionHeader;
         Key = key;
+        LabelKey = labelKey;
         IconGlyph = iconGlyph;
         Target = target;
-        _section = loc.Get(sectionKey);
+        Parent = parent;
         _label = loc.Get(labelKey);
+        _isExpanded = isExpanded;
+    }
+
+    public NavigationNode AddChild(string key, string labelKey, string iconGlyph, ModuleViewModelBase target, LocalizationService loc)
+    {
+        var child = new NavigationNode(key, labelKey, iconGlyph, loc, target, parent: this);
+        Children.Add(child);
+        return child;
     }
 
     public void RefreshLocalization(LocalizationService loc)
     {
-        Section = loc.Get(SectionKey);
         Label = loc.Get(LabelKey);
+        foreach (var child in Children)
+            child.RefreshLocalization(loc);
     }
 }
 
-public sealed partial class MainWindowViewModel : ObservableObject
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private readonly TelemetryCoordinator _coordinator;
     private readonly ISettingsService _settingsService;
@@ -50,6 +77,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly ThemeService _themeService;
     private readonly LocalizationService _localization;
     private readonly AlertsViewModel _alertsVm;
+    private readonly List<NavigationNode> _allLeafPages = [];
+    private bool _isInitializing;
+    private bool _disposed;
 
     public AdvancedHardwareAccessViewModel AccessPanel { get; }
 
@@ -60,13 +90,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isSnapshotStale;
     [ObservableProperty] private bool _isPaused;
     [ObservableProperty] private bool _isElevated;
+    [ObservableProperty] private HealthState _telemetryHealthIndicator = HealthState.Healthy;
     [ObservableProperty] private string _privilegeStatusText = "Standard Mode";
     [ObservableProperty] private string _themeButtonLabel = "Light Mode";
     [ObservableProperty] private string _languageButtonLabel = "বাংলা";
     [ObservableProperty] private int _unacknowledgedAlerts;
     [ObservableProperty] private bool _isRefreshing;
 
-    public ObservableCollection<NavigationItem> NavigationItems { get; } = [];
+    public ObservableCollection<NavigationNode> NavigationTree { get; } = [];
+    public IReadOnlyList<NavigationNode> AllLeafPages => _allLeafPages;
 
     public MainWindowViewModel(
         TelemetryCoordinator coordinator,
@@ -101,96 +133,154 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _alertsVm = alertsVm;
         AccessPanel = accessPanelVm;
         AccessPanel.CurrentModuleKeyProvider = () => CurrentModule.ModuleKey;
-        AccessPanel.NavigateToDiagnosticsAsync = async () =>
-        {
-            var diagNav = NavigationItems.FirstOrDefault(n => n.Key == "diagnostics");
-            if (diagNav is not null)
-                await NavigateAsync(diagNav);
-        };
+        AccessPanel.NavigateToDiagnosticsAsync = () => NavigateByKeyAsync("diagnostics");
 
-        // Segoe Fluent Icons / Segoe MDL2 Assets glyphs (built into Windows 10/11)
-        NavigationItems.Add(new("Nav.Group.Overview", true, "dashboard", "Nav.Dashboard", "\uE80F", dashboardVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Compute", true, "cpu", "Nav.Cpu", "\uE950", cpuVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Compute", false, "gpu", "Nav.Gpu", "\uE7F4", gpuVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Compute", false, "ram", "Nav.Ram", "\uE964", ramVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Storage", true, "ssd", "Nav.Ssd", "\uEDA2", ssdVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Storage", false, "hdd", "Nav.Hdd", "\uE7F1", hddVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Storage", false, "benchmark", "Nav.Benchmark", "\uE9D9", benchmarkVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Environment", true, "power", "Nav.Power", "\uE945", powerVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Environment", false, "thermal", "Nav.Thermal", "\uE9CA", thermalVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Environment", false, "battery", "Nav.Battery", "\uE83F", batteryVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Insights", true, "hwinfo", "Nav.HwInfo", "\uE946", hwInfoVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Insights", false, "diagnostics", "Nav.Diagnostics", "\uE9D5", diagnosticsVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Insights", false, "history", "Nav.History", "\uE9D2", historyVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Insights", false, "alerts", "Nav.Alerts", "\uE7BA", alertsVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Tools", true, "export", "Nav.Export", "\uEDE1", exportVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Tools", false, "settings", "Nav.Settings", "\uE713", settingsVm, _localization));
-        NavigationItems.Add(new("Nav.Group.Tools", false, "about", "Nav.About", "\uE946", aboutVm, _localization));
+        // Collapsible tree-style navigation preserving all 17 modules (0 duplicates, 0 removed)
+        var overviewNode = new NavigationNode("dashboard", "Nav.Dashboard", "\uE80F", _localization, dashboardVm);
+        NavigationTree.Add(overviewNode);
+
+        var hardwareCat = new NavigationNode("hardware", "Nav.Cat.Hardware", "\uE950", _localization, isExpanded: true);
+        hardwareCat.AddChild("cpu", "Nav.Cpu", "\uE950", cpuVm, _localization);
+        hardwareCat.AddChild("gpu", "Nav.Gpu", "\uE7F4", gpuVm, _localization);
+        hardwareCat.AddChild("ram", "Nav.Ram", "\uE964", ramVm, _localization);
+        hardwareCat.AddChild("thermal", "Nav.Thermal", "\uE9CA", thermalVm, _localization);
+        hardwareCat.AddChild("battery", "Nav.Battery", "\uE83F", batteryVm, _localization);
+        NavigationTree.Add(hardwareCat);
+
+        var storageCat = new NavigationNode("storage", "Nav.Cat.Storage", "\uEDA2", _localization, isExpanded: true);
+        storageCat.AddChild("ssd", "Nav.Ssd", "\uEDA2", ssdVm, _localization);
+        storageCat.AddChild("hdd", "Nav.Hdd", "\uE7F1", hddVm, _localization);
+        storageCat.AddChild("benchmark", "Nav.Benchmark", "\uE9D9", benchmarkVm, _localization);
+        NavigationTree.Add(storageCat);
+
+        var systemCat = new NavigationNode("system", "Nav.Cat.System", "\uE770", _localization, isExpanded: false);
+        systemCat.AddChild("hwinfo", "Nav.HwInfo", "\uE770", hwInfoVm, _localization);
+        systemCat.AddChild("power", "Nav.Power", "\uE945", powerVm, _localization);
+        systemCat.AddChild("diagnostics", "Nav.Diagnostics", "\uE9D5", diagnosticsVm, _localization);
+        NavigationTree.Add(systemCat);
+
+        var analyticsCat = new NavigationNode("analytics", "Nav.Cat.Analytics", "\uE9D2", _localization, isExpanded: false);
+        analyticsCat.AddChild("history", "Nav.History", "\uE9D2", historyVm, _localization);
+        analyticsCat.AddChild("alerts", "Nav.Alerts", "\uE7BA", alertsVm, _localization);
+        analyticsCat.AddChild("export", "Nav.Export", "\uEDE1", exportVm, _localization);
+        NavigationTree.Add(analyticsCat);
+
+        var settingsNode = new NavigationNode("settings", "Nav.Settings", "\uE713", _localization, settingsVm);
+        NavigationTree.Add(settingsNode);
+
+        var aboutNode = new NavigationNode("about", "Nav.About", "\uE946", _localization, aboutVm);
+        NavigationTree.Add(aboutNode);
+
+        foreach (var root in NavigationTree)
+        {
+            if (root.IsLeaf)
+                _allLeafPages.Add(root);
+            else
+                _allLeafPages.AddRange(root.Children);
+        }
 
         _currentModule = dashboardVm;
-        NavigationItems[0].IsSelected = true;
+        overviewNode.IsSelected = true;
 
         _coordinator.SnapshotUpdated += OnSnapshotUpdated;
         _coordinator.AlertsTriggered += OnAlertsTriggered;
-        _alertsVm.AlertsStateChanged += (_, _) => SyncAlertBadge();
-        _localization.LanguageChanged += (_, _) => RefreshLocalizedShell();
-        _settingsService.SettingsChanged += (_, s) =>
-        {
-            _localization.ApplyLanguage(s.LanguageCode);
-            RefreshLocalizedShell();
-            CurrentModule.ApplySnapshot(_coordinator.LatestSnapshot, _coordinator.LiveBuffer, s);
-        };
+        _alertsVm.AlertsStateChanged += OnAlertsStateChanged;
+        _localization.LanguageChanged += OnLanguageChanged;
+        _settingsService.SettingsChanged += OnSettingsChanged;
     }
 
     public async Task InitializeAsync(string? initialModuleKey = null, string? pendingVerifiedPawnIoPath = null)
     {
-        await _coordinator.StartAsync();
-
-        var settings = _settingsService.Current;
-        _themeService.ApplyTheme(settings.Theme);
-        _localization.ApplyLanguage(settings.LanguageCode);
-        RefreshLocalizedShell();
-
-        var diag = _privilegeService.GetDiagnosticStatus(settings);
-        IsElevated = diag.IsAdministrator;
-        AccessPanel.RefreshFromCurrentState();
-        PrivilegeStatusText = AccessPanel.HeaderStatusText;
-
-        await _alertsVm.ReloadEventsAsync();
-        SyncAlertBadge();
-
-        // Restore preserved page after elevated restart (or last selected page)
-        var targetKey = !string.IsNullOrWhiteSpace(initialModuleKey) ? initialModuleKey : settings.LastSelectedModuleKey;
-        if (!string.IsNullOrWhiteSpace(targetKey))
+        _isInitializing = true;
+        try
         {
-            var nav = NavigationItems.FirstOrDefault(n => n.Key.Equals(targetKey, StringComparison.OrdinalIgnoreCase));
-            if (nav is not null)
-                await NavigateAsync(nav);
-        }
-        else
-        {
-            CurrentModule.ApplySnapshot(_coordinator.LatestSnapshot, _coordinator.LiveBuffer, settings);
-        }
+            await _coordinator.StartAsync();
 
-        // If elevated instance was launched via single-UAC handoff to complete approved silent PawnIO installation:
-        if (!string.IsNullOrWhiteSpace(pendingVerifiedPawnIoPath) && IsElevated)
-        {
-            await AccessPanel.CompletePendingElevatedPawnIoInstallAsync(
-                pendingVerifiedPawnIoPath,
-                SystemPulsePro.Infrastructure.System.SystemPrivilegeService.OfficialPawnIoSha256);
+            var settings = _settingsService.Current;
+            _themeService.ApplyTheme(settings.Theme);
+            _localization.ApplyLanguage(settings.LanguageCode);
+            ApplyPersistedExpandedCategories(settings.ExpandedNavigationGroups);
+            RefreshLocalizedShell();
+
+            var diag = _privilegeService.GetDiagnosticStatus(settings);
+            IsElevated = diag.IsAdministrator;
+            AccessPanel.RefreshFromCurrentState(forceInvalidateCache: true);
             PrivilegeStatusText = AccessPanel.HeaderStatusText;
-            return;
-        }
 
-        // Display the non-blocking right-side Advanced Hardware Access panel ONLY AFTER Dashboard/initial view has loaded
-        AccessPanel.EvaluateStartupVisibility();
-        PrivilegeStatusText = AccessPanel.HeaderStatusText;
+            await _alertsVm.ReloadEventsAsync();
+            SyncAlertBadge();
+
+            // Restore preserved page after elevated restart (or last selected page)
+            var targetKey = !string.IsNullOrWhiteSpace(initialModuleKey) ? initialModuleKey : settings.LastSelectedModuleKey;
+            if (!string.IsNullOrWhiteSpace(targetKey))
+            {
+                var nav = _allLeafPages.FirstOrDefault(n => n.Key.Equals(targetKey, StringComparison.OrdinalIgnoreCase));
+                if (nav is not null)
+                    await NavigateAsync(nav);
+                else
+                    CurrentModule.ApplySnapshot(_coordinator.LatestSnapshot, _coordinator.LiveBuffer, settings);
+            }
+            else
+            {
+                CurrentModule.ApplySnapshot(_coordinator.LatestSnapshot, _coordinator.LiveBuffer, settings);
+            }
+
+            // If elevated instance was launched via single-UAC handoff to complete approved silent PawnIO installation:
+            if (!string.IsNullOrWhiteSpace(pendingVerifiedPawnIoPath) && IsElevated)
+            {
+                await AccessPanel.CompletePendingElevatedPawnIoInstallAsync(
+                    pendingVerifiedPawnIoPath,
+                    SystemPulsePro.Infrastructure.System.SystemPrivilegeService.OfficialPawnIoSha256);
+                PrivilegeStatusText = AccessPanel.HeaderStatusText;
+                return;
+            }
+
+            // Display the non-blocking right-side Advanced Hardware Access panel ONLY AFTER Dashboard/initial view has loaded
+            AccessPanel.EvaluateStartupVisibility();
+            PrivilegeStatusText = AccessPanel.HeaderStatusText;
+        }
+        finally
+        {
+            _isInitializing = false;
+        }
+    }
+
+    public Task NavigateByKeyAsync(string moduleKey)
+    {
+        var node = _allLeafPages.FirstOrDefault(n => n.Key.Equals(moduleKey, StringComparison.OrdinalIgnoreCase));
+        return node is not null ? NavigateAsync(node) : Task.CompletedTask;
+    }
+
+    private void ApplyPersistedExpandedCategories(List<string>? expandedKeys)
+    {
+        var set = expandedKeys is not null
+            ? new HashSet<string>(expandedKeys, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(["hardware", "storage"], StringComparer.OrdinalIgnoreCase);
+
+        foreach (var node in NavigationTree.Where(n => n.IsCategory))
+            node.IsExpanded = set.Contains(node.Key);
+    }
+
+    private async Task PersistNavigationStateAsync()
+    {
+        if (_isInitializing) return;
+        try
+        {
+            var s = _settingsService.Current;
+            s.ExpandedNavigationGroups = NavigationTree
+                .Where(n => n.IsCategory && n.IsExpanded)
+                .Select(n => n.Key)
+                .ToList();
+            s.LastSelectedModuleKey = CurrentModule.ModuleKey;
+            await _settingsService.SaveAsync(s);
+        }
+        catch { }
     }
 
     private void RefreshLocalizedShell()
     {
-        foreach (var nav in NavigationItems)
-            nav.RefreshLocalization(_localization);
+        foreach (var node in NavigationTree)
+            node.RefreshLocalization(_localization);
 
         CurrentPageTitle = _localization.Get($"Page.{CurrentModule.ModuleKey}.Title");
         CurrentPageSubtitle = _localization.Get($"Page.{CurrentModule.ModuleKey}.Subtitle");
@@ -202,30 +292,76 @@ public sealed partial class MainWindowViewModel : ObservableObject
         PrivilegeStatusText = AccessPanel.HeaderStatusText;
 
         var latest = _coordinator.LatestSnapshot;
-        if (!IsPaused && latest.TimestampUtc != default)
+        if (IsPaused)
+        {
+            LastUpdatedText = _localization.Get("Header.Paused");
+            TelemetryHealthIndicator = HealthState.Warning;
+        }
+        else if (latest.TimestampUtc != default)
+        {
             UpdateLastUpdatedLabel(latest);
+        }
     }
 
     private void UpdateLastUpdatedLabel(HardwareSnapshot snapshot)
     {
+        if (IsPaused)
+        {
+            TelemetryHealthIndicator = HealthState.Warning;
+            LastUpdatedText = _localization.Get("Header.Paused");
+            return;
+        }
+
         IsSnapshotStale = snapshot.IsSnapshotStale;
+        TelemetryHealthIndicator = snapshot.IsSnapshotStale ? HealthState.Warning : HealthState.Healthy;
         var stateWord = _localization.Get(snapshot.IsSnapshotStale ? "Header.Stale" : "Header.Live");
         var sensorsWord = _localization.Get("Header.Sensors");
         LastUpdatedText = $"{stateWord} · {snapshot.TimestampUtc.ToLocalTime():HH:mm:ss} · {snapshot.ActiveSensorCount} {sensorsWord}";
     }
 
     [RelayCommand]
-    private async Task NavigateAsync(NavigationItem? item)
+    private async Task ToggleCategoryAsync(NavigationNode? category)
+    {
+        if (category is null || !category.IsCategory) return;
+        category.IsExpanded = !category.IsExpanded;
+        await PersistNavigationStateAsync();
+    }
+
+    [RelayCommand]
+    private async Task NavigateAsync(NavigationNode? item)
     {
         if (item is null) return;
-        foreach (var nav in NavigationItems)
-            nav.IsSelected = nav == item;
+        if (item.IsCategory)
+        {
+            await ToggleCategoryAsync(item);
+            return;
+        }
+
+        if (item.Target is null) return;
+
+        foreach (var leaf in _allLeafPages)
+            leaf.IsSelected = leaf == item;
+
+        bool expandedChanged = false;
+        foreach (var cat in NavigationTree.Where(n => n.IsCategory))
+        {
+            bool ownsSelected = item.Parent == cat;
+            cat.HasSelectedChild = ownsSelected;
+            if (ownsSelected && !cat.IsExpanded)
+            {
+                cat.IsExpanded = true;
+                expandedChanged = true;
+            }
+        }
 
         CurrentModule = item.Target;
         CurrentPageTitle = _localization.Get($"Page.{item.Key}.Title");
         CurrentPageSubtitle = _localization.Get($"Page.{item.Key}.Subtitle");
         item.Target.ApplySnapshot(_coordinator.LatestSnapshot, _coordinator.LiveBuffer, _settingsService.Current);
         await item.Target.OnActivatedAsync();
+
+        if (expandedChanged || !string.Equals(_settingsService.Current.LastSelectedModuleKey, item.Key, StringComparison.OrdinalIgnoreCase))
+            await PersistNavigationStateAsync();
     }
 
     [RelayCommand]
@@ -254,7 +390,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         IsPaused = !IsPaused;
         _coordinator.IsPaused = IsPaused;
-        LastUpdatedText = IsPaused ? "Monitoring paused" : "Resuming live polling...";
+        TelemetryHealthIndicator = IsPaused ? HealthState.Warning : HealthState.Healthy;
+        LastUpdatedText = _localization.Get(IsPaused ? "Header.Paused" : "Header.Resuming");
     }
 
     [RelayCommand]
@@ -264,7 +401,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IsRefreshing = true;
         try
         {
+            _privilegeService.InvalidateDiagnosticCache();
             await _coordinator.ForceRefreshAsync(includeSmart: true);
+            AccessPanel.RefreshFromCurrentState(forceInvalidateCache: true);
+            PrivilegeStatusText = AccessPanel.HeaderStatusText;
         }
         finally
         {
@@ -276,31 +416,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void ResetStatistics()
     {
         _coordinator.ResetStatistics();
-        LastUpdatedText = $"Stats reset · {DateTime.Now:HH:mm:ss}";
-    }
-
-    [RelayCommand]
-    private async Task RequestElevationAsync()
-    {
-        var outcome = await SystemPulsePro.Core.Analytics.HardwareAccessWorkflow.RequestAdministratorElevationAsync(
-            _settingsService,
-            _privilegeService,
-            CurrentModule.ModuleKey,
-            IsElevated);
-
-        if (outcome == ElevationRelaunchOutcome.LaunchedElevated)
-        {
-            Application.Current.Shutdown();
-        }
-        else if (outcome == ElevationRelaunchOutcome.CancelledOrDenied)
-        {
-            AccessPanel.RefreshFromCurrentState();
-            PrivilegeStatusText = AccessPanel.HeaderStatusText;
-        }
+        LastUpdatedText = $"{_localization.Get("Header.StatsReset")} · {DateTime.Now:HH:mm:ss}";
     }
 
     private void OnSnapshotUpdated(object? sender, HardwareSnapshot snapshot)
     {
+        if (_disposed) return;
         CurrentModule.ApplySnapshot(snapshot, _coordinator.LiveBuffer, _settingsService.Current);
         UpdateLastUpdatedLabel(snapshot);
         AccessPanel.RefreshFromCurrentState();
@@ -309,15 +430,46 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private async void OnAlertsTriggered(object? sender, IReadOnlyList<AlertEvent> events)
     {
-        await _alertsVm.ReloadEventsAsync();
-        SyncAlertBadge();
+        if (_disposed) return;
+        try
+        {
+            await _alertsVm.ReloadEventsAsync();
+            SyncAlertBadge();
+        }
+        catch { }
+    }
+
+    private void OnAlertsStateChanged(object? sender, EventArgs e) => SyncAlertBadge();
+    private void OnLanguageChanged(object? sender, string lang) => RefreshLocalizedShell();
+
+    private void OnSettingsChanged(object? sender, AppSettings s)
+    {
+        if (_disposed) return;
+        _localization.ApplyLanguage(s.LanguageCode);
+        RefreshLocalizedShell();
+        CurrentModule.ApplySnapshot(_coordinator.LatestSnapshot, _coordinator.LiveBuffer, s);
     }
 
     private void SyncAlertBadge()
     {
         UnacknowledgedAlerts = _alertsVm.UnacknowledgedCount;
-        var alertNav = NavigationItems.FirstOrDefault(n => n.Key == "alerts");
+        var alertNav = _allLeafPages.FirstOrDefault(n => n.Key == "alerts");
         if (alertNav is not null)
+        {
             alertNav.BadgeCount = UnacknowledgedAlerts;
+            if (alertNav.Parent is not null)
+                alertNav.Parent.BadgeCount = UnacknowledgedAlerts;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _coordinator.SnapshotUpdated -= OnSnapshotUpdated;
+        _coordinator.AlertsTriggered -= OnAlertsTriggered;
+        _alertsVm.AlertsStateChanged -= OnAlertsStateChanged;
+        _localization.LanguageChanged -= OnLanguageChanged;
+        _settingsService.SettingsChanged -= OnSettingsChanged;
     }
 }

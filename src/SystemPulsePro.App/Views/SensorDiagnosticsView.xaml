@@ -43,74 +43,61 @@
             </Grid>
         </Border>
 
-        <!-- HARDWARE ACCESS MODE SELECTOR -->
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14" Padding="16,12">
+        <!-- CENTRALIZED HARDWARE ACCESS STATUS (Read-Only Display — Single Source of Truth; Zero Competing Activation Workflows) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
-                    <TextBlock Text="{DynamicResource Loc.Diag.ModeSection}" Style="{StaticResource SectionTitleText}"/>
-                    <TextBlock Text="Standard Mode runs safely without Admin (Windows APIs + NVML + bundled smartctl). Advanced Mode pairs optional Administrator elevation with the signed PawnIO driver for CPU MSR/SMU and SuperIO motherboard telemetry."
-                               Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                        <TextBlock Text="{DynamicResource Loc.Diag.ModeSection}" Style="{StaticResource SectionTitleText}" VerticalAlignment="Center"/>
+                        <Border CornerRadius="6" Padding="8,2" Margin="10,0,0,0"
+                                Background="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthSoftBrushConverter}}">
+                            <TextBlock Text="{Binding AccessStatus.HeaderStatusText}" FontSize="10.5" FontWeight="SemiBold"
+                                       Foreground="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{DynamicResource Loc.Diag.AccessStatusHint}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="{DynamicResource Loc.Diag.ReopenAccessPanelBtn}" Style="{StaticResource SubtleButton}"
-                            Padding="12,7" FontSize="12" Margin="0,0,8,0"
-                            Command="{Binding OpenAccessPanelCommand}"/>
-                    <Button Content="{DynamicResource Loc.Diag.StandardBtn}" Style="{StaticResource SubtleButton}"
-                            Padding="12,7" FontSize="12" Margin="0,0,8,0"
-                            Command="{Binding SelectStandardModeCommand}"/>
-                    <Button Content="{DynamicResource Loc.Diag.AdvancedBtn}" Style="{StaticResource PrimaryButton}"
-                            Padding="12,7" FontSize="12"
-                            Command="{Binding SelectAdvancedModeCommand}"/>
-                </StackPanel>
+                <Button Grid.Column="1" Content="{DynamicResource Loc.Diag.ReopenAccessPanelBtn}" Style="{StaticResource SubtleButton}"
+                        Padding="12,7" FontSize="12" VerticalAlignment="Center"
+                        Command="{Binding OpenAccessPanelCommand}"/>
             </Grid>
         </Border>
 
-        <!-- 3-COLUMN HARDWARE ACCESS CARDS -->
-        <UniformGrid Columns="3" Margin="-6,0,-6,14">
-            <!-- Card 1: Administrator Elevation -->
-            <Border Style="{StaticResource PulseCard}" Margin="6">
+        <!-- 3-COLUMN READ-ONLY HARDWARE ACCESS & TOOL DIAGNOSTIC CARDS -->
+        <UniformGrid Columns="3" Margin="-5,0,-5,12">
+            <!-- Card 1: Privilege Status (Read-Only) -->
+            <Border Style="{StaticResource PulseCard}" Margin="5" Padding="13,12">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="PRIVILEGE MODE" Style="{StaticResource KpiLabelText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
-                        <Border Grid.Column="1" HorizontalAlignment="Right" CornerRadius="10" Padding="8,2"
+                        <TextBlock Grid.Column="0" Text="PRIVILEGE STATUS" Style="{StaticResource KpiLabelText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                        <Border Grid.Column="1" HorizontalAlignment="Right" CornerRadius="6" Padding="7,2"
                                 Background="{Binding PrivilegeHealth, Converter={StaticResource HealthSoftBrushConverter}}">
                             <TextBlock Text="{Binding PrivilegeBadge}" FontSize="10" FontWeight="Bold"
                                        Foreground="{Binding PrivilegeHealth, Converter={StaticResource HealthBrushConverter}}"/>
                         </Border>
                     </Grid>
-                    <TextBlock Grid.Row="1" Text="{Binding PrivilegeDetail}" Style="{StaticResource MutedCaptionText}" Margin="0,0,0,12"/>
-                    <StackPanel Grid.Row="2" Orientation="Horizontal">
-                        <Button Content="Restart as Administrator" Style="{StaticResource PrimaryButton}"
-                                Padding="12,7" FontSize="12"
-                                Visibility="{Binding IsAdministrator, Converter={StaticResource InverseBoolToVis}}"
-                                Command="{Binding RequestElevationCommand}"/>
-                        <TextBlock Text="Elevated hardware access enabled." FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource StatusHealthyBrush}" VerticalAlignment="Center"
-                                   Visibility="{Binding IsAdministrator, Converter={StaticResource BoolToVis}}"/>
-                    </StackPanel>
+                    <TextBlock Grid.Row="1" Text="{Binding PrivilegeDetail}" Style="{StaticResource MutedCaptionText}"/>
                 </Grid>
             </Border>
 
-            <!-- Card 2: Signed PawnIO Driver Lifecycle -->
-            <Border Style="{StaticResource PulseCard}" Margin="6">
+            <!-- Card 2: Signed PawnIO Driver Lifecycle (Read-Only Status) -->
+            <Border Style="{StaticResource PulseCard}" Margin="5" Padding="13,12">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
@@ -118,27 +105,19 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="PAWNIO SIGNED DRIVER" Style="{StaticResource KpiLabelText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
-                        <Border Grid.Column="1" HorizontalAlignment="Right" CornerRadius="10" Padding="8,2"
+                        <Border Grid.Column="1" HorizontalAlignment="Right" CornerRadius="6" Padding="7,2"
                                 Background="{Binding PawnIoState, Converter={StaticResource HealthSoftBrushConverter}}">
                             <TextBlock Text="{Binding PawnIoBadge}" FontSize="10" FontWeight="Bold"
                                        Foreground="{Binding PawnIoState, Converter={StaticResource HealthBrushConverter}}"/>
                         </Border>
                     </Grid>
-                    <StackPanel Grid.Row="1" Margin="0,0,0,10">
+                    <StackPanel Grid.Row="1">
                         <TextBlock Text="{Binding PawnIoDetail}" Style="{StaticResource MutedCaptionText}"/>
                         <TextBlock Text="{Binding PawnIoVersionDisplay}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                    Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,5,0,0"/>
                         <TextBlock Text="{Binding PawnIoServiceSummary}" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                    Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     </StackPanel>
-                    <WrapPanel Grid.Row="2">
-                        <Button Content="Guided PawnIO Setup" Style="{StaticResource SubtleButton}"
-                                Padding="10,6" FontSize="11.5" Margin="0,0,6,4"
-                                Command="{Binding OpenPawnIoGuidedSetupCommand}"/>
-                        <Button Content="Run Approved Installer..." Style="{StaticResource SubtleButton}"
-                                Padding="10,6" FontSize="11.5" Margin="0,0,0,4"
-                                Command="{Binding RunApprovedPawnIoInstallerCommand}"/>
-                    </WrapPanel>
                 </Grid>
             </Border>
 

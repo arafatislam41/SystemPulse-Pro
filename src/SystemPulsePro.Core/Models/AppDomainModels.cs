@@ -160,6 +160,7 @@ public sealed class AppSettings
     public string ElectricityCurrencySymbol { get; set; } = "৳";
     public double ElectricityTariffPerKwh { get; set; } = 8.95;
     public string? LastSelectedModuleKey { get; set; }
+    public List<string> ExpandedNavigationGroups { get; set; } = ["hardware", "storage"];
     public int MaxHistoryRows { get; set; } = 500_000;
     public string LanguageCode { get; set; } = "en";
     public bool RedactSensitiveIdentifiersInExports { get; set; } = true;

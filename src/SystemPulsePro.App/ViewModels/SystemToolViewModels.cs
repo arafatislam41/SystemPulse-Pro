@@ -76,8 +76,52 @@ public sealed partial class BenchmarkViewModel : ModuleViewModelBase
         RefreshDrivesAndEngine();
     }
 
+    private bool _syncingPreset;
+
     partial void OnSelectedDriveRootChanged(string value) => EvaluateTargetDriveSafety();
     partial void OnIsRunningChanged(bool value) => UpdateCanStart();
+
+    partial void OnSelectedPresetChanged(BenchmarkPreset value)
+    {
+        if (_syncingPreset) return;
+        _syncingPreset = true;
+        try
+        {
+            switch (value)
+            {
+                case BenchmarkPreset.QuickSafe:
+                    TestFileSizeMb = 256;
+                    DurationSeconds = 5;
+                    ReadOnlyMode = false;
+                    break;
+                case BenchmarkPreset.Standard:
+                    TestFileSizeMb = 512;
+                    DurationSeconds = 10;
+                    ReadOnlyMode = false;
+                    break;
+                case BenchmarkPreset.ThoroughReadOnly:
+                    TestFileSizeMb = 512;
+                    DurationSeconds = 10;
+                    ReadOnlyMode = true;
+                    break;
+            }
+        }
+        finally
+        {
+            _syncingPreset = false;
+        }
+    }
+
+    partial void OnReadOnlyModeChanged(bool value)
+    {
+        if (_syncingPreset) return;
+        if (!value && SelectedPreset == BenchmarkPreset.ThoroughReadOnly)
+        {
+            _syncingPreset = true;
+            try { SelectedPreset = BenchmarkPreset.Standard; }
+            finally { _syncingPreset = false; }
+        }
+    }
 
     public override async Task OnActivatedAsync()
     {
@@ -292,25 +336,11 @@ public sealed partial class HardwareInfoViewModel : ModuleViewModelBase
             ? $"{age.EventLogStatusNote} ({age.RecordedBootCount} boots · {age.RecordedCleanShutdownCount ?? 0} clean · {age.RecordedUnexpectedShutdownCount ?? 0} unexpected)"
             : age.EventLogStatusNote;
 
-        if (AgeEvidenceItems.Count != age.EvidenceItems.Count)
-        {
-            AgeEvidenceItems.Clear();
-            foreach (var item in age.EvidenceItems) AgeEvidenceItems.Add(item);
-        }
-
-        if (HardwareManufactureDates.Count != age.HardwareManufactureDates.Count)
-        {
-            HardwareManufactureDates.Clear();
-            foreach (var d in age.HardwareManufactureDates) HardwareManufactureDates.Add(d);
-            HasHardwareDates = HardwareManufactureDates.Count > 0;
-        }
-
-        if (BootShutdownEvents.Count != age.RecentBootShutdownEvents.Count)
-        {
-            BootShutdownEvents.Clear();
-            foreach (var ev in age.RecentBootShutdownEvents) BootShutdownEvents.Add(ev);
-            HasBootEvents = BootShutdownEvents.Count > 0;
-        }
+        SyncCollection(AgeEvidenceItems, age.EvidenceItems);
+        SyncCollection(HardwareManufactureDates, age.HardwareManufactureDates);
+        HasHardwareDates = HardwareManufactureDates.Count > 0;
+        SyncCollection(BootShutdownEvents, age.RecentBootShutdownEvents);
+        HasBootEvents = BootShutdownEvents.Count > 0;
     }
 
     private void ApplyFilter()
@@ -333,6 +363,9 @@ public sealed partial class HardwareInfoViewModel : ModuleViewModelBase
 public sealed partial class HistoryGraphsViewModel : ModuleViewModelBase
 {
     private readonly IHistoryRepository _historyRepo;
+    private readonly ISettingsService _settingsService;
+    private CancellationTokenSource? _loadCts;
+    private TemperatureUnit _lastUnit = TemperatureUnit.Celsius;
 
     public override string ModuleKey => "history";
     public override string Title => "Performance History & Live Graphs";
@@ -341,6 +374,9 @@ public sealed partial class HistoryGraphsViewModel : ModuleViewModelBase
     [ObservableProperty] private string _selectedRange = "15 Minutes";
     [ObservableProperty] private int _sampleCount;
     [ObservableProperty] private string _databaseSizeDisplay = "0 KB";
+    [ObservableProperty] private double _thermalYMin = 20;
+    [ObservableProperty] private double _thermalYMax = 105;
+    [ObservableProperty] private string _thermalUnitSuffix = "°C";
     [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
     [ObservableProperty] private IReadOnlyList<ChartSeries> _loadSeries = [];
     [ObservableProperty] private IReadOnlyList<ChartSeries> _thermalSeries = [];
@@ -348,18 +384,69 @@ public sealed partial class HistoryGraphsViewModel : ModuleViewModelBase
 
     public ObservableCollection<string> Ranges { get; } = ["15 Minutes", "1 Hour", "6 Hours", "24 Hours", "7 Days"];
 
-    public HistoryGraphsViewModel(IHistoryRepository historyRepo)
+    public HistoryGraphsViewModel(IHistoryRepository historyRepo, ISettingsService settingsService)
     {
         _historyRepo = historyRepo;
+        _settingsService = settingsService;
+        _lastUnit = settingsService.Current.TemperatureUnit;
+        ApplyThermalAxisScale(_lastUnit);
+        _settingsService.SettingsChanged += (_, s) =>
+        {
+            if (s.TemperatureUnit != _lastUnit)
+            {
+                _lastUnit = s.TemperatureUnit;
+                ApplyThermalAxisScale(_lastUnit);
+                _ = LoadRangeSafeAsync();
+            }
+        };
     }
 
-    partial void OnSelectedRangeChanged(string value) => _ = LoadRangeAsync();
+    partial void OnSelectedRangeChanged(string value) => _ = LoadRangeSafeAsync();
 
     public override Task OnActivatedAsync() => LoadRangeAsync();
+
+    protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
+    {
+        if (settings.TemperatureUnit != _lastUnit)
+        {
+            _lastUnit = settings.TemperatureUnit;
+            ApplyThermalAxisScale(_lastUnit);
+            _ = LoadRangeSafeAsync();
+        }
+    }
+
+    private void ApplyThermalAxisScale(TemperatureUnit unit)
+    {
+        if (unit == TemperatureUnit.Fahrenheit)
+        {
+            ThermalYMin = 68;
+            ThermalYMax = 221;
+            ThermalUnitSuffix = "°F";
+        }
+        else
+        {
+            ThermalYMin = 20;
+            ThermalYMax = 105;
+            ThermalUnitSuffix = "°C";
+        }
+    }
+
+    private async Task LoadRangeSafeAsync()
+    {
+        try { await LoadRangeAsync(); }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
 
     [RelayCommand]
     private async Task LoadRangeAsync()
     {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        var ct = cts.Token;
+
         var now = DateTime.UtcNow;
         var from = SelectedRange switch
         {
@@ -371,8 +458,20 @@ public sealed partial class HistoryGraphsViewModel : ModuleViewModelBase
             _ => now.AddMinutes(-15)
         };
 
-        var samples = await _historyRepo.QuerySamplesAsync(from, now, maxPoints: 400);
-        var dbBytes = await _historyRepo.GetDatabaseSizeBytesAsync();
+        var samples = await _historyRepo.QuerySamplesAsync(from, now, maxPoints: 400, cancellationToken: ct);
+        if (ct.IsCancellationRequested) return;
+
+        var dbBytes = await _historyRepo.GetDatabaseSizeBytesAsync(ct);
+        if (ct.IsCancellationRequested) return;
+
+        var unit = _settingsService.Current.TemperatureUnit;
+        _lastUnit = unit;
+        ApplyThermalAxisScale(unit);
+
+        double? ConvertTemp(double? c) =>
+            c.HasValue && unit == TemperatureUnit.Fahrenheit ? (c.Value * 9.0 / 5.0 + 32.0) : c;
+        string tUnit = unit == TemperatureUnit.Fahrenheit ? "°F" : "°C";
+
         DatabaseSizeDisplay = FormatBytes(dbBytes);
         SampleCount = samples.Count;
 
@@ -386,9 +485,9 @@ public sealed partial class HistoryGraphsViewModel : ModuleViewModelBase
 
         ThermalSeries =
         [
-            new ChartSeries("CPU Temp", Color.FromRgb(245, 158, 11), samples.Select(s => s.CpuTempC).ToList(), "°C"),
-            new ChartSeries("GPU Temp", Color.FromRgb(239, 68, 68), samples.Select(s => s.GpuTempC).ToList(), "°C"),
-            new ChartSeries("Storage Peak", Color.FromRgb(168, 85, 247), samples.Select(s => s.MaxStorageTempC).ToList(), "°C")
+            new ChartSeries("CPU Temp", Color.FromRgb(245, 158, 11), samples.Select(s => ConvertTemp(s.CpuTempC)).ToList(), tUnit),
+            new ChartSeries("GPU Temp", Color.FromRgb(239, 68, 68), samples.Select(s => ConvertTemp(s.GpuTempC)).ToList(), tUnit),
+            new ChartSeries("Storage Peak", Color.FromRgb(168, 85, 247), samples.Select(s => ConvertTemp(s.MaxStorageTempC)).ToList(), tUnit)
         ];
 
         PowerSeries =
@@ -427,10 +526,22 @@ public sealed partial class AlertsViewModel : ModuleViewModelBase
     {
         Rules.Clear();
         foreach (var r in _settingsService.Current.AlertRules)
-            Rules.Add(r);
+            Rules.Add(CloneRule(r));
 
         await ReloadEventsAsync();
     }
+
+    private static AlertRule CloneRule(AlertRule r) => new()
+    {
+        Id = r.Id,
+        Name = r.Name,
+        Metric = r.Metric,
+        WarningThreshold = r.WarningThreshold,
+        CriticalThreshold = r.CriticalThreshold,
+        IsEnabled = r.IsEnabled,
+        CooldownSeconds = r.CooldownSeconds,
+        Unit = r.Unit
+    };
 
     public async Task ReloadEventsAsync()
     {
@@ -444,10 +555,28 @@ public sealed partial class AlertsViewModel : ModuleViewModelBase
     [RelayCommand]
     private async Task SaveRulesAsync()
     {
+        var validated = new List<AlertRule>(Rules.Count);
+        foreach (var r in Rules)
+        {
+            if (!double.IsFinite(r.WarningThreshold) || !double.IsFinite(r.CriticalThreshold) ||
+                r.WarningThreshold < 0 || r.CriticalThreshold < 0)
+            {
+                SaveStatus = $"Invalid threshold in '{r.Name}': warning and critical values must be non-negative numbers.";
+                return;
+            }
+            if (r.CriticalThreshold < r.WarningThreshold)
+            {
+                SaveStatus = $"Invalid thresholds in '{r.Name}': Critical ({r.CriticalThreshold}) must be >= Warning ({r.WarningThreshold}).";
+                return;
+            }
+            r.CooldownSeconds = Math.Clamp(r.CooldownSeconds, 5, 86_400);
+            validated.Add(CloneRule(r));
+        }
+
         var s = _settingsService.Current;
-        s.AlertRules = Rules.ToList();
+        s.AlertRules = validated;
         await _settingsService.SaveAsync(s);
-        SaveStatus = $"Saved {Rules.Count} alert rule(s) at {DateTime.Now:HH:mm:ss}.";
+        SaveStatus = $"Saved {validated.Count} alert rule(s) at {DateTime.Now:HH:mm:ss}.";
     }
 
     [RelayCommand]
@@ -610,6 +739,10 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
     private readonly ThemeService _themeService;
     private readonly LocalizationService _localization;
     private readonly AdvancedHardwareAccessViewModel _accessPanel;
+    private bool _isLoadingSettings;
+
+    /// <summary>Single source of truth for hardware access mode, privilege, and PawnIO status.</summary>
+    public AdvancedHardwareAccessViewModel AccessStatus => _accessPanel;
 
     public override string ModuleKey => "settings";
     public override string Title => _localization.Get("Settings.Title");
@@ -618,7 +751,6 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
     [ObservableProperty] private string _selectedLanguage = "English";
     [ObservableProperty] private AppThemeMode _theme = AppThemeMode.Dark;
     [ObservableProperty] private TemperatureUnit _temperatureUnit = TemperatureUnit.Celsius;
-    [ObservableProperty] private HardwareAccessMode _preferredAccessMode = HardwareAccessMode.Standard;
     [ObservableProperty] private int _pollingIntervalMs = 2000;
     [ObservableProperty] private int _smartRefreshSeconds = 300;
     [ObservableProperty] private bool _avoidWakingIdleHdds = true;
@@ -644,7 +776,6 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
     public ObservableCollection<string> LanguageOptions { get; } = ["English", "বাংলা (Bengali)"];
     public ObservableCollection<AppThemeMode> ThemeModes { get; } = [AppThemeMode.Dark, AppThemeMode.Light];
     public ObservableCollection<TemperatureUnit> TempUnits { get; } = [TemperatureUnit.Celsius, TemperatureUnit.Fahrenheit];
-    public ObservableCollection<HardwareAccessMode> AccessModes { get; } = [HardwareAccessMode.Standard, HardwareAccessMode.Advanced];
     public ObservableCollection<int> PollingOptionsMs { get; } = [1000, 2000, 3000, 5000, 10000];
     public ObservableCollection<string> CurrencyPresets { get; } = ["BDT (৳)", "USD ($)", "EUR (€)", "GBP (£)", "INR (₹)", "Custom"];
 
@@ -669,64 +800,78 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
 
     partial void OnSelectedCurrencyPresetChanged(string value)
     {
+        if (_isLoadingSettings) return;
         switch (value)
         {
             case "BDT (৳)":
                 ElectricityCurrencyCode = "BDT";
                 ElectricityCurrencySymbol = "৳";
+                ElectricityTariffPerKwh = 8.95;
                 break;
             case "USD ($)":
                 ElectricityCurrencyCode = "USD";
                 ElectricityCurrencySymbol = "$";
+                ElectricityTariffPerKwh = 0.16;
                 break;
             case "EUR (€)":
                 ElectricityCurrencyCode = "EUR";
                 ElectricityCurrencySymbol = "€";
+                ElectricityTariffPerKwh = 0.30;
                 break;
             case "GBP (£)":
                 ElectricityCurrencyCode = "GBP";
                 ElectricityCurrencySymbol = "£";
+                ElectricityTariffPerKwh = 0.25;
                 break;
             case "INR (₹)":
                 ElectricityCurrencyCode = "INR";
                 ElectricityCurrencySymbol = "₹";
+                ElectricityTariffPerKwh = 8.00;
                 break;
         }
     }
 
     public override Task OnActivatedAsync()
     {
-        var s = _settingsService.Current;
-        SelectedLanguage = s.LanguageCode.StartsWith("bn", StringComparison.OrdinalIgnoreCase) ? "বাংলা (Bengali)" : "English";
-        Theme = s.Theme;
-        TemperatureUnit = s.TemperatureUnit;
-        PreferredAccessMode = s.PreferredAccessMode;
-        PollingIntervalMs = s.PollingIntervalMs;
-        SmartRefreshSeconds = s.SmartRefreshIntervalSeconds;
-        AvoidWakingIdleHdds = s.AvoidWakingIdleHdds;
-        HistoryRetentionDays = s.HistoryRetentionDays;
-        MaxHistoryRows = s.MaxHistoryRows;
-        EnableHistoryLogging = s.EnableHistoryLogging;
-        EnableAlerts = s.EnableAlerts;
-        EnableEstimatedPowerFallback = s.EnableEstimatedPowerFallback;
-        RedactSensitiveIdentifiersInExports = s.RedactSensitiveIdentifiersInExports;
-        ShowAccessPanelOnStartup = !s.SuppressAdvancedAccessPrompt;
-        ElectricityCurrencyCode = s.ElectricityCurrencyCode;
-        ElectricityCurrencySymbol = s.ElectricityCurrencySymbol;
-        ElectricityTariffPerKwh = s.ElectricityTariffPerKwh;
-        SelectedCurrencyPreset = s.ElectricityCurrencyCode.ToUpperInvariant() switch
+        _isLoadingSettings = true;
+        try
         {
-            "BDT" => "BDT (৳)",
-            "USD" => "USD ($)",
-            "EUR" => "EUR (€)",
-            "GBP" => "GBP (£)",
-            "INR" => "INR (₹)",
-            _ => "Custom"
-        };
-        SmartCtlPath = s.SmartCtlExecutablePath ?? string.Empty;
-        DiskSpdPath = s.DiskSpdExecutablePath ?? string.Empty;
-        ExportDirectory = s.DefaultExportDirectory;
-        Diagnostics = _privilegeService.GetDiagnosticStatus(s);
+            var s = _settingsService.Current;
+            SelectedLanguage = s.LanguageCode.StartsWith("bn", StringComparison.OrdinalIgnoreCase) ? "বাংলা (Bengali)" : "English";
+            Theme = s.Theme;
+            TemperatureUnit = s.TemperatureUnit;
+            PollingIntervalMs = s.PollingIntervalMs;
+            SmartRefreshSeconds = s.SmartRefreshIntervalSeconds;
+            AvoidWakingIdleHdds = s.AvoidWakingIdleHdds;
+            HistoryRetentionDays = s.HistoryRetentionDays;
+            MaxHistoryRows = s.MaxHistoryRows;
+            EnableHistoryLogging = s.EnableHistoryLogging;
+            EnableAlerts = s.EnableAlerts;
+            EnableEstimatedPowerFallback = s.EnableEstimatedPowerFallback;
+            RedactSensitiveIdentifiersInExports = s.RedactSensitiveIdentifiersInExports;
+            ShowAccessPanelOnStartup = !s.SuppressAdvancedAccessPrompt;
+            ElectricityCurrencyCode = s.ElectricityCurrencyCode;
+            ElectricityCurrencySymbol = s.ElectricityCurrencySymbol;
+            ElectricityTariffPerKwh = s.ElectricityTariffPerKwh;
+            SelectedCurrencyPreset = s.ElectricityCurrencyCode.ToUpperInvariant() switch
+            {
+                "BDT" => "BDT (৳)",
+                "USD" => "USD ($)",
+                "EUR" => "EUR (€)",
+                "GBP" => "GBP (£)",
+                "INR" => "INR (₹)",
+                _ => "Custom"
+            };
+            SmartCtlPath = s.SmartCtlExecutablePath ?? string.Empty;
+            DiskSpdPath = s.DiskSpdExecutablePath ?? string.Empty;
+            ExportDirectory = s.DefaultExportDirectory;
+            Diagnostics = _privilegeService.GetDiagnosticStatus(s);
+            _accessPanel.RefreshFromCurrentState();
+        }
+        finally
+        {
+            _isLoadingSettings = false;
+        }
         return Task.CompletedTask;
     }
 
@@ -737,7 +882,6 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         s.LanguageCode = SelectedLanguage.Contains("বাংলা", StringComparison.OrdinalIgnoreCase) ? "bn" : "en";
         s.Theme = Theme;
         s.TemperatureUnit = TemperatureUnit;
-        s.PreferredAccessMode = PreferredAccessMode;
         s.PollingIntervalMs = Math.Clamp(PollingIntervalMs, 1000, 10000);
         s.SmartRefreshIntervalSeconds = Math.Clamp(SmartRefreshSeconds, 60, 3600);
         s.AvoidWakingIdleHdds = AvoidWakingIdleHdds;
@@ -765,7 +909,9 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         await _settingsService.SaveAsync(s);
         _themeService.ApplyTheme(Theme);
         _localization.ApplyLanguage(s.LanguageCode);
+        _privilegeService.InvalidateDiagnosticCache();
         Diagnostics = _privilegeService.GetDiagnosticStatus(s);
+        _accessPanel.RefreshFromCurrentState(forceInvalidateCache: true);
         StatusMessage = $"Settings saved locally at {DateTime.Now:HH:mm:ss}. Zero telemetry.";
     }
 

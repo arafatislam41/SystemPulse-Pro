@@ -111,19 +111,21 @@
             </StackPanel>
         </Border>
 
-        <!-- Search & Filter Strip -->
+        <!-- Search & Filter Strip (Responsive wrapping for 1366x768 & high DPI) -->
         <Grid Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="320"/>
+                <ColumnDefinition Width="260"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="Filter sensors:" VerticalAlignment="Center" FontSize="12.5"
+            <TextBlock Grid.Column="0" Text="Filter sensors:" VerticalAlignment="Center" FontSize="12"
                        Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,10,0"/>
             <TextBox Grid.Column="1" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                      ToolTip="Search temperatures, fans, and motherboard voltage rails by hardware, role, or name"/>
             <TextBlock Grid.Column="2" Text="Read-only inspection — fan curves, voltages, and BIOS settings are never modified."
-                       HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}"/>
+                       HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                       TextTrimming="CharacterEllipsis" Margin="12,0,0,0"
+                       ToolTip="Read-only inspection — fan curves, voltages, and BIOS settings are never modified."/>
         </Grid>
 
         <!-- Temperature Probes -->

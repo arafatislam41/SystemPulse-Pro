@@ -57,6 +57,8 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
     [ObservableProperty] private string _headerStatusTooltip = string.Empty;
     [ObservableProperty] private bool _isAdvancedModeActiveAndFunctioning;
     [ObservableProperty] private bool _canShowEnableAdvancedButton = true;
+    [ObservableProperty] private bool _isAdministrator;
+    [ObservableProperty] private HardwareAccessMode _activeAccessMode = HardwareAccessMode.Standard;
 
     // Panel live detected environment summary
     [ObservableProperty] private string _detectedPrivilegeDisplay = "Standard User";
@@ -93,8 +95,11 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
         RefreshFromCurrentState();
     }
 
-    public void RefreshFromCurrentState()
+    public void RefreshFromCurrentState(bool forceInvalidateCache = false)
     {
+        if (forceInvalidateCache)
+            _privilegeService.InvalidateDiagnosticCache();
+
         var settings = _settingsService.Current;
         var env = _privilegeService.GetDiagnosticStatus(settings);
         var snap = _coordinator.LatestSnapshot;
@@ -141,6 +146,8 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
         _latestEvaluation = eval;
 
         PermissionStatus = eval.StatusKind;
+        IsAdministrator = eval.IsAdministrator;
+        ActiveAccessMode = eval.IsAdvancedModeActiveAndFunctioning ? HardwareAccessMode.Advanced : HardwareAccessMode.Standard;
         IsAdvancedModeActiveAndFunctioning = eval.IsAdvancedModeActiveAndFunctioning;
         CanShowEnableAdvancedButton = !eval.IsAdvancedModeActiveAndFunctioning;
 
@@ -187,7 +194,7 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
     [RelayCommand]
     public void OpenPanel()
     {
-        RefreshFromCurrentState();
+        RefreshFromCurrentState(forceInvalidateCache: true);
         StatusNotice = IsAdvancedModeActiveAndFunctioning
             ? _localization.Get("AccessPanel.Notice.AlreadyActive")
             : string.Empty;
@@ -259,7 +266,7 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
     private async Task EnableAdvancedModeAsync()
     {
         if (IsBusy) return;
-        RefreshFromCurrentState();
+        RefreshFromCurrentState(forceInvalidateCache: true);
 
         if (_latestEvaluation is null)
             return;
@@ -300,10 +307,21 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
                 return;
         }
 
-        // Case 2: PawnIO is installed — request Windows UAC elevation ONLY after explicit user click
+        // Case 2: PawnIO is installed (running or stopped) — if already elevated, reinitialize hardware handles
+        // and verify live PawnIO accessibility; otherwise request legitimate Windows UAC elevation.
         IsBusy = true;
         try
         {
+            if (_latestEvaluation.IsAdministrator)
+            {
+                await _coordinator.ReinitializeAndRefreshAsync();
+                RefreshFromCurrentState(forceInvalidateCache: true);
+                StatusNotice = IsAdvancedModeActiveAndFunctioning
+                    ? _localization.Get("AccessPanel.Notice.AlreadyActive")
+                    : _localization.Get("AccessPanel.Notice.PawnIoBlocked");
+                return;
+            }
+
             string activePage = CurrentModuleKeyProvider?.Invoke() ?? "dashboard";
             var outcome = await HardwareAccessWorkflow.RequestAdministratorElevationAsync(
                 _settingsService,
@@ -318,14 +336,16 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
                     break;
                 case ElevationRelaunchOutcome.AlreadyElevated:
                     await _coordinator.ReinitializeAndRefreshAsync();
-                    RefreshFromCurrentState();
-                    StatusNotice = _localization.Get("AccessPanel.Notice.AlreadyActive");
+                    RefreshFromCurrentState(forceInvalidateCache: true);
+                    StatusNotice = IsAdvancedModeActiveAndFunctioning
+                        ? _localization.Get("AccessPanel.Notice.AlreadyActive")
+                        : _localization.Get("AccessPanel.Notice.PawnIoBlocked");
                     break;
                 case ElevationRelaunchOutcome.CancelledOrDenied:
                 default:
                     // Continue normally in Standard Mode without displaying repeated prompts
                     StatusNotice = _localization.Get("AccessPanel.Notice.UacCancelled");
-                    RefreshFromCurrentState();
+                    RefreshFromCurrentState(forceInvalidateCache: true);
                     break;
             }
         }
@@ -388,7 +408,7 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
                 DriverSetupProgressPercent = 98;
                 DriverSetupProgressMessage = "Re-initializing hardware telemetry & activating Advanced Mode...";
                 await _coordinator.ReinitializeAndRefreshAsync();
-                RefreshFromCurrentState();
+                RefreshFromCurrentState(forceInvalidateCache: true);
                 DriverSetupProgressPercent = 100;
                 DriverSetupStage = PawnIoSetupStage.Completed;
                 StatusNotice = _localization.Get("DriverSetup.NoticeSuccess");
@@ -477,7 +497,7 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
                 DriverSetupProgressPercent = 98;
                 DriverSetupProgressMessage = "Activating Advanced Mode sensors...";
                 await _coordinator.ReinitializeAndRefreshAsync();
-                RefreshFromCurrentState();
+                RefreshFromCurrentState(forceInvalidateCache: true);
                 DriverSetupProgressPercent = 100;
                 DriverSetupStage = PawnIoSetupStage.Completed;
                 IsDriverSetupInProgress = false;

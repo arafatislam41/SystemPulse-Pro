@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.3] — 2026-12-09 (Development Branch — Stability, Functional Audit & UI/UX Refinement)
+
+### Changed & Redesigned
+- **Single Centralized Advanced Hardware Access Workflow**: Removed all redundant and conflicting Advanced Mode activation paths (broken left-sidebar duplicate button, `MainWindowViewModel.RequestElevationCommand`, all 5 competing activation/installer buttons in **Sensor Diagnostics**, and the misleading `PreferredAccessMode` dropdown in **Settings**). **Hardware Access Panel** (`AdvancedHardwareAccessPanel`) is now the single primary activation point using `AdvancedHardwareAccessViewModel` as the single source of truth; once active, the activation button is replaced with an **Advanced Mode Active** status banner.
+- **Collapsible Tree Navigation (`MainWindow`)**: Replaced the flat 17-item sidebar with a clean two-level collapsible tree (`Overview`, `Hardware`, `Storage`, `System`, `Analytics`, `Settings`, `About`) preserving all 17 modules with persistent expanded categories (`AppSettings.ExpandedNavigationGroups`), automatic parent category expansion for the active page, collapsed alert badges on `Analytics`, `Up/Down/Left/Right` keyboard navigation, full English/Bengali (`en`/`bn`) localization, and Dark/Light theme support.
+- **Simple Dashboard, Detailed Subpages**: Streamlined **Overview (`DashboardView`)** to display only essential information (overall status, CPU/GPU/RAM utilization, key temperatures, SSD/HDD health summary, available power reading with provenance, active hardware warnings, and current access mode), leaving deep subsystem breakdowns in their dedicated subpages.
+- **Restrained UI/UX Standardization**: Refined card geometry, spacing, typography, focus indicators, and added a slim Dark/Light-adaptive `ScrollBar` style in `Controls.xaml`; verified layouts at `1366×768`, `1920×1080`, and `100%–200%` DPI-equivalent viewports (`1280×720`, `960×540`).
+
+### Fixed
+- **Benchmark `ThoroughReadOnly` Write Bug**: Fixed `DiskSpdBenchmarkService.BuildWorkloadPlan` and `BenchmarkViewModel` so selecting `ThoroughReadOnly` strictly enforces read-only execution (zero write phases) and syncs UI preset parameters; fixed `BenchmarkView` `"Queue / Threads"` column to show `Q{QueueDepth}T{Threads}`.
+- **Health Score Evidence Integrity**: Tightened `HealthScoreCalculator` so it never generates an arbitrary `100 / 100` overall health percentage when physical thermal, SMART, or battery health evidence is insufficient.
+- **Fahrenheit Temperature Chart Clipping & Multi-Day Axes**: Bound dynamic Celsius/Fahrenheit Y-axis scaling (`20..105 °C` vs `68..221 °F`) on both **Dashboard** and **Performance History** charts; converted historical temperature series for Fahrenheit; updated `LiveChartControl` to show `MM-dd HH:mm` on multi-day windows (`>= 18h`).
+- **Currency Preset Tariff Sync**: Fixed `PowerViewModel` and `SettingsViewModel` so switching Currency presets updates the default tariff rate without overwriting saved custom user rates on page activation.
+- **Alert Rule Isolation & Validation**: Cloned `AlertRule` instances on activation in `AlertsViewModel` so unsaved edits never mutate live alert evaluation, and added validation (`Critical >= Warning`, `Cooldown >= 5s`).
+- **Diagnostic Export Filename Privacy**: Fixed `SensorDiagnosticsViewModel.ExportDiagnosticReportAsync` so default filenames redact `Environment.MachineName` when Privacy Redaction is enabled.
+- **Background HDD Standby Protection & Performance**: Updated `LibreHardwareMonitorService.UpdateVisitor` to honor `AvoidWakingIdleHdds` on spinning mechanical HDDs and isolate per-hardware exceptions; cached `SystemPrivilegeService.GetDiagnosticStatus` (`10s` TTL with explicit invalidation); batched SQLite telemetry/energy commits (`>= 5s`) with deterministic shutdown flush; eliminated per-frame `Pen`/`Typeface` allocations in `RadialGaugeControl` and `LiveChartControl`; fixed elevated PawnIO stdout/stderr redirection deadlock risk and improved offline error messaging.
+- **Header Telemetry Indicator & Shutdown Cleanup**: Bound header telemetry dot to live/stale/paused state, localized pause/reset labels, guarded `async void OnAlertsTriggered`, and disposed `MainWindowViewModel` cleanly on exit.
+
+### Testing & Documentation
+- Added **10 new regression, workflow, and STA-thread WPF UI interaction tests** (`V113AuditAndUiTests`), bringing total automated coverage to **78 tests** (`74` CI-safe + `4` physical-hardware integration checks, `0` warnings, `0` errors).
+- Created the complete [**Functional Audit Matrix**](docs/FUNCTIONAL_AUDIT_MATRIX_v1.1.3.md), updated curated privacy-audited screenshots in `docs/images/`, and prepared `v1.1.3` Installer & Portable packages with `SHA256SUMS-1.1.3.txt`.
+
+---
+
 ## [1.1.2-beta] — 2026-12-08 (Initial Public Beta)
 
 ### Added

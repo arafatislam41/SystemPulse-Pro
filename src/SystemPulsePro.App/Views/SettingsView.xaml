@@ -7,7 +7,7 @@
             <StackPanel>
                 <TextBlock Text="{DynamicResource Loc.Settings.AppearanceSection}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,14"/>
 
-                <UniformGrid Columns="5" Margin="-6,0,-6,12">
+                <UniformGrid Columns="4" Margin="-6,0,-6,12">
                     <StackPanel Margin="6">
                         <TextBlock Text="{DynamicResource Loc.Settings.LanguageLabel}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,5"/>
                         <ComboBox ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding SelectedLanguage}"/>
@@ -19,10 +19,6 @@
                     <StackPanel Margin="6">
                         <TextBlock Text="{DynamicResource Loc.Settings.TempUnitLabel}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,5"/>
                         <ComboBox ItemsSource="{Binding TempUnits}" SelectedItem="{Binding TemperatureUnit}"/>
-                    </StackPanel>
-                    <StackPanel Margin="6">
-                        <TextBlock Text="{DynamicResource Loc.Settings.AccessModeLabel}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,5"/>
-                        <ComboBox ItemsSource="{Binding AccessModes}" SelectedItem="{Binding PreferredAccessMode}"/>
                     </StackPanel>
                     <StackPanel Margin="6">
                         <TextBlock Text="{DynamicResource Loc.Settings.PollingLabel}" Style="{StaticResource KpiLabelText}" Margin="0,0,0,5"/>
@@ -57,11 +53,31 @@
                               IsChecked="{Binding ShowAccessPanelOnStartup}" Margin="0,4"/>
                 </StackPanel>
 
-                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                    <Button Content="{DynamicResource Loc.Settings.ReopenAccessPanelBtn}"
-                            Command="{Binding OpenAccessPanelCommand}"
-                            Style="{StaticResource SubtleButton}"/>
-                </StackPanel>
+                <!-- Read-Only Hardware Access Status Row (Single Source of Truth — No Competing Activation Controls) -->
+                <Border Style="{StaticResource SubTileCard}" Margin="0,10,0,0" Padding="12,9">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{DynamicResource Loc.Settings.AccessStatusSection}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                <Border CornerRadius="6" Padding="7,2" Margin="9,0,0,0"
+                                        Background="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthSoftBrushConverter}}">
+                                    <TextBlock Text="{Binding AccessStatus.HeaderStatusText}" FontSize="10" FontWeight="Bold"
+                                               Foreground="{Binding AccessStatus.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding AccessStatus.DynamicSummaryText}" Style="{StaticResource MonoDataText}" FontSize="11"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{DynamicResource Loc.Settings.ReopenAccessPanelBtn}"
+                                Command="{Binding OpenAccessPanelCommand}"
+                                Style="{StaticResource SubtleButton}" VerticalAlignment="Center"/>
+                    </Grid>
+                </Border>
             </StackPanel>
         </Border>
 

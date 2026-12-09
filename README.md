@@ -5,7 +5,8 @@
   <p><strong>100% Offline Windows Hardware Monitoring, Diagnostics &amp; Performance Analysis</strong></p>
 
   <p>
-    <a href="../../releases/tag/v1.1.2-beta"><img src="https://img.shields.io/badge/release-v1.1.2--beta-0284C7?style=flat-square" alt="Release v1.1.2-beta" /></a>
+    <a href="../../releases/tag/v1.1.2-beta"><img src="https://img.shields.io/badge/public%20beta-v1.1.2--beta-0284C7?style=flat-square" alt="Public Beta v1.1.2-beta" /></a>
+    <img src="https://img.shields.io/badge/dev%20branch-v1.1.3-0EA5E9?style=flat-square" alt="Dev v1.1.3" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0EA5E9?style=flat-square" alt="Platform Windows x64" />
     <img src="https://img.shields.io/badge/.NET-10%20LTS%20%2F%20WPF-512BD4?style=flat-square" alt=".NET 10 LTS WPF" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/code%20license-MIT-22C55E?style=flat-square" alt="Project Source License MIT" /></a>
@@ -50,12 +51,12 @@ It launches in **Standard Mode** with normal user privileges by default—never 
 
 | Category | Modules & Capabilities |
 |---|---|
-| **Overview** | **System Health Dashboard** — Composite health radial gauge, subsystem status chips, Computer Age & Firmware card, live CPU/GPU/RAM/Power sparklines, real-time dual charts, drive overview, and root-cause unavailable-sensor notices. |
-| **Compute** | **CPU Monitor** (Tctl/Tdie & CCD thermals, package & per-core SMU power, reported vs. effective clocks, measured SVI2 voltage vs. VID, PPT/TDC/EDC where exposed, per-core & advanced tables) · **GPU Monitor** (multi-GPU NVIDIA/AMD/Intel via LHM + native `nvml.dll`, core/hotspot/VRAM temps, board power & cap, PCIe gen/width, throttling) · **RAM Memory** (live usage, commit charge, SMBIOS DDR3/DDR4/DDR5 module inventory). |
-| **Storage** | **SSD & NVMe Health** & **HDD Health & SMART** — Full lifetime statistics (power-on hours/days/years, power cycles, TB written/read, wear/remaining lifespan, start/stop & load/unload cycles, sector & media error counters via bundled Smartmontools 7.5) + **read-only GPT/MBR/RAW visual partition map** · **Storage Benchmark** (isolated scratch-file sequential/4K I/O via optional Microsoft DiskSpd or built-in Direct I/O fallback with **SMART unhealthy-drive blocking enabled by default**). |
-| **Environment** | **Power Usage & Energy** (strictly separates `Measured Component`, `Estimated System`, and `Measured Wall/PSU` draw; sleep-gap-safe trapezoidal Wh/kWh integration; Idle vs. Load; daily SQLite history; BDT `৳` & international tariff costing) · **Motherboard, Temps & Fans** (strictly read-only SuperIO thermals, fan RPM/PWM, ATX voltage rails) · **Battery & UPS** (internal ACPI laptop batteries + external HID/USB UPS detection). |
-| **Insights** | **Complete Hardware Info** (WMI/SMBIOS inventory, honest evidence-based Computer Age estimation with explicit non-purchase-date caveat, Event Log boot/shutdown history) · **Sensor Diagnostics** (8-state availability matrix, 5-state PawnIO lifecycle probe, HVCI & Secure Boot posture readout, interactive `smartctl` test) · **History Graphs** (SQLite WAL 15m–7d explorer) · **Configurable Alerts** (custom warning/critical rules & cooldowns). |
-| **Tools** | **Export Report** (offline HTML5, RFC-4180 CSV, diagnostic & per-user compatibility reports with **Privacy Redaction ON by default**) · **Settings** (Dark/Light themes, runtime **English / Bengali (`বাংলা`)** switching, polling cadence, HDD standby protection) · **About & Licensing** (dedicated Developer Profile card, Copy Email, privacy-safe `mailto:` contact, live compatibility report, and open-source notices). |
+| **Overview** | **System Health Dashboard** — Streamlined essential summary showing overall status (numeric score only when thermal/SMART evidence is sufficient), CPU/GPU/RAM utilization, key temperatures, available power reading, SSD/HDD health summary, active warnings, and current hardware access mode. |
+| **Hardware** | **CPU** (Tctl/Tdie & CCD thermals, package & per-core SMU power, reported vs. effective clocks, measured SVI2 voltage vs. VID, PPT/TDC/EDC, per-core & expandable raw sensor tables) · **GPU** (multi-GPU NVIDIA/AMD/Intel via LHM + native `nvml.dll`, core/hotspot/VRAM temps, board power & cap, PCIe gen/width, throttling) · **Memory** (live physical usage, commit charge, SMBIOS DDR3/DDR4/DDR5 module inventory) · **Motherboard & Cooling** (strictly read-only SuperIO thermals, fan RPM/PWM, ATX voltage rails) · **Battery & UPS** (internal ACPI laptop batteries + external HID/USB UPS detection). |
+| **Storage** | **SSD & NVMe** & **HDD & SMART** — Full lifetime statistics (power-on hours/days/years, power cycles, TB written/read, wear/remaining lifespan, start/stop & load/unload cycles, sector & media error counters via bundled Smartmontools 7.5 with idle HDD standby protection) + **read-only GPT/MBR/RAW visual partition map** · **Disk Benchmark** (isolated scratch-file sequential/4K I/O via optional Microsoft DiskSpd or built-in Direct I/O fallback with **SMART unhealthy-drive blocking enabled by default** and strict read-only preset enforcement). |
+| **System** | **Hardware Information** (WMI/SMBIOS inventory, honest evidence-based Computer Age estimation with explicit non-purchase-date caveat, Event Log boot/shutdown history) · **Power Consumption** (strictly separates `Measured Component`, `Estimated System`, and `Measured Wall/PSU` draw; sleep-gap-safe trapezoidal Wh/kWh integration; Idle vs. Load; daily SQLite history; BDT `৳` & international tariff costing) · **Sensor Diagnostics** (read-only access status, 8-state availability matrix, 5-state PawnIO lifecycle probe, HVCI & Secure Boot posture readout, interactive `smartctl` test). |
+| **Analytics** | **Performance History** (SQLite WAL 15m–7d explorer with dynamic °C/°F & multi-day date axes) · **Alerts** (validated warning/critical rules, cooldowns & persisted event log) · **Export Reports** (offline HTML5, RFC-4180 CSV, diagnostic & per-user compatibility reports with **Privacy Redaction ON by default**). |
+| **Settings & About** | **Settings** (Dark/Light themes, runtime **English / Bengali (`বাংলা`)** switching, polling cadence, HDD standby protection, read-only access status) · **About** (dedicated Developer Profile card, Copy Email, privacy-safe `mailto:` contact, live compatibility report, and open-source notices). |
 
 ---
 
@@ -159,10 +160,10 @@ dotnet restore SystemPulsePro.sln
 dotnet build SystemPulsePro.sln -c Debug --no-restore
 dotnet build SystemPulsePro.sln -c Release --no-restore
 
-# 3. Run CI-safe unit, regression & simulated-hardware tests (64 tests — no physical sensors or admin required)
+# 3. Run CI-safe unit, regression, simulated-hardware & UI tests (74 tests — no physical sensors or admin required)
 dotnet test SystemPulsePro.sln -c Release --no-build --filter "Category!=PhysicalHardware"
 
-# 4. Run full local test suite including physical-host integration checks (68 tests)
+# 4. Run full local test suite including physical-host integration checks (78 tests)
 dotnet test SystemPulsePro.sln -c Debug --no-build
 
 # 5. Launch SystemPulse Pro

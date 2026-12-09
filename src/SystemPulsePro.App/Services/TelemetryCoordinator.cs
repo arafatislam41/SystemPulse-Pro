@@ -110,6 +110,11 @@ public sealed class TelemetryCoordinator : IDisposable
     private Task? _loopTask;
     private readonly SemaphoreSlim _pollSerialize = new(1, 1);
     private DateTime _lastPruneUtc = DateTime.MinValue;
+    private DateTime _lastDbWriteUtc = DateTime.MinValue;
+    private double _pendingMeasuredWh;
+    private double _pendingEstimatedWh;
+    private double _pendingWallWh;
+    private double _pendingPeakWatts;
     private bool _powerEventsAttached;
     private bool _disposed;
 
@@ -172,7 +177,18 @@ public sealed class TelemetryCoordinator : IDisposable
     public void ResetStatistics()
     {
         _monitor.ResetStatistics();
-        _ = ForceRefreshAsync(includeSmart: false);
+        _ = RunSafeBackgroundRefreshAsync(includeSmart: false);
+    }
+
+    private async Task RunSafeBackgroundRefreshAsync(bool includeSmart)
+    {
+        try
+        {
+            if (!_disposed)
+                await ForceRefreshAsync(includeSmart);
+        }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
     private void OnSystemPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -184,7 +200,7 @@ public sealed class TelemetryCoordinator : IDisposable
         else if (e.Mode == PowerModes.Resume)
         {
             _monitor.HandlePowerModeChanged(isSuspended: false);
-            _ = ForceRefreshAsync(includeSmart: false);
+            _ = RunSafeBackgroundRefreshAsync(includeSmart: false);
         }
     }
 
@@ -251,54 +267,61 @@ public sealed class TelemetryCoordinator : IDisposable
             LatestSnapshot = snapshot;
             LiveBuffer.Push(snapshot);
 
-            // Persist historical sample & daily energy rollup to SQLite WAL database
+            // Persist historical sample & batched daily energy rollup to SQLite WAL database
+            // Throttle DB commits to >= 5s (first sample writes immediately) to reduce disk/WAL overhead
+            // while accumulating 100% of trapezoidal Wh deltas without data loss.
             if (settings.EnableHistoryLogging)
             {
-                var maxDiskTemp = snapshot.StorageDrives.Where(d => d.TemperatureC.HasValue).Select(d => d.TemperatureC!.Value).DefaultIfEmpty().Max();
-                bool hasDiskTemp = snapshot.StorageDrives.Any(d => d.TemperatureC.HasValue);
-                var sysW = snapshot.Power.WallPowerWatts ?? snapshot.Power.EstimatedSystemWatts ?? snapshot.Power.MeasuredComponentSumWatts;
-                bool isEst = snapshot.Power.SystemTotalProvenance == DataProvenance.Estimated;
-
-                var sample = new TelemetryHistorySample(
-                    0,
-                    snapshot.TimestampUtc,
-                    snapshot.Cpu.TotalLoadPercent,
-                    snapshot.Cpu.PackageTemperatureC,
-                    snapshot.Cpu.PackagePowerWatts,
-                    snapshot.Gpus.FirstOrDefault()?.CoreLoadPercent,
-                    snapshot.Gpus.FirstOrDefault()?.TemperatureC,
-                    snapshot.Gpus.FirstOrDefault()?.PowerWatts,
-                    snapshot.Ram.TotalPhysicalGb > 0 ? snapshot.Ram.UsagePercent : null,
-                    hasDiskTemp ? maxDiskTemp : null,
-                    sysW,
-                    isEst,
-                    snapshot.Health.OverallScore);
-
-                try { await _historyRepo.InsertSampleAsync(sample, ct); } catch { }
-
                 if (_monitor is LibreHardwareMonitorService lhmSvc)
                 {
                     var delta = lhmSvc.LastEnergyDelta;
-                    if (delta.MeasuredWhDelta > 0 || delta.EstimatedWhDelta > 0 || delta.WallWhDelta > 0 || delta.ActiveWatts > 0)
+                    if (delta.MeasuredWhDelta > 0) _pendingMeasuredWh += delta.MeasuredWhDelta;
+                    if (delta.EstimatedWhDelta > 0) _pendingEstimatedWh += delta.EstimatedWhDelta;
+                    if (delta.WallWhDelta > 0) _pendingWallWh += delta.WallWhDelta;
+                    if (delta.ActiveWatts > _pendingPeakWatts) _pendingPeakWatts = delta.ActiveWatts;
+                }
+
+                bool shouldWriteDb = _lastDbWriteUtc == DateTime.MinValue ||
+                                     (DateTime.UtcNow - _lastDbWriteUtc).TotalSeconds >= 5.0;
+
+                if (shouldWriteDb)
+                {
+                    _lastDbWriteUtc = DateTime.UtcNow;
+
+                    var maxDiskTemp = snapshot.StorageDrives.Where(d => d.TemperatureC.HasValue).Select(d => d.TemperatureC!.Value).DefaultIfEmpty().Max();
+                    bool hasDiskTemp = snapshot.StorageDrives.Any(d => d.TemperatureC.HasValue);
+                    var sysW = snapshot.Power.WallPowerWatts ?? snapshot.Power.EstimatedSystemWatts ?? snapshot.Power.MeasuredComponentSumWatts;
+                    bool isEst = snapshot.Power.SystemTotalProvenance == DataProvenance.Estimated;
+
+                    var sample = new TelemetryHistorySample(
+                        0,
+                        snapshot.TimestampUtc,
+                        snapshot.Cpu.TotalLoadPercent,
+                        snapshot.Cpu.PackageTemperatureC,
+                        snapshot.Cpu.PackagePowerWatts,
+                        snapshot.Gpus.FirstOrDefault()?.CoreLoadPercent,
+                        snapshot.Gpus.FirstOrDefault()?.TemperatureC,
+                        snapshot.Gpus.FirstOrDefault()?.PowerWatts,
+                        snapshot.Ram.TotalPhysicalGb > 0 ? snapshot.Ram.UsagePercent : null,
+                        hasDiskTemp ? maxDiskTemp : null,
+                        sysW,
+                        isEst,
+                        snapshot.Health.OverallScore);
+
+                    try { await _historyRepo.InsertSampleAsync(sample, ct); } catch { }
+
+                    await FlushPendingEnergyDeltasAsync(ct);
+
+                    if ((DateTime.UtcNow - _lastPruneUtc).TotalHours >= 6)
                     {
+                        _lastPruneUtc = DateTime.UtcNow;
                         try
                         {
-                            await _historyRepo.RecordEnergyDeltaAsync(
-                                DateTime.Now, delta.MeasuredWhDelta, delta.EstimatedWhDelta, delta.WallWhDelta, delta.ActiveWatts, ct);
+                            await _historyRepo.PruneOldSamplesAsync(settings.HistoryRetentionDays, ct);
+                            await _historyRepo.PruneExcessRowsAsync(settings.MaxHistoryRows, ct);
                         }
                         catch { }
                     }
-                }
-
-                if ((DateTime.UtcNow - _lastPruneUtc).TotalHours >= 6)
-                {
-                    _lastPruneUtc = DateTime.UtcNow;
-                    try
-                    {
-                        await _historyRepo.PruneOldSamplesAsync(settings.HistoryRetentionDays, ct);
-                        await _historyRepo.PruneExcessRowsAsync(settings.MaxHistoryRows, ct);
-                    }
-                    catch { }
                 }
             }
 
@@ -333,6 +356,24 @@ public sealed class TelemetryCoordinator : IDisposable
         }
     }
 
+    private async Task FlushPendingEnergyDeltasAsync(CancellationToken ct)
+    {
+        if (_pendingMeasuredWh <= 0 && _pendingEstimatedWh <= 0 && _pendingWallWh <= 0 && _pendingPeakWatts <= 0)
+            return;
+
+        double m = _pendingMeasuredWh, e = _pendingEstimatedWh, w = _pendingWallWh, p = _pendingPeakWatts;
+        _pendingMeasuredWh = 0;
+        _pendingEstimatedWh = 0;
+        _pendingWallWh = 0;
+        _pendingPeakWatts = 0;
+
+        try
+        {
+            await _historyRepo.RecordEnergyDeltaAsync(DateTime.Now, m, e, w, p, ct);
+        }
+        catch { }
+    }
+
     private static void Dispatch(Action action)
     {
         var dispatcher = Application.Current?.Dispatcher;
@@ -353,6 +394,7 @@ public sealed class TelemetryCoordinator : IDisposable
         }
         try { _cts?.Cancel(); } catch { }
         try { _loopTask?.Wait(1500); } catch { }
+        try { FlushPendingEnergyDeltasAsync(CancellationToken.None).GetAwaiter().GetResult(); } catch { }
         _cts?.Dispose();
         _pollSerialize.Dispose();
         _monitor.Dispose();

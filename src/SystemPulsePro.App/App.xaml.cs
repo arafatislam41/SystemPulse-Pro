@@ -241,7 +241,9 @@ public partial class App : Application
             $"SmartCtlVersion={snap.SmartCtlStatus?.VersionString ?? "N/A"}",
             $"Backend={snap.SensorBackendStatus}",
             $"Status={vm.LastUpdatedText}",
-            $"NavItems={vm.NavigationItems.Count}",
+            $"WorkingSetMB={Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0):F1}",
+            $"NavTreeRoots={vm.NavigationTree.Count}",
+            $"NavItems={vm.AllLeafPages.Count}",
             $"CPU={snap.Cpu.Name} | Load={MetricFormatter.FormatNullable(snap.Cpu.TotalLoadPercent, "%")} | Temp={MetricFormatter.FormatTemperature(snap.Cpu.PackageTemperatureC)} | Power={MetricFormatter.FormatNullable(snap.Cpu.PackagePowerWatts, "W")} | CorePwr={MetricFormatter.FormatNullable(snap.Cpu.CorePowerWatts, "W")} | SoCPwr={MetricFormatter.FormatNullable(snap.Cpu.SocPowerWatts, "W")} | Clock={MetricFormatter.FormatNullable(snap.Cpu.CoreClockAverageMhz, "MHz", "F0")} | EffClk={MetricFormatter.FormatNullable(snap.Cpu.EffectiveClockAverageMhz, "MHz", "F0")} | Boost={MetricFormatter.FormatNullable(snap.Cpu.BoostClockMaxMhz, "MHz", "F0")} | Volt={MetricFormatter.FormatNullable(snap.Cpu.CoreVoltageV, "V", "F3")} | VID={MetricFormatter.FormatNullable(snap.Cpu.CoreVidAverageV, "V", "F3")} | SoCV={MetricFormatter.FormatNullable(snap.Cpu.SocVoltageV, "V", "F3")} | PPT={MetricFormatter.FormatNullable(snap.Cpu.PptWatts, "W")} | TDC={MetricFormatter.FormatNullable(snap.Cpu.TdcAmps, "A")} | EDC={MetricFormatter.FormatNullable(snap.Cpu.EdcAmps, "A")} | Throttle={snap.Cpu.ThermalThrottlingDisplay} | CCDs={snap.Cpu.CcdTemperatures.Count} | RawCpuSensors={snap.Cpu.AdvancedSensors.Count}"
         };
 
@@ -285,7 +287,7 @@ public partial class App : Application
         }
 
         // Capture first-run right-side Advanced Hardware Access panel screenshots (Dark, Light, Bengali, Small Screen) when open
-        var dashNavInitial = vm.NavigationItems.FirstOrDefault(n => n.Key == "dashboard");
+        var dashNavInitial = vm.AllLeafPages.FirstOrDefault(n => n.Key == "dashboard");
         if (dashNavInitial is not null)
             await vm.NavigateCommand.ExecuteAsync(dashNavInitial);
 
@@ -361,16 +363,18 @@ public partial class App : Application
             lines.Add($"AccessPanelAfterContinueStandard={vm.AccessPanel.IsOpen}");
         }
 
-        // Exercise ALL navigation views in live WPF dispatcher and capture screenshots when requested
-        foreach (var item in vm.NavigationItems)
+        // Exercise ALL 17 tree navigation views in live WPF dispatcher and verify parent auto-expansion
+        foreach (var item in vm.AllLeafPages)
         {
             await vm.NavigateCommand.ExecuteAsync(item);
+            if (item.Parent is not null && !item.Parent.IsExpanded)
+                errors.Add($"Parent category '{item.Parent.Key}' did not auto-expand for '{item.Key}'.");
             if (item.Target is SensorDiagnosticsViewModel diagVm && !string.IsNullOrWhiteSpace(screenshotDir))
             {
                 await diagVm.TestSmartCtlCommand.ExecuteAsync(null);
             }
             await WaitForRenderAsync(win);
-            lines.Add($"ViewOK={item.Key}:{item.Label}");
+            lines.Add($"ViewOK={item.Key}:{item.Label} | Parent={item.Parent?.Key ?? "root"}");
 
             if (!string.IsNullOrWhiteSpace(screenshotDir))
                 CaptureWindowPng(win, Path.Combine(screenshotDir, $"{item.Key}.png"));
@@ -408,9 +412,32 @@ public partial class App : Application
         }
 
         // Capture Dashboard and About (Developer Profile) in Light theme and return to Dark theme
-        var dashNav = vm.NavigationItems.FirstOrDefault(n => n.Key == "dashboard");
+        var dashNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "dashboard");
         if (dashNav is not null)
             await vm.NavigateCommand.ExecuteAsync(dashNav);
+
+        // Capture resolution & DPI-equivalent DIP viewport checks on Dashboard
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+        {
+            double origW = win.Width, origH = win.Height;
+            foreach (var (tag, w, h) in new[]
+            {
+                ("vp_1366x768", 1366.0, 768.0),
+                ("vp_1920x1080_150dpi", 1280.0, 720.0),
+                ("vp_1920x1080_200dpi", 960.0, 540.0)
+            })
+            {
+                win.Width = w;
+                win.Height = h;
+                win.UpdateResponsiveAccessPanelLayout();
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(screenshotDir, $"dashboard_{tag}.png"));
+            }
+            win.Width = origW;
+            win.Height = origH;
+            win.UpdateResponsiveAccessPanelLayout();
+            await WaitForRenderAsync(win);
+        }
 
         await vm.ToggleThemeCommand.ExecuteAsync(null);
         await WaitForRenderAsync(win);
@@ -418,7 +445,7 @@ public partial class App : Application
         if (!string.IsNullOrWhiteSpace(screenshotDir))
             CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_light.png"));
 
-        var aboutNav = vm.NavigationItems.FirstOrDefault(n => n.Key == "about");
+        var aboutNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "about");
         if (aboutNav is not null)
         {
             await vm.NavigateCommand.ExecuteAsync(aboutNav);
@@ -443,7 +470,7 @@ public partial class App : Application
 
         foreach (var bnKey in new[] { "benchmark", "settings", "about" })
         {
-            var navItem = vm.NavigationItems.FirstOrDefault(n => n.Key == bnKey);
+            var navItem = vm.AllLeafPages.FirstOrDefault(n => n.Key == bnKey);
             if (navItem is not null)
             {
                 await vm.NavigateCommand.ExecuteAsync(navItem);
@@ -564,6 +591,7 @@ public partial class App : Application
     {
         try
         {
+            _serviceProvider?.GetService<MainWindowViewModel>()?.Dispose();
             _serviceProvider?.GetService<TelemetryCoordinator>()?.Dispose();
             _serviceProvider?.Dispose();
         }

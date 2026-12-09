@@ -657,7 +657,7 @@ public static class SensorDiagnosticsEvaluator
                 domain, metricName, "N/A",
                 SensorAvailabilityReason.InsufficientPermissions,
                 $"{sensorTechnicalName} requires both Administrator elevation and the signed PawnIO driver. {(ctx.CpuGhostZeroDetected && domain == "CPU" ? "Unreadable register returned invalid zero/VID0 value (filtered to N/A)." : string.Empty)}".Trim(),
-                "Install the optional signed PawnIO 2.2.0 driver (Secure Boot & HVCI safe) and click 'Restart as Administrator'.",
+                "Open the Hardware Access Panel and select 'Enable Advanced Mode' to approve signed PawnIO setup (Secure Boot & HVCI remain enabled).",
                 "pawnio", source, lastSuccessUtc);
         }
 
@@ -667,7 +667,7 @@ public static class SensorDiagnosticsEvaluator
                 domain, metricName, "N/A",
                 SensorAvailabilityReason.InsufficientPermissions,
                 $"PawnIO is installed, but {sensorTechnicalName} requires Administrator elevation to open the kernel driver handle.",
-                "Click 'Restart as Administrator' to switch to Advanced Hardware Mode.",
+                "Open the Hardware Access Panel and click 'Enable Advanced Mode' to elevate via Windows UAC.",
                 "elevate", source, lastSuccessUtc);
         }
 
@@ -677,7 +677,7 @@ public static class SensorDiagnosticsEvaluator
                 domain, metricName, "N/A",
                 SensorAvailabilityReason.MissingDependency,
                 $"Running as Administrator, but LibreHardwareMonitor {ctx.LibreHardwareMonitorVersion} requires the signed PawnIO driver (instead of vulnerable WinRing0) for {sensorTechnicalName}.",
-                "Install the optional signed PawnIO 2.2.0 driver via Guided PawnIO Setup (Secure Boot & Memory Integrity remain fully enabled).",
+                "Open the Hardware Access Panel and select 'Enable Advanced Mode' to approve official signed PawnIO setup (Secure Boot & Memory Integrity remain fully enabled).",
                 "pawnio", source, lastSuccessUtc);
         }
 

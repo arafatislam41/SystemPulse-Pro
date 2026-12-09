@@ -19,7 +19,7 @@ public sealed record ExistingInstallInfo(bool IsInstalled, string? InstalledPath
 public static class InstallerEngine
 {
     public const string AppName = "SystemPulse Pro";
-    public const string AppVersion = "1.1.2";
+    public const string AppVersion = "1.1.3";
     public const string Publisher = "Md. Arafat Islam";
     public const string DeveloperEmail = "iamarafatislam41@gmail.com";
     public const string DeveloperCountry = "Bangladesh";

@@ -285,8 +285,17 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
                 {
                     try
                     {
-                        bool updateStorageNow = (now - _lastLhmStorageUpdateUtc).TotalSeconds >= 30;
-                        _computer.Accept(new UpdateVisitor(updateStorageNow));
+                        int storageMinCadenceSec = settings.AvoidWakingIdleHdds
+                            ? Math.Max(60, settings.SmartRefreshIntervalSeconds)
+                            : 30;
+                        bool updateStorageNow = (now - _lastLhmStorageUpdateUtc).TotalSeconds >= storageMinCadenceSec;
+                        var hddModels = settings.AvoidWakingIdleHdds
+                            ? _cachedSmartDrives
+                                .Where(d => d.MediaKind == StorageMediaKind.Hdd && !string.IsNullOrWhiteSpace(d.Model))
+                                .Select(d => d.Model)
+                                .ToList()
+                            : null;
+                        _computer.Accept(new UpdateVisitor(updateStorageNow, hddModels));
                         if (updateStorageNow)
                             _lastLhmStorageUpdateUtc = now;
 
@@ -1946,21 +1955,45 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
     private sealed class UpdateVisitor : IVisitor
     {
         private readonly bool _includeStorage;
+        private readonly IReadOnlyList<string>? _skipHddModels;
 
-        public UpdateVisitor(bool includeStorage)
+        public UpdateVisitor(bool includeStorage, IReadOnlyList<string>? skipHddModels = null)
         {
             _includeStorage = includeStorage;
+            _skipHddModels = skipHddModels;
         }
 
         public void VisitComputer(IComputer computer) => computer.Traverse(this);
         public void VisitHardware(IHardware hardware)
         {
-            if (hardware.HardwareType == HardwareType.Storage && !_includeStorage)
-                return;
+            if (hardware.HardwareType == HardwareType.Storage)
+            {
+                if (!_includeStorage)
+                    return;
 
-            hardware.Update();
-            foreach (var sub in hardware.SubHardware)
-                sub.Update();
+                // Protect idle/standby mechanical HDDs from background LHM ATA/SCSI SMART wake-ups
+                // (smartctl -n standby handles HDD SMART polling safely without spinning up parked platters).
+                if (_skipHddModels is { Count: > 0 } &&
+                    _skipHddModels.Any(m =>
+                        hardware.Name.Contains(m, StringComparison.OrdinalIgnoreCase) ||
+                        m.Contains(hardware.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return;
+                }
+            }
+
+            try
+            {
+                hardware.Update();
+                foreach (var sub in hardware.SubHardware)
+                {
+                    try { sub.Update(); } catch { }
+                }
+            }
+            catch
+            {
+                // Isolate disconnected/transient hardware errors so remaining sensors keep updating
+            }
         }
         public void VisitSensor(ISensor sensor) { }
         public void VisitParameter(IParameter parameter) { }

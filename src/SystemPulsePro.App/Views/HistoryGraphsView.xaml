@@ -29,7 +29,8 @@
         <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="{DynamicResource Loc.History.TempTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
-                <controls:LiveChartControl Height="220" Series="{Binding ThermalSeries}" Timestamps="{Binding Timestamps}" YMin="20" YMax="105" UnitSuffix="°C"
+                <controls:LiveChartControl Height="220" Series="{Binding ThermalSeries}" Timestamps="{Binding Timestamps}"
+                                           YMin="{Binding ThermalYMin}" YMax="{Binding ThermalYMax}" UnitSuffix="{Binding ThermalUnitSuffix}"
                                            EmptyMessage="No historical thermal sensor samples recorded in selected window."/>
             </StackPanel>
         </Border>

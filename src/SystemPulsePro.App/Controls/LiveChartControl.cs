@@ -204,8 +204,7 @@ public sealed class LiveChartControl : FrameworkElement
         if (yMax <= yMin) yMax = yMin + 10;
 
         // Horizontal grid & Y labels
-        var gridPen = new Pen(gridBrush, 1);
-        gridPen.Freeze();
+        var gridPen = CreateFrozenPen(gridBrush, 1);
         const int gridLines = 4;
         for (int i = 0; i <= gridLines; i++)
         {
@@ -218,9 +217,11 @@ public sealed class LiveChartControl : FrameworkElement
             dc.DrawText(ft, new Point(Math.Max(2, padLeft - ft.Width - 6), y - ft.Height / 2));
         }
 
-        // X-axis start/mid/end timestamps
+        // X-axis start/mid/end timestamps (include date on multi-day windows >= 18h)
         if (Timestamps is not null && Timestamps.Count >= 2)
         {
+            bool multiDaySpan = (Timestamps[^1] - Timestamps[0]).TotalHours >= 18.0;
+            string timeFormat = multiDaySpan ? "MM-dd HH:mm" : "HH:mm:ss";
             int[] idxSet = [0, Timestamps.Count / 2, Timestamps.Count - 1];
             int prevIdx = -1;
             foreach (var ti in idxSet)
@@ -228,7 +229,7 @@ public sealed class LiveChartControl : FrameworkElement
                 if (ti == prevIdx) continue;
                 prevIdx = ti;
                 double x = padLeft + ((double)ti / (Timestamps.Count - 1)) * plotW;
-                var ft = new FormattedText(Timestamps[ti].ToLocalTime().ToString("HH:mm:ss"), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, AxisTypeface, 10, textSecondary, dpi);
+                var ft = new FormattedText(Timestamps[ti].ToLocalTime().ToString(timeFormat, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture, FlowDirection.LeftToRight, AxisTypeface, 10, textSecondary, dpi);
                 double drawX = Math.Clamp(x - ft.Width / 2, padLeft, padLeft + plotW - ft.Width);
                 dc.DrawText(ft, new Point(drawX, padTop + plotH + 6));
             }

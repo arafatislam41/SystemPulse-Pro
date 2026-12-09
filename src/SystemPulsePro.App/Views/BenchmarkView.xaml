@@ -107,7 +107,15 @@
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Phase" Binding="{Binding PhaseName}" Width="1.4*"/>
                         <DataGridTextColumn Header="Block" Binding="{Binding BlockSizeKb, StringFormat='{}{0} KB'}" Width="75"/>
-                        <DataGridTextColumn Header="Queue / Threads" Binding="{Binding QueueDepth, StringFormat='Q{0}'}" Width="100"/>
+                        <DataGridTemplateColumn Header="Queue / Threads" Width="110">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Style="{StaticResource MonoDataText}" FontSize="12" VerticalAlignment="Center">
+                                        <Run Text="Q"/><Run Text="{Binding QueueDepth, Mode=OneWay}"/><Run Text="T"/><Run Text="{Binding Threads, Mode=OneWay}"/>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn Header="Throughput" Binding="{Binding ThroughputMbPerSec, StringFormat='{}{0:F1} MB/s'}" Width="115"/>
                         <DataGridTextColumn Header="IOPS" Binding="{Binding Iops, StringFormat='{}{0:N0}'}" Width="100"/>
                         <DataGridTextColumn Header="Avg Lat (ms)" Binding="{Binding AverageLatencyMs, Converter={StaticResource NullableMetric}}" Width="105"/>

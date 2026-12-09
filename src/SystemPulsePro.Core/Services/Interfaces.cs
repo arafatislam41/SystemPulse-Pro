@@ -83,6 +83,7 @@ public interface ISettingsService
 public interface ISystemPrivilegeService
 {
     EnvironmentDiagnosticStatus GetDiagnosticStatus(AppSettings settings);
+    void InvalidateDiagnosticCache() { }
     PawnIoDiagnosticInfo ProbePawnIoDiagnostics();
     bool TryRelaunchAsAdministrator(string? preserveModuleKey = null);
     ElevationRelaunchOutcome RelaunchAsAdministrator(string? preserveModuleKey = null, string? pendingVerifiedPawnIoPath = null);

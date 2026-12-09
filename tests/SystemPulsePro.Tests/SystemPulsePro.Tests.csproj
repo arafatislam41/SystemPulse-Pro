@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -8,8 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="System.IO" />
     <ProjectReference Include="..\..\src\SystemPulsePro.Core\SystemPulsePro.Core.csproj" />
     <ProjectReference Include="..\..\src\SystemPulsePro.Infrastructure\SystemPulsePro.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\SystemPulsePro.App\SystemPulsePro.App.csproj" />
     <Compile Include="..\..\installer\SystemPulsePro.Setup\InstallerEngine.cs" Link="Setup\InstallerEngine.cs" />
   </ItemGroup>
 

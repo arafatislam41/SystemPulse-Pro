@@ -21,9 +21,23 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
     private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
 
+    private readonly object _diagCacheLock = new();
+    private EnvironmentDiagnosticStatus? _cachedDiagStatus;
+    private DateTime _cachedDiagStatusUtc = DateTime.MinValue;
+    private string? _cachedDiagSmartPathArg;
+    private string? _cachedDiagDiskSpdPathArg;
     private bool? _cachedHvci;
     private bool? _cachedSecureBoot;
     private bool _securityProbed;
+
+    public void InvalidateDiagnosticCache()
+    {
+        lock (_diagCacheLock)
+        {
+            _cachedDiagStatus = null;
+            _cachedDiagStatusUtc = DateTime.MinValue;
+        }
+    }
 
     public SystemPrivilegeService(
         ISmartDiagnosticsService smartService,
@@ -236,7 +250,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 DriverPath: null,
                 LastWin32Error: null,
                 Detail: "Signed PawnIO kernel driver is not installed. LibreHardwareMonitor 0.9.6 requires PawnIO for CPU MSR/SMU and motherboard SuperIO hardware sensors.",
-                Recommendation: "Use 'Guided PawnIO Setup' to download and approve official PawnIO 2.2.0 (Secure Boot & HVCI Memory Integrity compatible), then restart as Administrator.");
+                Recommendation: "Open the Hardware Access Panel and select 'Enable Advanced Mode' to review and approve official PawnIO setup.");
         }
 
         // Check whether SCM reported driver signature / block failure (577 = ERROR_INVALID_IMAGE_HASH, 1275 = ERROR_DRIVER_BLOCKED, 2001 = ERROR_BAD_DRIVER)
@@ -299,7 +313,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 DriverPath: driverPath,
                 LastWin32Error: lastErr == 0 ? 5 : lastErr,
                 Detail: $"Signed PawnIO driver ({driverVersion ?? "installed"}) is RUNNING, but opening \\\\.\\PawnIO requires Administrator privileges (Win32 error {(lastErr == 0 ? 5 : lastErr)}).",
-                Recommendation: "Click 'Restart as Administrator' to enter Advanced Hardware Mode.");
+                Recommendation: "Open the Hardware Access Panel and select 'Enable Advanced Mode' to elevate via Windows UAC.");
         }
 
         if (!isRunning)
@@ -367,6 +381,17 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
 
     public EnvironmentDiagnosticStatus GetDiagnosticStatus(AppSettings settings)
     {
+        lock (_diagCacheLock)
+        {
+            if (_cachedDiagStatus is not null &&
+                (DateTime.UtcNow - _cachedDiagStatusUtc).TotalSeconds < 10 &&
+                string.Equals(_cachedDiagSmartPathArg, settings.SmartCtlExecutablePath, StringComparison.Ordinal) &&
+                string.Equals(_cachedDiagDiskSpdPathArg, settings.DiskSpdExecutablePath, StringComparison.Ordinal))
+            {
+                return _cachedDiagStatus;
+            }
+        }
+
         EnsureSecurityPostureProbed();
         var smartPath = _smartService.ResolveSmartCtlPath(settings.SmartCtlExecutablePath);
         var diskSpdPath = _benchmarkService.ResolveDiskSpdPath(settings.DiskSpdExecutablePath);
@@ -379,7 +404,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         string hvciLabel = _cachedHvci == true ? "HVCI Memory Integrity: Enabled" : (_cachedHvci == false ? "HVCI: Disabled by OS" : "HVCI: Intact");
         string sbLabel = _cachedSecureBoot == true ? "Secure Boot: Enabled" : (_cachedSecureBoot == false ? "Secure Boot: Off in BIOS" : "Secure Boot: Intact");
 
-        return new EnvironmentDiagnosticStatus(
+        var result = new EnvironmentDiagnosticStatus(
             isAdmin,
             pawnDiag.IsInstalled,
             !string.IsNullOrWhiteSpace(smartPath),
@@ -397,6 +422,16 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             IsPortableModeActive(),
             _cachedHvci,
             _cachedSecureBoot);
+
+        lock (_diagCacheLock)
+        {
+            _cachedDiagStatus = result;
+            _cachedDiagStatusUtc = DateTime.UtcNow;
+            _cachedDiagSmartPathArg = settings.SmartCtlExecutablePath;
+            _cachedDiagDiskSpdPathArg = settings.DiskSpdExecutablePath;
+        }
+
+        return result;
     }
 
     public const string OfficialPawnIoVersion = "2.2.0";
@@ -813,10 +848,20 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             File.Move(verifyTarget, targetFile, overwrite: true);
             return verified with { FilePath = targetFile };
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); } catch { }
             return new PawnIoVerificationResult(false, null, null, false, null, "PawnIO package download was cancelled.");
+        }
+        catch (TaskCanceledException)
+        {
+            try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); } catch { }
+            return new PawnIoVerificationResult(false, null, null, false, null, "Download timed out while contacting GitHub (offline or slow network). Continuing gracefully in Standard Mode.");
+        }
+        catch (HttpRequestException)
+        {
+            try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); } catch { }
+            return new PawnIoVerificationResult(false, null, null, false, null, "Unable to reach GitHub to download official PawnIO (system appears offline or network is restricted). Continuing gracefully in Standard Mode.");
         }
         catch (Exception ex)
         {
@@ -858,7 +903,8 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             ProcessStartInfo psi;
             if (alreadyElevated && automatedInstall)
             {
-                // Already legitimately elevated via Windows UAC: run verified protected copy silently in background
+                // Already legitimately elevated via Windows UAC: run verified protected copy silently in background.
+                // Do not redirect stdout/stderr without draining to avoid potential pipe-buffer deadlocks.
                 psi = new ProcessStartInfo
                 {
                     FileName = executionPath,
@@ -866,8 +912,8 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                     WorkingDirectory = adminProtectedStagingDir ?? Path.GetDirectoryName(executionPath) ?? AppContext.BaseDirectory,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = false
                 };
             }
             else
@@ -888,6 +934,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 return new PawnIoInstallResult(false, false, null, "Failed to launch PawnIO installer process.");
 
             await proc.WaitForExitAsync(cancellationToken);
+            InvalidateDiagnosticCache();
             bool ok = proc.ExitCode == 0;
             return new PawnIoInstallResult(
                 ok,

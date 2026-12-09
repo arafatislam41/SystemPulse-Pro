@@ -4,9 +4,9 @@
         xmlns:vm="clr-namespace:SystemPulsePro.App.ViewModels"
         xmlns:views="clr-namespace:SystemPulsePro.App.Views"
         Title="SystemPulse Pro — Hardware Monitor &amp; Diagnostics"
-        Icon="pack://application:,,,/Assets/app.ico"
-        Width="1360" Height="860"
-        MinWidth="1040" MinHeight="680"
+        Icon="pack://application:,,,/SystemPulsePro;component/Assets/app.ico"
+        Width="1360" Height="840"
+        MinWidth="880" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
@@ -15,11 +15,11 @@
         SnapsToDevicePixels="True">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="244"/>
+            <ColumnDefinition x:Name="SidebarColumn" Width="236"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- LEFT SIDEBAR -->
+        <!-- LEFT SIDEBAR (Collapsible Tree Navigation) -->
         <Border Grid.Column="0"
                 Background="{DynamicResource SidebarBackgroundBrush}"
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
@@ -31,60 +31,66 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Brand Header -->
-                <Border Grid.Row="0" Padding="18,18,16,14" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+                <!-- Compact Brand Header -->
+                <Border Grid.Row="0" Padding="15,13,14,12" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource AccentPrimaryBrush}">
+                        <Border Width="30" Height="30" CornerRadius="7" Background="{DynamicResource AccentPrimaryBrush}">
                             <TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                       FontSize="17" Foreground="White"
+                                       FontSize="15" Foreground="White"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
-                        <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="{DynamicResource Loc.App.Name}" FontSize="15.5" FontWeight="Bold"
+                        <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{DynamicResource Loc.App.Name}" FontSize="14.5" FontWeight="Bold"
                                        Foreground="{DynamicResource TextPrimaryBrush}"/>
-                            <TextBlock Text="{DynamicResource Loc.App.Tagline}" FontSize="11"
+                            <TextBlock Text="{DynamicResource Loc.App.Tagline}" FontSize="10.5"
                                        Foreground="{DynamicResource TextSecondaryBrush}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
 
-                <!-- Navigation List -->
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="10,6">
-                    <ItemsControl ItemsSource="{Binding NavigationItems}">
+                <!-- Collapsible Tree Navigation List -->
+                <ScrollViewer x:Name="SidebarScrollViewer" Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Padding="8,8"
+                              PreviewKeyDown="SidebarScrollViewer_PreviewKeyDown"
+                              AutomationProperties.Name="Navigation Menu">
+                    <ItemsControl x:Name="NavigationTreeControl" ItemsSource="{Binding NavigationTree}">
                         <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type vm:NavigationItem}">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Section}"
-                                               Visibility="{Binding ShowSectionHeader, Converter={StaticResource BoolToVis}}"
-                                               FontSize="9" FontWeight="Bold"
-                                               Foreground="{DynamicResource TextMutedBrush}"
-                                               Margin="12,5,0,1.5"/>
-                                    <Button Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            <DataTemplate DataType="{x:Type vm:NavigationNode}">
+                                <StackPanel Margin="0,1">
+                                    <!-- Top-Level Direct Page (Overview, Settings, About) -->
+                                    <Button Visibility="{Binding IsLeaf, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding}"
-                                            Margin="0,0.5" Cursor="Hand" BorderThickness="0" Background="Transparent"
-                                            HorizontalContentAlignment="Stretch">
+                                            Tag="{Binding}"
+                                            Cursor="Hand" BorderThickness="0" Background="Transparent"
+                                            HorizontalContentAlignment="Stretch"
+                                            AutomationProperties.Name="{Binding Label}">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
-                                                <Border x:Name="NavBg" CornerRadius="7" Padding="10,4.5" Background="Transparent">
+                                                <Border x:Name="NavBg" CornerRadius="6" Padding="9,6.5" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="24"/>
+                                                            <ColumnDefinition Width="3"/>
+                                                            <ColumnDefinition Width="22"/>
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock x:Name="NavIcon" Grid.Column="0" Text="{Binding IconGlyph}"
+                                                        <Border x:Name="ActiveBar" Grid.Column="0" Width="3" Height="15" CornerRadius="1.5"
+                                                                Background="Transparent" VerticalAlignment="Center" Margin="0,0,0,0"/>
+                                                        <TextBlock x:Name="NavIcon" Grid.Column="1" Text="{Binding IconGlyph}"
                                                                    FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                                   FontSize="14.5" VerticalAlignment="Center"
+                                                                   FontSize="13.5" VerticalAlignment="Center" Margin="6,0,0,0"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                        <TextBlock x:Name="NavLabel" Grid.Column="1" Text="{Binding Label}"
-                                                                   FontSize="13" FontWeight="Medium" VerticalAlignment="Center"
-                                                                   Margin="6,0,0,0"
+                                                        <TextBlock x:Name="NavLabel" Grid.Column="2" Text="{Binding Label}"
+                                                                   FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center"
+                                                                   Margin="6,0,0,0" TextTrimming="CharacterEllipsis"
                                                                    Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                        <Border Grid.Column="2"
+                                                        <Border Grid.Column="3"
                                                                 Visibility="{Binding BadgeCount, Converter={StaticResource BoolToVis}}"
                                                                 Background="{DynamicResource StatusCriticalBrush}"
-                                                                CornerRadius="10" Padding="6,1" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding BadgeCount}" FontSize="10.5" FontWeight="Bold" Foreground="White"/>
+                                                                CornerRadius="9" Padding="5.5,1" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding BadgeCount}" FontSize="10" FontWeight="Bold" Foreground="White"/>
                                                         </Border>
                                                     </Grid>
                                                 </Border>
@@ -93,8 +99,12 @@
                                                         <Setter TargetName="NavBg" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
                                                         <Setter TargetName="NavLabel" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                                                     </Trigger>
+                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="NavBg" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                    </Trigger>
                                                     <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                         <Setter TargetName="NavBg" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                                        <Setter TargetName="ActiveBar" Property="Background" Value="{DynamicResource AccentPrimaryBrush}"/>
                                                         <Setter TargetName="NavIcon" Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
                                                         <Setter TargetName="NavLabel" Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
                                                         <Setter TargetName="NavLabel" Property="FontWeight" Value="SemiBold"/>
@@ -103,33 +113,143 @@
                                             </ControlTemplate>
                                         </Button.Template>
                                     </Button>
+
+                                    <!-- Collapsible Category Parent + Children (Hardware, Storage, System, Analytics) -->
+                                    <StackPanel Visibility="{Binding IsCategory, Converter={StaticResource BoolToVis}}">
+                                        <Button Command="{Binding DataContext.ToggleCategoryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}"
+                                                Tag="{Binding}"
+                                                Cursor="Hand" BorderThickness="0" Background="Transparent"
+                                                HorizontalContentAlignment="Stretch"
+                                                AutomationProperties.Name="{Binding Label}">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="CatBg" CornerRadius="6" Padding="9,6.5" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="16"/>
+                                                                <ColumnDefinition Width="20"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock x:Name="Chevron" Grid.Column="0" Text="&#xE76C;"
+                                                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                       FontSize="9.5" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                                       Foreground="{DynamicResource TextMutedBrush}"/>
+                                                            <TextBlock x:Name="CatIcon" Grid.Column="1" Text="{Binding IconGlyph}"
+                                                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                       FontSize="13" VerticalAlignment="Center" Margin="2,0,0,0"
+                                                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                            <TextBlock x:Name="CatLabel" Grid.Column="2" Text="{Binding Label}"
+                                                                       FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                       Margin="5,0,0,0" TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <Ellipse Width="6" Height="6" Margin="4,0,2,0"
+                                                                         Fill="{DynamicResource AccentPrimaryBrush}"
+                                                                         Visibility="{Binding HasSelectedChild, Converter={StaticResource BoolToVis}}"/>
+                                                                <Border Visibility="{Binding ShowCollapsedBadge, Converter={StaticResource BoolToVis}}"
+                                                                        Background="{DynamicResource StatusCriticalBrush}"
+                                                                        CornerRadius="9" Padding="5.5,1" Margin="4,0,0,0">
+                                                                    <TextBlock Text="{Binding BadgeCount}" FontSize="10" FontWeight="Bold" Foreground="White"/>
+                                                                </Border>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                                                            <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding HasSelectedChild}" Value="True">
+                                                            <Setter TargetName="CatIcon" Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                        </DataTrigger>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="CatBg" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                            <Setter TargetName="CatBg" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+
+                                        <!-- Indented Child Leaf Nodes -->
+                                        <ItemsControl ItemsSource="{Binding Children}"
+                                                      Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}"
+                                                      Margin="14,1,0,3">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type vm:NavigationNode}">
+                                                    <Button Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Tag="{Binding}"
+                                                            Margin="0,0.5" Cursor="Hand" BorderThickness="0" Background="Transparent"
+                                                            HorizontalContentAlignment="Stretch"
+                                                            AutomationProperties.Name="{Binding Label}">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="ChildBg" CornerRadius="6" Padding="8,5.5" Background="Transparent" BorderThickness="1" BorderBrush="Transparent">
+                                                                    <Grid>
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="3"/>
+                                                                            <ColumnDefinition Width="20"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <Border x:Name="ChildActiveBar" Grid.Column="0" Width="3" Height="13" CornerRadius="1.5"
+                                                                                Background="Transparent" VerticalAlignment="Center"/>
+                                                                        <TextBlock x:Name="ChildIcon" Grid.Column="1" Text="{Binding IconGlyph}"
+                                                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                                                   FontSize="12.5" VerticalAlignment="Center" Margin="5,0,0,0"
+                                                                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                                                                        <TextBlock x:Name="ChildLabel" Grid.Column="2" Text="{Binding Label}"
+                                                                                   FontSize="12.2" FontWeight="Normal" VerticalAlignment="Center"
+                                                                                   Margin="5,0,0,0" TextTrimming="CharacterEllipsis"
+                                                                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                                        <Border Grid.Column="3"
+                                                                                Visibility="{Binding BadgeCount, Converter={StaticResource BoolToVis}}"
+                                                                                Background="{DynamicResource StatusCriticalBrush}"
+                                                                                CornerRadius="9" Padding="5.5,1" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding BadgeCount}" FontSize="10" FontWeight="Bold" Foreground="White"/>
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="ChildBg" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                                                                        <Setter TargetName="ChildLabel" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                        <Setter TargetName="ChildBg" Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                                    </Trigger>
+                                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                        <Setter TargetName="ChildBg" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                                                        <Setter TargetName="ChildActiveBar" Property="Background" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                                        <Setter TargetName="ChildIcon" Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                                        <Setter TargetName="ChildLabel" Property="Foreground" Value="{DynamicResource AccentPrimaryBrush}"/>
+                                                                        <Setter TargetName="ChildLabel" Property="FontWeight" Value="SemiBold"/>
+                                                                    </DataTrigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
 
-                <!-- Privilege & Offline Footer -->
-                <Border Grid.Row="2" Padding="12" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0">
+                <!-- Compact Offline & Copyright Footer (Zero Duplicate Activation Buttons) -->
+                <Border Grid.Row="2" Padding="12,10" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0">
                     <StackPanel>
-                        <Border Background="{DynamicResource CardElevatedBrush}" CornerRadius="8" Padding="10,8" Margin="0,0,0,8">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthBrushConverter}}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                                    <TextBlock Text="{Binding PrivilegeStatusText}" FontSize="11.5" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                                <TextBlock Text="{DynamicResource Loc.Header.OfflineNote}" FontSize="10.5" Margin="0,3,0,0"
-                                           Foreground="{DynamicResource TextMutedBrush}"/>
-                                <TextBlock Text="{DynamicResource Loc.App.Copyright}" FontSize="9.5" Margin="0,2,0,0"
-                                           Foreground="{DynamicResource TextMutedBrush}"/>
-                            </StackPanel>
-                        </Border>
-                        <Button Content="{DynamicResource Loc.AccessPanel.Btn.EnableAdvanced}"
-                                Command="{Binding AccessPanel.OpenPanelCommand}"
-                                Visibility="{Binding AccessPanel.CanShowEnableAdvancedButton, Converter={StaticResource BoolToVis}}"
-                                Style="{StaticResource SubtleButton}"
-                                ToolTip="{Binding AccessPanel.HeaderStatusTooltip}"/>
+                        <TextBlock Text="{DynamicResource Loc.Header.OfflineNote}" FontSize="10.5" FontWeight="Medium"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{DynamicResource Loc.App.Copyright}" FontSize="9.5" Margin="0,2,0,0"
+                                   Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -138,14 +258,14 @@
         <!-- MAIN WORKSPACE -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
-                <RowDefinition Height="66"/>
+                <RowDefinition Height="58"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
             <!-- Top Action Header -->
             <Border Grid.Row="0" Background="{DynamicResource HeaderBackgroundBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1"
-                    Padding="20,0">
+                    Padding="18,0">
                 <Grid VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -153,28 +273,28 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock Text="{Binding CurrentPageTitle}" Style="{StaticResource PageTitleText}" FontSize="18" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding CurrentPageSubtitle}" FontSize="11.2" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                        <TextBlock Text="{Binding CurrentPageTitle}" Style="{StaticResource PageTitleText}" FontSize="16.5" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding CurrentPageSubtitle}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <!-- Persistent Compact Permission Status Indicator -->
+                        <!-- Persistent Compact Permission Status Indicator (Single Source of Truth) -->
                         <Button Command="{Binding AccessPanel.TogglePanelFromHeaderCommand}"
                                 ToolTip="{Binding AccessPanel.HeaderStatusTooltip}"
                                 Cursor="Hand" BorderThickness="0" Background="Transparent"
-                                Margin="0,0,8,0" VerticalAlignment="Center"
+                                Margin="0,0,7,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="Hardware Access Permission Status">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border x:Name="StatusPill"
                                             Background="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthSoftBrushConverter}}"
                                             BorderBrush="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"
-                                            BorderThickness="1" CornerRadius="15" Padding="10,5">
+                                            BorderThickness="1" CornerRadius="13" Padding="9,4.5">
                                         <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center"
+                                            <Ellipse Width="6.5" Height="6.5" Margin="0,0,6,0" VerticalAlignment="Center"
                                                      Fill="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
                                             <TextBlock Text="{Binding AccessPanel.HeaderStatusText}"
-                                                       FontSize="11.2" FontWeight="SemiBold"
+                                                       FontSize="11" FontWeight="SemiBold"
                                                        Foreground="{Binding AccessPanel.PermissionStatus, Converter={StaticResource HealthBrushConverter}}"/>
                                         </StackPanel>
                                     </Border>
@@ -182,23 +302,26 @@
                                         <Trigger Property="IsMouseOver" Value="True">
                                             <Setter TargetName="StatusPill" Property="Opacity" Value="0.88"/>
                                         </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="StatusPill" Property="BorderThickness" Value="1.5"/>
+                                        </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Button.Template>
                         </Button>
 
-                        <!-- Live Telemetry Status Pill -->
+                        <!-- Dynamic Live/Stale/Paused Telemetry Status Pill -->
                         <Border x:Name="LiveTelemetryPill" Background="{DynamicResource CardElevatedBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                BorderThickness="1" CornerRadius="15" Padding="9,5" Margin="0,0,6,0" VerticalAlignment="Center">
+                                BorderThickness="1" CornerRadius="13" Padding="9,4.5" Margin="0,0,6,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center"
-                                         Fill="{DynamicResource StatusHealthyBrush}"/>
+                                <Ellipse Width="6.5" Height="6.5" Margin="0,0,6,0" VerticalAlignment="Center"
+                                         Fill="{Binding TelemetryHealthIndicator, Converter={StaticResource HealthBrushConverter}}"/>
                                 <TextBlock Text="{Binding LastUpdatedText}" FontFamily="{StaticResource MonoFont}"
-                                           FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                           FontSize="10.8" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>
 
-                        <Button Command="{Binding TogglePauseCommand}" Style="{StaticResource SubtleButton}" Padding="9,6" FontSize="12" Margin="0,0,5,0">
+                        <Button Command="{Binding TogglePauseCommand}" Style="{StaticResource SubtleButton}" Padding="8,5" FontSize="11.5" Margin="0,0,4,0">
                             <TextBlock>
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
@@ -213,17 +336,17 @@
                             </TextBlock>
                         </Button>
 
-                        <Button x:Name="ResetStatsButton" Content="{DynamicResource Loc.Header.ResetStats}" Command="{Binding ResetStatisticsCommand}" Style="{StaticResource SubtleButton}" Padding="9,6" FontSize="12" Margin="0,0,5,0"
+                        <Button x:Name="ResetStatsButton" Content="{DynamicResource Loc.Header.ResetStats}" Command="{Binding ResetStatisticsCommand}" Style="{StaticResource SubtleButton}" Padding="8,5" FontSize="11.5" Margin="0,0,4,0"
                                 ToolTip="Reset running Min/Max/Average sensor statistics and session energy totals"/>
-                        <Button Content="{DynamicResource Loc.Header.Refresh}" Command="{Binding RefreshNowCommand}" Style="{StaticResource SubtleButton}" Padding="9,6" FontSize="12" Margin="0,0,5,0"/>
-                        <Button Content="{Binding LanguageButtonLabel}" Command="{Binding ToggleLanguageCommand}" Style="{StaticResource SubtleButton}" Padding="9,6" FontSize="12" Margin="0,0,5,0"
+                        <Button Content="{DynamicResource Loc.Header.Refresh}" Command="{Binding RefreshNowCommand}" Style="{StaticResource SubtleButton}" Padding="8,5" FontSize="11.5" Margin="0,0,4,0"/>
+                        <Button Content="{Binding LanguageButtonLabel}" Command="{Binding ToggleLanguageCommand}" Style="{StaticResource SubtleButton}" Padding="8,5" FontSize="11.5" Margin="0,0,4,0"
                                 ToolTip="Switch interface language between English and Bengali (বাংলা)"/>
-                        <Button Content="{Binding ThemeButtonLabel}" Command="{Binding ToggleThemeCommand}" Style="{StaticResource SubtleButton}" Padding="9,6" FontSize="12"/>
+                        <Button Content="{Binding ThemeButtonLabel}" Command="{Binding ToggleThemeCommand}" Style="{StaticResource SubtleButton}" Padding="8,5" FontSize="11.5"/>
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- Active Module Content + Non-Blocking Right-Side Advanced Hardware Access Panel -->
+            <!-- Active Module Content + Centralized Non-Blocking Right-Side Hardware Access Panel -->
             <Grid Grid.Row="1">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -233,13 +356,13 @@
                 <ScrollViewer x:Name="ContentScrollViewer" Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <ContentControl x:Name="ModuleHost"
                                     Content="{Binding CurrentModule}"
-                                    Margin="22,18,22,26"/>
+                                    Margin="18,16,18,22"/>
                 </ScrollViewer>
 
-                <!-- Responsive Right-Side Non-Blocking Panel (Docked on >=1300px, Non-Blocking Floating Drawer on Smaller Screens / High DPI) -->
+                <!-- Centralized Hardware Access Panel (Single Primary Enable Advanced Mode Workflow) -->
                 <views:AdvancedHardwareAccessPanel x:Name="RightAccessPanel"
                                                    Grid.Column="1"
-                                                   Width="358"
+                                                   Width="352"
                                                    Panel.ZIndex="20"
                                                    DataContext="{Binding AccessPanel}"
                                                    Visibility="{Binding IsOpen, Converter={StaticResource BoolToVis}}"/>

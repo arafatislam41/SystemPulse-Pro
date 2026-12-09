@@ -23,23 +23,31 @@ public sealed class LocalizationService
         CurrentLanguageCode = normalized;
 
         var app = Application.Current;
-        if (app is not null)
+        if (app is not null && !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished && app.Dispatcher.Thread.IsAlive)
         {
-            var dict = new ResourceDictionary { [SentinelKey] = normalized };
-            foreach (var kv in LocalizationCatalog.GetStrings(normalized))
-                dict[$"Loc.{kv.Key}"] = kv.Value;
+            void ApplyOnUiThread()
+            {
+                var dict = new ResourceDictionary { [SentinelKey] = normalized };
+                foreach (var kv in LocalizationCatalog.GetStrings(normalized))
+                    dict[$"Loc.{kv.Key}"] = kv.Value;
 
-            var merged = app.Resources.MergedDictionaries;
-            var existing = merged.FirstOrDefault(d => d.Contains(SentinelKey));
-            if (existing is not null)
-            {
-                int idx = merged.IndexOf(existing);
-                merged[idx] = dict;
+                var merged = app.Resources.MergedDictionaries;
+                var existing = merged.FirstOrDefault(d => d.Contains(SentinelKey));
+                if (existing is not null)
+                {
+                    int idx = merged.IndexOf(existing);
+                    merged[idx] = dict;
+                }
+                else
+                {
+                    merged.Add(dict);
+                }
             }
+
+            if (app.Dispatcher.CheckAccess())
+                ApplyOnUiThread();
             else
-            {
-                merged.Add(dict);
-            }
+                app.Dispatcher.Invoke(ApplyOnUiThread);
         }
 
         LanguageChanged?.Invoke(this, normalized);

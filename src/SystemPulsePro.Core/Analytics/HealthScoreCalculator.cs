@@ -9,12 +9,15 @@ public static class HealthScoreCalculator
         var diagnostics = new List<HealthDiagnosticItem>();
         int penalty = 0;
         int evaluatedSubsystems = 0;
+        int physicalHealthSignals = 0;
 
         // 1. CPU Evaluation
         HealthState cpuState = HealthState.Unknown;
         if (snapshot.Cpu.PackageTemperatureC.HasValue || snapshot.Cpu.TotalLoadPercent.HasValue)
         {
             evaluatedSubsystems++;
+            if (snapshot.Cpu.PackageTemperatureC.HasValue)
+                physicalHealthSignals++;
             cpuState = HealthState.Healthy;
 
             if (snapshot.Cpu.PackageTemperatureC is >= 92)
@@ -49,6 +52,8 @@ public static class HealthScoreCalculator
             if (gpusWithData.Count > 0)
             {
                 evaluatedSubsystems++;
+                if (gpusWithData.Any(g => g.TemperatureC.HasValue || g.HotSpotTemperatureC.HasValue))
+                    physicalHealthSignals++;
                 gpuState = HealthState.Healthy;
                 foreach (var gpu in gpusWithData)
                 {
@@ -100,6 +105,7 @@ public static class HealthScoreCalculator
             if (evaluatedDrives.Count > 0)
             {
                 evaluatedSubsystems++;
+                physicalHealthSignals++;
                 storageState = HealthState.Healthy;
                 foreach (var drive in evaluatedDrives)
                 {
@@ -124,6 +130,7 @@ public static class HealthScoreCalculator
         if (snapshot.ThermalsAndFans.MaxSystemTemperatureC.HasValue)
         {
             evaluatedSubsystems++;
+            physicalHealthSignals++;
             var maxT = snapshot.ThermalsAndFans.MaxSystemTemperatureC.Value;
             if (maxT >= 92)
                 thermalState = HealthState.Critical;
@@ -138,6 +145,8 @@ public static class HealthScoreCalculator
         if (snapshot.Battery.HasBattery)
         {
             evaluatedSubsystems++;
+            if (snapshot.Battery.WearLevelPercent.HasValue || snapshot.Battery.HealthPercent.HasValue)
+                physicalHealthSignals++;
             batteryState = snapshot.Battery.HealthState;
             if (snapshot.Battery.WearLevelPercent is >= 55)
             {
@@ -155,21 +164,32 @@ public static class HealthScoreCalculator
             }
         }
 
-        if (evaluatedSubsystems == 0)
+        bool hasFaultDiagnostics = diagnostics.Count > 0;
+        bool hasSufficientEvidenceForScore = evaluatedSubsystems >= 2 && physicalHealthSignals >= 1;
+
+        if (evaluatedSubsystems == 0 || (!hasSufficientEvidenceForScore && !hasFaultDiagnostics))
         {
             return new SystemHealthSummary
             {
                 OverallScore = null,
                 OverallState = HealthState.Unknown,
-                Headline = "Insufficient hardware sensor access — run as Administrator for deeper diagnostics.",
+                CpuState = cpuState,
+                GpuState = gpuState,
+                MemoryState = ramState,
+                StorageState = storageState,
+                ThermalState = thermalState,
+                BatteryState = batteryState,
+                Headline = evaluatedSubsystems == 0
+                    ? "Insufficient hardware sensor evidence — overall health score unavailable."
+                    : "Limited hardware sensor evidence — core utilization active, but thermal/SMART telemetry is insufficient for an overall health score.",
                 Diagnostics = diagnostics
             };
         }
 
-        int score = Math.Clamp(100 - penalty, 0, 100);
-        HealthState overallState = diagnostics.Any(d => d.Severity == HealthState.Critical) || score < 60
+        int? score = hasSufficientEvidenceForScore ? Math.Clamp(100 - penalty, 0, 100) : null;
+        HealthState overallState = diagnostics.Any(d => d.Severity == HealthState.Critical) || (score.HasValue && score.Value < 60)
             ? HealthState.Critical
-            : diagnostics.Any(d => d.Severity == HealthState.Warning) || score < 85
+            : diagnostics.Any(d => d.Severity == HealthState.Warning) || (score.HasValue && score.Value < 85)
                 ? HealthState.Warning
                 : HealthState.Healthy;
 
