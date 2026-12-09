@@ -377,7 +377,7 @@ public sealed partial class RamTesterViewModel : DiagnosticSuiteViewModelBase
     protected override DiagnosticToolKind ToolKind => DiagnosticToolKind.RamTester;
     protected override string DefaultEngineDescription => $"SystemPulse Pro User-Mode RAM Integrity Engine (v{AppIdentity.Version})";
     protected override string DefaultUpstreamAttribution => "Clean-room MIT multi-threaded memory pattern verifier. memtester & memtest86plus excluded due to GPLv2.";
-    protected override string DisclosureLimitationText => "User-mode memory testing strictly reserves >= 25% / >= 2 GiB physical RAM for Windows to avoid disk paging and freezes. Unlike bootable pre-OS tools (e.g., Memtest86+), user-mode testing cannot inspect kernel-reserved pages.";
+    protected override string DisclosureLimitationText => "Windows user-mode memory test: reserves >= 25% / >= 2 GiB physical RAM headroom to reduce OS paging risk, cannot verify kernel or OS-reserved memory, and cannot guarantee zero paging or zero hardware risk. Use a bootable pre-OS tester for full physical RAM coverage.";
 
     public int MaxThreads => Environment.ProcessorCount;
     public IReadOnlyList<MemoryTestPattern> Patterns { get; } =

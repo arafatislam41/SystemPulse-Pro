@@ -272,9 +272,9 @@ public sealed class V113AuditAndUiTests
         var harness = CreateTestHarness();
         await harness.MainVm.InitializeAsync();
 
-        // Exact 8 top-level nodes: Overview, Hardware, Storage, Performance & Diagnostics (v1.2.0), System, Analytics, Settings, About
+        // Exact 9 top-level nodes per v1.2.1 Section 4: Overview, Hardware, Storage, Performance, Diagnostics, System and Power, History Alerts & Reports, Settings, About
         Assert.Equal(
-            ["dashboard", "hardware", "storage", "perfsuite", "system", "analytics", "settings", "about"],
+            ["dashboard", "hardware", "storage", "performance", "diagnostics-group", "system-power", "analytics", "settings", "about"],
             harness.MainVm.NavigationTree.Select(n => n.Key).ToArray());
 
         // Exact 27 distinct leaf modules (all 17 original + 10 v1.2.0 Advanced Suite modules, 0 duplicates, 0 removed)
@@ -289,15 +289,15 @@ public sealed class V113AuditAndUiTests
         Assert.DoesNotContain("hardware", harness.Settings.Current.ExpandedNavigationGroups);
 
         // Navigating to a child inside a collapsed category automatically expands its parent and marks HasSelectedChild
-        var systemCat = harness.MainVm.NavigationTree.First(n => n.Key == "system");
-        Assert.False(systemCat.IsExpanded);
+        var diagCat = harness.MainVm.NavigationTree.First(n => n.Key == "diagnostics-group");
+        Assert.False(diagCat.IsExpanded);
         var diagNode = harness.MainVm.AllLeafPages.First(n => n.Key == "diagnostics");
         await harness.MainVm.NavigateCommand.ExecuteAsync(diagNode);
 
-        Assert.True(systemCat.IsExpanded);
-        Assert.True(systemCat.HasSelectedChild);
+        Assert.True(diagCat.IsExpanded);
+        Assert.True(diagCat.HasSelectedChild);
         Assert.True(diagNode.IsSelected);
-        Assert.Contains("system", harness.Settings.Current.ExpandedNavigationGroups);
+        Assert.Contains("diagnostics-group", harness.Settings.Current.ExpandedNavigationGroups);
         Assert.Equal("diagnostics", harness.Settings.Current.LastSelectedModuleKey);
 
         harness.MainVm.Dispose();

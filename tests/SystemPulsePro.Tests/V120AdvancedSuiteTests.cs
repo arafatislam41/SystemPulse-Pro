@@ -346,8 +346,12 @@ public sealed class V120AdvancedSuiteTests
             var harness = V113AuditAndUiTests.CreateTestHarness();
             harness.MainVm.InitializeAsync().GetAwaiter().GetResult();
 
-            var perfCat = harness.MainVm.NavigationTree.First(n => n.Key == "perfsuite");
-            Assert.Equal(10, perfCat.Children.Count);
+            var perfCat = harness.MainVm.NavigationTree.First(n => n.Key == "performance");
+            var diagCat = harness.MainVm.NavigationTree.First(n => n.Key == "diagnostics-group");
+            var hwCat = harness.MainVm.NavigationTree.First(n => n.Key == "hardware");
+            Assert.Equal(4, perfCat.Children.Count);
+            Assert.Equal(6, diagCat.Children.Count);
+            Assert.Contains(hwCat.Children, c => c.Key == "topology");
 
             // Verify every single one of all 27 leaf pages has localized Page.{key}.Title and Subtitle in EN & BN
             foreach (var leaf in harness.MainVm.AllLeafPages)
@@ -359,16 +363,17 @@ public sealed class V120AdvancedSuiteTests
             }
 
             // Instantiate all 10 new views on WPF STA thread with their real ViewModels
-            _ = new CpuBenchmarkView { DataContext = perfCat.Children.First(c => c.Key == "cpu-bench").Target };
-            _ = new GpuBenchmarkView { DataContext = perfCat.Children.First(c => c.Key == "gpu-bench").Target };
-            _ = new MemoryBenchmarkView { DataContext = perfCat.Children.First(c => c.Key == "mem-bench").Target };
-            _ = new CpuStressView { DataContext = perfCat.Children.First(c => c.Key == "cpu-stress").Target };
-            _ = new GpuStressView { DataContext = perfCat.Children.First(c => c.Key == "gpu-stress").Target };
-            _ = new RamTesterView { DataContext = perfCat.Children.First(c => c.Key == "ram-test").Target };
-            _ = new VramTesterView { DataContext = perfCat.Children.First(c => c.Key == "vram-test").Target };
-            _ = new ThermalThrottlingView { DataContext = perfCat.Children.First(c => c.Key == "throttling").Target };
-            _ = new BottleneckAnalyzerView { DataContext = perfCat.Children.First(c => c.Key == "bottleneck").Target };
-            _ = new HardwareTopologyView { DataContext = perfCat.Children.First(c => c.Key == "topology").Target };
+            var all = harness.MainVm.AllLeafPages;
+            _ = new CpuBenchmarkView { DataContext = all.First(c => c.Key == "cpu-bench").Target };
+            _ = new GpuBenchmarkView { DataContext = all.First(c => c.Key == "gpu-bench").Target };
+            _ = new MemoryBenchmarkView { DataContext = all.First(c => c.Key == "mem-bench").Target };
+            _ = new CpuStressView { DataContext = all.First(c => c.Key == "cpu-stress").Target };
+            _ = new GpuStressView { DataContext = all.First(c => c.Key == "gpu-stress").Target };
+            _ = new RamTesterView { DataContext = all.First(c => c.Key == "ram-test").Target };
+            _ = new VramTesterView { DataContext = all.First(c => c.Key == "vram-test").Target };
+            _ = new ThermalThrottlingView { DataContext = all.First(c => c.Key == "throttling").Target };
+            _ = new BottleneckAnalyzerView { DataContext = all.First(c => c.Key == "bottleneck").Target };
+            _ = new HardwareTopologyView { DataContext = all.First(c => c.Key == "topology").Target };
         });
     }
 

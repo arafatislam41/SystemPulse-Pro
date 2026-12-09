@@ -495,15 +495,30 @@ public partial class App : Application
         await WaitForRenderAsync(win);
         lines.Add($"ThemeAfterToggle1={vm.ThemeButtonLabel}");
         if (!string.IsNullOrWhiteSpace(screenshotDir))
+        {
+            var lightDir = Path.Combine(screenshotDir, "light");
+            Directory.CreateDirectory(lightDir);
             CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_light.png"));
 
-        var aboutNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "about");
-        if (aboutNav is not null)
+            // Capture ALL 27 modules in Light Theme as well as Dark Theme
+            foreach (var item in vm.AllLeafPages)
+            {
+                await vm.NavigateCommand.ExecuteAsync(item);
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(lightDir, $"{item.Key}.png"));
+                if (item.Key == "about")
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "about_light.png"));
+            }
+            lines.Add($"LightThemeAll27Captured={vm.AllLeafPages.Count}");
+        }
+        else
         {
-            await vm.NavigateCommand.ExecuteAsync(aboutNav);
-            await WaitForRenderAsync(win);
-            if (!string.IsNullOrWhiteSpace(screenshotDir))
-                CaptureWindowPng(win, Path.Combine(screenshotDir, "about_light.png"));
+            var aboutNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "about");
+            if (aboutNav is not null)
+            {
+                await vm.NavigateCommand.ExecuteAsync(aboutNav);
+                await WaitForRenderAsync(win);
+            }
         }
 
         if (dashNav is not null)
@@ -690,6 +705,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try
+        {
+            // Immediately stop any active diagnostic/stress worker process cleanly before tearing down services
+            _serviceProvider?.GetService<ISafetySupervisor>()?.RequestEmergencyStop("Application exiting.");
+        }
+        catch { }
+
         try
         {
             _serviceProvider?.GetService<MainWindowViewModel>()?.Dispose();

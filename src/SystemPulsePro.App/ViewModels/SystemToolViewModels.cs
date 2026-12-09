@@ -64,6 +64,8 @@ public sealed partial class BenchmarkViewModel : ModuleViewModelBase
     [ObservableProperty] private string _rand4KReadIopsDisplay = "N/A";
     [ObservableProperty] private string _rand4KWriteIopsDisplay = "N/A";
     [ObservableProperty] private string _lastResultNotes = string.Empty;
+    [ObservableProperty] private IReadOnlyList<BarChartItem> _throughputComparisonBars = [];
+    [ObservableProperty] private IReadOnlyList<BarChartItem> _latencyComparisonBars = [];
 
     public ObservableCollection<string> AvailableDrives { get; } = [];
     public ObservableCollection<int> SizeOptionsMb { get; } = [64, 128, 256, 512, 1024];
@@ -193,6 +195,8 @@ public sealed partial class BenchmarkViewModel : ModuleViewModelBase
         var history = await _historyRepo.GetBenchmarkHistoryAsync(20);
         PastRuns.Clear();
         foreach (var h in history) PastRuns.Add(h);
+        if (CurrentPhases.Count == 0 && PastRuns.Count > 0)
+            RebuildComparisonBarsFromRun(PastRuns[0], UseDecimalMegabytes ? "MB/s" : "MiB/s");
     }
 
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
@@ -365,6 +369,7 @@ public sealed partial class BenchmarkViewModel : ModuleViewModelBase
                 StatusMessage = $"Benchmark completed on {result.TargetDrive} ({result.Phases.Count} phase(s)).";
 
                 foreach (var ph in result.Phases) CurrentPhases.Add(ph);
+                RebuildComparisonBarsFromPhases(result.Phases, speedUnit);
                 await _historyRepo.InsertBenchmarkResultAsync(result);
                 PastRuns.Insert(0, result);
             }
@@ -404,6 +409,64 @@ public sealed partial class BenchmarkViewModel : ModuleViewModelBase
             ("Engine", p => p.EngineUsed));
         if (UiStateService.TryCopyText(tsv))
             CopyFeedback = $"Copied {CurrentPhases.Count} benchmark phase rows (TSV).";
+    }
+
+    private void RebuildComparisonBarsFromPhases(IReadOnlyList<BenchmarkPhaseResult> phases, string speedUnit)
+    {
+        if (phases.Count == 0)
+        {
+            ThroughputComparisonBars = [];
+            LatencyComparisonBars = [];
+            return;
+        }
+
+        double maxTp = Math.Max(1.0, phases.Max(p => p.ThroughputMbPerSec));
+        var tpBars = new List<BarChartItem>(phases.Count);
+        foreach (var p in phases)
+        {
+            bool isWrite = p.PhaseName.Contains("Write", StringComparison.OrdinalIgnoreCase);
+            tpBars.Add(new BarChartItem(
+                p.PhaseName,
+                p.ThroughputMbPerSec,
+                maxTp,
+                $"{p.ThroughputMbPerSec:F1} {speedUnit}",
+                isWrite ? Color.FromRgb(20, 184, 166) : Color.FromRgb(56, 189, 248)));
+        }
+        ThroughputComparisonBars = tpBars;
+
+        var latPhases = phases.Where(p => p.AverageLatencyMs.HasValue && p.AverageLatencyMs.Value > 0).ToList();
+        if (latPhases.Count > 0)
+        {
+            double maxLat = Math.Max(0.1, latPhases.Max(p => p.P99LatencyMs ?? p.AverageLatencyMs!.Value));
+            LatencyComparisonBars = latPhases.Select(p =>
+            {
+                double val = p.AverageLatencyMs!.Value;
+                string txt = p.P99LatencyMs.HasValue
+                    ? $"{val:F2} ms (P99 {p.P99LatencyMs:F2})"
+                    : $"{val:F2} ms";
+                return new BarChartItem(p.PhaseName, val, maxLat, txt, Color.FromRgb(245, 158, 11));
+            }).ToList();
+        }
+        else
+        {
+            LatencyComparisonBars = [];
+        }
+    }
+
+    private void RebuildComparisonBarsFromRun(BenchmarkRunResult run, string speedUnit)
+    {
+        var items = new List<(string Label, double? Val, Color Col)>
+        {
+            ("SEQ 1M Read", run.SequentialReadMbPerSec, Color.FromRgb(56, 189, 248)),
+            ("SEQ 1M Write", run.SequentialWriteMbPerSec, Color.FromRgb(20, 184, 166)),
+            ("RND 4K Read", run.Random4KReadMbPerSec, Color.FromRgb(129, 140, 248)),
+            ("RND 4K Write", run.Random4KWriteMbPerSec, Color.FromRgb(245, 158, 11))
+        }.Where(x => x.Val is > 0).ToList();
+
+        if (items.Count == 0) return;
+        double maxTp = Math.Max(1.0, items.Max(x => x.Val!.Value));
+        ThroughputComparisonBars = items.Select(x =>
+            new BarChartItem(x.Label, x.Val!.Value, maxTp, $"{x.Val.Value:F1} {speedUnit}", x.Col)).ToList();
     }
 }
 

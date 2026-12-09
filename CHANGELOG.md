@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.2.1] — 2026-12-09 (Development Branch — Quality, Accuracy, Stability & Native Windows UI Refinement)
+
+### Refined & Standardized
+- **Native Windows 11 Visual Design System**: Refined `ThemeTokens.Dark.xaml`, `ThemeTokens.Light.xaml`, and `Controls.xaml` with restrained neutral surfaces, `1px` hairline borders, `6px`/`4px` corners, `Segoe UI Variable` + `Nirmala UI` Bengali font stack, **tabular numerals** (`Typography.NumeralAlignment="Tabular"`) on all live metrics, and fixed Dark-Mode `Expander` header foreground contrast globally.
+- **Concise Technical Writing (EN & BN)**: Tightened labels and status messages across both languages with 100% key parity (`SSD & NVMe`, `HDD & SMART`, `Partition Layout`, `Advanced Hardware Access`, `SMART: Passed`, separate `TEMPERATURE` and `LIVE I/O`).
+- **9-Root Collapsible Tree Navigation (All 27 Modules Preserved)**: Reorganized into `Overview`, `Hardware` (6), `Storage` (3), `Performance` (4), `Diagnostics` (6), `System and Power` (2), `History, Alerts and Reports` (3), `Settings`, and `About`.
+
+### Added
+- **Lightweight Native WPF Visualizations**: Upgraded `LiveChartControl` and `SparklineControl` with hidden-tab/minimized-window render throttling, clean `null`-gap breaks, adjustable live window (`30/60/90` samples), and `ChartEventMarker` throttling/error overlays; created `CompactBarChartControl` for CPU per-core load & effective/reported clocks, Memory physical/virtual distribution, Disk Benchmark throughput & latency comparisons, and recorded Daily Energy bars; added live GPU Load+VRAM/Temp charts, Motherboard Thermal & Fan RPM charts, and unified live Workload & Thermal charts with elapsed timer & error counters across all 7 diagnostic tools.
+- **Audit & Compliance Documentation**: Added `RELEASE_NOTES_v1.2.1.md`, `FUNCTIONAL_VALIDATION_v1.2.1.md`, `PERFORMANCE_AUDIT_v1.2.1.md`, `HARDWARE_COMPATIBILITY_MATRIX.md`, and `SBOM_v1.2.1.json`.
+
+### Fixed & Optimized
+- **Storage Accuracy**: `CrystalDiskInfoSmartEvaluator` and `DriveDisplayRow` strictly refuse to fabricate or carry over health percentages for mechanical HDDs; SSD rated endurance % now includes a clear tooltip distinguishing NAND wear telemetry from complete physical failure prediction.
+- **Benchmark Accuracy**: Added barrier-synchronized warmups to CPU Brotli compression & SHA-256/AES-GCM crypto stages; refactored `MemoryBenchmarkEngine` sequential Read/Write/Copy to persistent barrier-synchronized worker threads with 2 warmup passes and median-of-5 timed windows to eliminate ThreadPool variance; added **P50 (Median)** & **P95** frame-time percentiles plus explicit **Dedicated** vs **Shared** GPU memory reporting in `GpuDirect3D11Engine`.
+- **Diagnostic Safety & Lifecycle**: `App.OnExit` and `TelemetryCoordinator.HandlePowerModeChange(isSuspended: true)` now immediately trigger `ISafetySupervisor.RequestEmergencyStop` to terminate active worker processes cleanly on exit or sleep/suspend; updated user-mode RAM testing disclosures so they never guarantee zero paging or zero hardware risk.
+- **Measured Performance Gains**: Throttled slow-changing LHM `Network`/`Memory` updates (5 s), cached network fallback (15 s), cached `ComputerAgeAndUsageInfo` (60 s), throttled SCM PawnIO checks (30 s) & WMI battery queries (5 s), and skipped minimized/hidden UI updates (`InitMs`: `3156 -> 2971 ms`, warm `AvgPollMs`: `190.0 -> 86.7 ms`, soak `AvgPollMs`: `71.5 -> 67.1 ms`, total CPU `-7.5%`, private memory delta `-3.4 MB`).
+
+### Testing
+- Preserved all `101` existing tests and added `8` new `v1.2.1` regression & repeatability tests (`V121QualityAndAccuracyTests`) for **`109 / 109` passing tests** (`102` CI-safe + `7` PhysicalHardware), `0` warnings, `0` errors, `0` vulnerable NuGet packages.
+
+---
+
 ## [1.2.0] — 2026-12-09 (Development Branch — Advanced Performance & Stability Suite)
 
 ### Added

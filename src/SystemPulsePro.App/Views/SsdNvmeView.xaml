@@ -89,34 +89,48 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Level 1 Essential 4-Metric Strip -->
-                    <UniformGrid Columns="4" Margin="-4,0">
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
+                    <!-- Level 1 Essential 5-Metric Strip (Separate Temperature, Live I/O, and Rated Endurance) -->
+                    <UniformGrid Columns="5" Margin="-4,0">
+                        <Border Style="{StaticResource SubTileCard}" Margin="4"
+                                ToolTip="Controller-reported NAND wear endurance remaining. Endurance % is a wear estimate and does not guarantee against sudden physical or controller failure; check SMART status and warnings separately.">
                             <StackPanel>
-                                <TextBlock Text="RATED ENDURANCE LEFT" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.HealthDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
-                                <TextBlock Text="{Binding SelectedDrive.WearDisplay, StringFormat='Controller Wear: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="RATED ENDURANCE" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="{Binding SelectedDrive.HealthDisplay}" Style="{StaticResource TabularValueText}" FontSize="17.5" FontWeight="SemiBold" Margin="0,3,0,3"/>
+                                <ProgressBar Value="{Binding SelectedDrive.EnduranceBarValue, Mode=OneWay}" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,3"
+                                             Visibility="{Binding SelectedDrive.HasEnduranceValue, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Text="{Binding SelectedDrive.WearDisplay, StringFormat='Wear: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <Border Style="{StaticResource SubTileCard}" Margin="4"
+                                ToolTip="Composite NVMe or SATA drive temperature sensor (bar scaled 0-85°C)">
                             <StackPanel>
-                                <TextBlock Text="TEMPERATURE &amp; I/O" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.TemperatureDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
-                                <TextBlock Text="{Binding SelectedDrive.ReadWriteRateDisplay}" FontSize="11" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="TEMPERATURE" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="{Binding SelectedDrive.TemperatureDisplay}" Style="{StaticResource TabularValueText}" FontSize="17.5" FontWeight="SemiBold" Margin="0,3,0,3"/>
+                                <ProgressBar Value="{Binding SelectedDrive.TemperatureBarValue, Mode=OneWay}" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,3"
+                                             Visibility="{Binding SelectedDrive.HasTemperatureValue, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Text="{Binding SelectedDrive.SmartStatusDisplay, StringFormat='SMART: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SubTileCard}" Margin="4"
+                                ToolTip="Current live drive read and write throughput">
+                            <StackPanel>
+                                <TextBlock Text="LIVE I/O" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="{Binding SelectedDrive.LiveReadRateDisplay, StringFormat='R: {0}'}" Style="{StaticResource TabularValueText}" FontSize="12.5" FontWeight="SemiBold" Margin="0,4,0,2" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding SelectedDrive.LiveWriteRateDisplay, StringFormat='W: {0}'}" Style="{StaticResource TabularValueText}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SubTileCard}" Margin="4">
                             <StackPanel>
                                 <TextBlock Text="POWER-ON TIME" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.PowerOnDisplay}" Style="{StaticResource MonoDataText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,1"/>
-                                <TextBlock Text="{Binding SelectedDrive.PowerCyclesDisplay, StringFormat='Power Cycles: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding SelectedDrive.PowerOnDisplay}" Style="{StaticResource TabularValueText}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,2"/>
+                                <TextBlock Text="{Binding SelectedDrive.PowerCyclesDisplay, StringFormat='Cycles: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SubTileCard}" Margin="4">
                             <StackPanel>
-                                <TextBlock Text="TOTAL WRITTEN / READ" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.WrittenDisplay, StringFormat='W: {0}'}" Style="{StaticResource MonoDataText}" FontSize="12" FontWeight="SemiBold" Margin="0,3,0,1" TextTrimming="CharacterEllipsis" ToolTip="{Binding SelectedDrive.WrittenDisplay}"/>
-                                <TextBlock Text="{Binding SelectedDrive.ReadDisplay, StringFormat='R: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding SelectedDrive.ReadDisplay}"/>
+                                <TextBlock Text="HOST DATA" Style="{StaticResource KpiLabelText}"/>
+                                <TextBlock Text="{Binding SelectedDrive.WrittenDisplay, StringFormat='W: {0}'}" Style="{StaticResource TabularValueText}" FontSize="12" FontWeight="SemiBold" Margin="0,3,0,2" TextTrimming="CharacterEllipsis" ToolTip="{Binding SelectedDrive.WrittenDisplay}"/>
+                                <TextBlock Text="{Binding SelectedDrive.ReadDisplay, StringFormat='R: {0}'}" Style="{StaticResource TabularValueText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding SelectedDrive.ReadDisplay}"/>
                             </StackPanel>
                         </Border>
                     </UniformGrid>

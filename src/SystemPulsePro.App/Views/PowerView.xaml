@@ -200,7 +200,13 @@
                 <TabItem Header="{DynamicResource Loc.Ui.Tab.DailyEnergy}">
                     <StackPanel>
                         <TextBlock Text="{Binding MonthlyHistorySummary}" Style="{StaticResource MutedCaptionText}" Margin="0,0,0,8"/>
-                        <DataGrid ItemsSource="{Binding DailyEnergyHistory}" MaxHeight="340">
+                        <Border Style="{StaticResource SubTileCard}" Padding="11,9" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="RECORDED DAILY ENERGY (VALID SAMPLING DAYS ONLY)" Style="{StaticResource KpiLabelText}" Margin="0,0,0,6"/>
+                                <controls:CompactBarChartControl Items="{Binding DailyEnergyBars}" EmptyMessage="No recorded daily energy samples yet."/>
+                            </StackPanel>
+                        </Border>
+                        <DataGrid ItemsSource="{Binding DailyEnergyHistory}" MaxHeight="300">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Date" Binding="{Binding DateLocal}" Width="96"/>
                                 <DataGridTextColumn Header="Energy (Wh)" Binding="{Binding EnergyWhDisplay}" Width="96"/>

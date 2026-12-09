@@ -38,7 +38,13 @@ public sealed record DriveDisplayRow(
     string StandardVersionDisplay,
     string FeaturesDisplay,
     string SerialDisplay,
-    bool HasSmartWarnings)
+    bool HasSmartWarnings,
+    double EnduranceBarValue,
+    bool HasEnduranceValue,
+    double TemperatureBarValue,
+    bool HasTemperatureValue,
+    string LiveReadRateDisplay,
+    string LiveWriteRateDisplay)
 {
     public static DriveDisplayRow FromDrive(
         StorageDriveInfo d,
@@ -47,13 +53,18 @@ public sealed record DriveDisplayRow(
         bool maskSerial = true)
     {
         var layout = d.PartitionLayout;
+        bool isHdd = d.MediaKind == StorageMediaKind.Hdd;
+        double? endurancePct = isHdd ? null : d.HealthRemainingPercent;
+        double tempBarPct = d.TemperatureC.HasValue
+            ? Math.Clamp((d.TemperatureC.Value / 85.0) * 100.0, 0, 100)
+            : 0;
         return new DriveDisplayRow(
             d,
             MetricFormatter.FormatStorageBytes(d.CapacityBytes, storageUnits),
             MetricFormatter.FormatCapacityDual(d.CapacityBytes, storageUnits),
             MetricFormatter.FormatTemperature(d.TemperatureC, unit),
-            MetricFormatter.FormatNullable(d.HealthRemainingPercent, "%", "F0"),
-            MetricFormatter.FormatNullable(d.WearLevelUsedPercent, "% used", "F0"),
+            MetricFormatter.FormatNullable(endurancePct, "%", "F0"),
+            isHdd ? "N/A" : MetricFormatter.FormatNullable(d.WearLevelUsedPercent, "% used", "F0"),
             d.PowerOnFormatted,
             MetricFormatter.FormatInt(d.PowerCycleCount),
             d.EstimatedLifetimeUsage,
@@ -81,7 +92,13 @@ public sealed record DriveDisplayRow(
             d.StandardVersion,
             d.SupportedFeatures,
             MetricFormatter.MaskSerialNumber(d.SerialNumber, maskSerial),
-            d.SmartWarnings.Count > 0);
+            d.SmartWarnings.Count > 0,
+            Math.Clamp(endurancePct ?? 0, 0, 100),
+            endurancePct.HasValue,
+            tempBarPct,
+            d.TemperatureC.HasValue,
+            MetricFormatter.FormatNullable(d.ReadRateMbPerSec, "MB/s"),
+            MetricFormatter.FormatNullable(d.WriteRateMbPerSec, "MB/s"));
     }
 
     public IReadOnlyList<KeyValueRow> BuildSpecificationRows()
@@ -145,8 +162,8 @@ public sealed partial class SsdNvmeViewModel : ModuleViewModelBase
     private IReadOnlyList<SmartAttribute> _allSelectedAttributes = [];
 
     public override string ModuleKey => "ssd";
-    public override string Title => "SSD & NVMe Health Monitoring";
-    public override string Subtitle => "Solid-state endurance, SMART diagnostics, thermal state, and read-only partition layout";
+    public override string Title => "SSD & NVMe";
+    public override string Subtitle => "Endurance, SMART diagnostics, temperature, and partition layout";
 
     [ObservableProperty] private DriveDisplayRow? _selectedDrive;
     [ObservableProperty] private bool _hasDrives;
@@ -289,8 +306,8 @@ public sealed partial class HddSmartViewModel : ModuleViewModelBase
     private IReadOnlyList<SmartAttribute> _allSelectedAttributes = [];
 
     public override string ModuleKey => "hdd";
-    public override string Title => "HDD Health & SMART Diagnostics";
-    public override string Subtitle => "Hard disk lifetime counters, sector integrity, SMART attribute inspector, and read-only partition map";
+    public override string Title => "HDD & SMART";
+    public override string Subtitle => "Sector integrity, lifetime counters, SMART attributes, and partition layout";
 
     [ObservableProperty] private DriveDisplayRow? _selectedDrive;
     [ObservableProperty] private bool _showAllDrivesInSmartInspector = true;

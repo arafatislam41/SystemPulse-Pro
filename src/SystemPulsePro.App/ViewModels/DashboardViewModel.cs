@@ -89,10 +89,23 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
     [ObservableProperty] private string _batterySubtext = "Checking power source...";
     [ObservableProperty] private HealthState _batteryState = HealthState.Unknown;
 
-    // Live Multi-Metric Chart
+    // Live Multi-Metric Chart + Adjustable Time Range
+    public IReadOnlyList<string> LiveWindowOptions { get; } = ["30 samples", "60 samples", "90 samples"];
+    [ObservableProperty] private string _selectedLiveWindowOption = "90 samples";
+    [ObservableProperty] private int _liveChartMaxVisibleSamples = 90;
     [ObservableProperty] private IReadOnlyList<ChartSeries> _utilizationSeries = [];
     [ObservableProperty] private IReadOnlyList<ChartSeries> _thermalSeries = [];
     [ObservableProperty] private IReadOnlyList<DateTime> _chartTimestamps = [];
+
+    partial void OnSelectedLiveWindowOptionChanged(string value)
+    {
+        LiveChartMaxVisibleSamples = value switch
+        {
+            "30 samples" => 30,
+            "60 samples" => 60,
+            _ => 90
+        };
+    }
 
     // Diagnostics & System status
     [ObservableProperty] private string _uptimeDisplay = "0d 00:00:00";

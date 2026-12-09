@@ -112,10 +112,13 @@
                                 <TextBlock Text="SMART 0xBB / NVMe Log" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <Border Style="{StaticResource SubTileCard}" Margin="4"
+                                ToolTip="Drive temperature sensor (bar scaled 0-85°C). HDD health is evaluated from SMART attributes and sector integrity; no arbitrary HDD percentage is fabricated.">
                             <StackPanel>
                                 <TextBlock Text="DRIVE TEMPERATURE" Style="{StaticResource KpiLabelText}"/>
-                                <TextBlock Text="{Binding SelectedDrive.TemperatureDisplay}" Style="{StaticResource MonoDataText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,1"/>
+                                <TextBlock Text="{Binding SelectedDrive.TemperatureDisplay}" Style="{StaticResource TabularValueText}" FontSize="18" FontWeight="SemiBold" Margin="0,3,0,3"/>
+                                <ProgressBar Value="{Binding SelectedDrive.TemperatureBarValue, Mode=OneWay}" Minimum="0" Maximum="100" Height="4" Margin="0,0,0,3"
+                                             Visibility="{Binding SelectedDrive.HasTemperatureValue, Converter={StaticResource BoolToVis}}"/>
                                 <TextBlock Text="{Binding SelectedDrive.LoadUnloadDisplay, StringFormat='Head Cycles: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
                         </Border>

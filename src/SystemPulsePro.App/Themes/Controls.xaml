@@ -2,16 +2,18 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:controls="clr-namespace:SystemPulsePro.App.Controls">
 
-    <FontFamily x:Key="UiFont">Segoe UI Variable Display, Segoe UI, Nirmala UI</FontFamily>
+    <!-- Centralized Native Windows Typography (Segoe UI Variable + Segoe UI + Nirmala UI Bengali fallback) -->
+    <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI Variable Display, Segoe UI, Nirmala UI</FontFamily>
+    <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI, Nirmala UI</FontFamily>
     <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Courier New</FontFamily>
 
-    <!-- Card Container (Restrained, crisp Windows desktop utility geometry) -->
+    <!-- Card Container (Native Windows desktop utility geometry: thin 1px border, restrained 6px radius) -->
     <Style x:Key="PulseCard" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="8"/>
-        <Setter Property="Padding" Value="15"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Padding" Value="14"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
     </Style>
 
@@ -19,21 +21,21 @@
         <Setter Property="Background" Value="{DynamicResource CardElevatedBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="6"/>
-        <Setter Property="Padding" Value="11,9"/>
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="Padding" Value="10,8"/>
     </Style>
 
     <!-- Typography -->
     <Style x:Key="PageTitleText" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-        <Setter Property="FontSize" Value="19"/>
+        <Setter Property="FontFamily" Value="{StaticResource DisplayFont}"/>
+        <Setter Property="FontSize" Value="18"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
 
     <Style x:Key="SectionTitleText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
@@ -45,16 +47,28 @@
         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
     </Style>
 
+    <!-- Tabular Numerals for live changing hardware metrics (prevents horizontal jitter) -->
     <Style x:Key="KpiValueText" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
-        <Setter Property="FontSize" Value="21"/>
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+        <Setter Property="FontSize" Value="20"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
 
+    <Style x:Key="TabularValueText" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
+
+    <!-- Selective Monospace reserved for raw SMART values, hex offsets, PCIe/VID identifiers -->
     <Style x:Key="MonoDataText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
-        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+        <Setter Property="FontSize" Value="12.5"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
 
@@ -405,10 +419,12 @@
                         <StackPanel>
                             <ToggleButton x:Name="HeaderSite"
                                           IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Foreground="{DynamicResource TextPrimaryBrush}"
+                                          FontWeight="SemiBold" FontSize="12.5"
                                           Cursor="Hand" Focusable="True">
                                 <ToggleButton.Template>
                                     <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="HdrBd" Background="Transparent" Padding="14,10" CornerRadius="7">
+                                        <Border x:Name="HdrBd" Background="Transparent" Padding="14,10" CornerRadius="5">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
@@ -419,6 +435,7 @@
                                                            FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"
                                                            VerticalAlignment="Center" Margin="0,0,10,0"/>
                                                 <ContentPresenter Grid.Column="1" VerticalAlignment="Center"
+                                                                  TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
                                                                   Content="{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}"/>
                                             </Grid>
                                         </Border>

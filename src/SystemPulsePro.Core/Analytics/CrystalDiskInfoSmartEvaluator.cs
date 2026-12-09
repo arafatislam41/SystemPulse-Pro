@@ -107,7 +107,11 @@ public static class CrystalDiskInfoSmartEvaluator
         IReadOnlyList<SmartAttribute> attributes,
         double? existingHealthRemaining = null)
     {
-        if (vendor == CrystalDiskSsdVendor.HddGeneral || vendor == CrystalDiskSsdVendor.Unknown)
+        // Mechanical HDDs do not have a standardized manufacturer-supported endurance percentage;
+        // never fabricate or pass through an arbitrary HDD health percentage.
+        if (vendor == CrystalDiskSsdVendor.HddGeneral)
+            return null;
+        if (vendor == CrystalDiskSsdVendor.Unknown)
             return existingHealthRemaining;
 
         if (vendor == CrystalDiskSsdVendor.Nvme)

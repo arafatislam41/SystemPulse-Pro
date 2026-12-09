@@ -26,11 +26,19 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
     private IReadOnlyList<StorageDriveInfo> _cachedSmartDrives = [];
     private DateTime _lastSmartRefreshUtc = DateTime.MinValue;
     private DateTime _lastLhmStorageUpdateUtc = DateTime.MinValue;
+    private DateTime _lastLhmSlowHardwareUpdateUtc = DateTime.MinValue;
     private DateTime _lastEnvCheckUtc = DateTime.MinValue;
+    private DateTime _lastNetworkFallbackUtc = DateTime.MinValue;
+    private DateTime _lastAgeBuiltUtc = DateTime.MinValue;
+    private DateTime _lastAgeSmartStampUtc = DateTime.MinValue;
+    private DateTime _lastWmiBatteryUtc = DateTime.MinValue;
+    private (double? VoltageV, double? RemainingMwh, double? ChargeW, double? DischargeW, bool? Charging, bool? Discharging) _cachedWmiBattery;
+    private IReadOnlyList<NetworkAdapterMetric> _cachedFallbackNetwork = [];
+    private ComputerAgeAndUsageInfo? _cachedComputerAge;
     private DateTime? _lastSuccessfulPollUtc;
-    private bool _cachedIsElevated;
+    private readonly bool _cachedIsElevated = SystemPrivilegeService.IsCurrentProcessElevated();
     private PawnIoDiagnosticInfo _cachedPawnIo = SystemPrivilegeService.ProbePawnIoDiagnosticsStatic();
-    private string _lhmVersion = SystemPrivilegeService.GetLibreHardwareMonitorVersion();
+    private readonly string _lhmVersion = SystemPrivilegeService.GetLibreHardwareMonitorVersion();
     private string? _cachedPowerPlan;
     private string? _lastConfiguredDiskSpd;
     private string? _cachedDiskSpdPath;
@@ -129,9 +137,7 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
 
     private void RefreshEnvironmentStateLocked()
     {
-        _cachedIsElevated = SystemPrivilegeService.IsCurrentProcessElevated();
         _cachedPawnIo = SystemPrivilegeService.ProbePawnIoDiagnosticsStatic();
-        _lhmVersion = SystemPrivilegeService.GetLibreHardwareMonitorVersion();
         _cachedPowerPlan = Win32NativeApi.TryGetActivePowerPlanName();
         _lastEnvCheckUtc = DateTime.UtcNow;
 
@@ -233,7 +239,7 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
 
         lock (_syncLock)
         {
-            if ((now - _lastEnvCheckUtc).TotalSeconds >= 15 || _lastEnvCheckUtc == DateTime.MinValue)
+            if ((now - _lastEnvCheckUtc).TotalSeconds >= 30 || _lastEnvCheckUtc == DateTime.MinValue)
                 RefreshEnvironmentStateLocked();
         }
 
@@ -289,15 +295,18 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
                             ? Math.Max(60, settings.SmartRefreshIntervalSeconds)
                             : 30;
                         bool updateStorageNow = (now - _lastLhmStorageUpdateUtc).TotalSeconds >= storageMinCadenceSec;
+                        bool updateSlowHwNow = (now - _lastLhmSlowHardwareUpdateUtc).TotalSeconds >= 5.0 || _lastLhmSlowHardwareUpdateUtc == DateTime.MinValue;
                         var hddModels = settings.AvoidWakingIdleHdds
                             ? _cachedSmartDrives
                                 .Where(d => d.MediaKind == StorageMediaKind.Hdd && !string.IsNullOrWhiteSpace(d.Model))
                                 .Select(d => d.Model)
                                 .ToList()
                             : null;
-                        _computer.Accept(new UpdateVisitor(updateStorageNow, hddModels));
+                        _computer.Accept(new UpdateVisitor(updateStorageNow, updateSlowHwNow, hddModels));
                         if (updateStorageNow)
                             _lastLhmStorageUpdateUtc = now;
+                        if (updateSlowHwNow)
+                            _lastLhmSlowHardwareUpdateUtc = now;
 
                         foreach (var hw in _computer.Hardware)
                         {
@@ -606,12 +615,27 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
         if (fans.Count == 0)
             missingHints.Add("No motherboard/GPU fan tachometers reported (requires Advanced Mode: Admin + PawnIO).");
 
-        // 9. Network fallback
+        // 9. Network fallback (cached for 15s to avoid per-second Win32 IP Helper allocations)
         if (netMetrics.Count == 0)
-            netMetrics.AddRange(ReadOperationalNetworkAdapters());
+        {
+            if ((now - _lastNetworkFallbackUtc).TotalSeconds >= 15.0 || _lastNetworkFallbackUtc == DateTime.MinValue)
+            {
+                _cachedFallbackNetwork = ReadOperationalNetworkAdapters().ToList();
+                _lastNetworkFallbackUtc = now;
+            }
+            netMetrics.AddRange(_cachedFallbackNetwork);
+        }
 
-        // 10. Computer age, boot mode & usage history
-        var computerAge = _ageService.BuildCurrentInfo(storageDrives);
+        // 10. Computer age, boot mode & usage history (recomputed only when SMART refreshes or every 60s)
+        if (_cachedComputerAge is null ||
+            _lastAgeSmartStampUtc != _lastSmartRefreshUtc ||
+            (now - _lastAgeBuiltUtc).TotalSeconds >= 60.0)
+        {
+            _cachedComputerAge = _ageService.BuildCurrentInfo(storageDrives);
+            _lastAgeBuiltUtc = now;
+            _lastAgeSmartStampUtc = _lastSmartRefreshUtc;
+        }
+        var computerAge = _cachedComputerAge;
 
         if (!_isSuspended)
             _lastSuccessfulPollUtc = now;
@@ -1543,8 +1567,12 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
             };
         }
 
-        var (wmiVolt, wmiRem, wmiChargeW, wmiDischargeW, wmiCharging, wmiDischarging) =
-            WmiHardwareInventoryService.QueryLiveWmiBatteryStatus();
+        if ((DateTime.UtcNow - _lastWmiBatteryUtc).TotalSeconds >= 5.0 || _lastWmiBatteryUtc == DateTime.MinValue)
+        {
+            _cachedWmiBattery = WmiHardwareInventoryService.QueryLiveWmiBatteryStatus();
+            _lastWmiBatteryUtc = DateTime.UtcNow;
+        }
+        var (wmiVolt, wmiRem, wmiChargeW, wmiDischargeW, wmiCharging, wmiDischarging) = _cachedWmiBattery;
 
         double? chargePct = lhmLevel ?? (winPower.HasValue && winPower.Value.BatteryLifePercent <= 100 ? winPower.Value.BatteryLifePercent : null);
         double? designCap = lhmDesignMwh ?? _wmiMeta.BatteryDesignCapacityMwh;
@@ -1955,17 +1983,23 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
     private sealed class UpdateVisitor : IVisitor
     {
         private readonly bool _includeStorage;
+        private readonly bool _includeSlowHardware;
         private readonly IReadOnlyList<string>? _skipHddModels;
 
-        public UpdateVisitor(bool includeStorage, IReadOnlyList<string>? skipHddModels = null)
+        public UpdateVisitor(bool includeStorage, bool includeSlowHardware = true, IReadOnlyList<string>? skipHddModels = null)
         {
             _includeStorage = includeStorage;
+            _includeSlowHardware = includeSlowHardware;
             _skipHddModels = skipHddModels;
         }
 
         public void VisitComputer(IComputer computer) => computer.Traverse(this);
         public void VisitHardware(IHardware hardware)
         {
+            // Throttle slow-changing Network & Memory LHM hardware enumerations (Win32 GlobalMemoryStatusEx provides instant 1Hz RAM usage)
+            if (!_includeSlowHardware && hardware.HardwareType is HardwareType.Network or HardwareType.Memory)
+                return;
+
             if (hardware.HardwareType == HardwareType.Storage)
             {
                 if (!_includeStorage)

@@ -42,8 +42,14 @@
             <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
                 <TabItem Header="{DynamicResource Loc.Ui.Tab.Overview}">
                     <StackPanel>
+                        <Border Style="{StaticResource SubTileCard}" Padding="11,9" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="PHYSICAL &amp; VIRTUAL MEMORY DISTRIBUTION" Style="{StaticResource KpiLabelText}" Margin="0,0,0,6"/>
+                                <controls:CompactBarChartControl Items="{Binding MemoryDistributionBars}" EmptyMessage="Memory allocation telemetry unavailable."/>
+                            </StackPanel>
+                        </Border>
                         <TextBlock Text="{DynamicResource Loc.Ram.TrendTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
-                        <controls:LiveChartControl Height="195" Series="{Binding RamSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%" Margin="0,0,0,12"/>
+                        <controls:LiveChartControl Height="185" Series="{Binding RamSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%" Margin="0,0,0,12"/>
                         <DataGrid ItemsSource="{Binding MemoryDetails}" MaxHeight="240">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Metric" Binding="{Binding Property}" Width="210">

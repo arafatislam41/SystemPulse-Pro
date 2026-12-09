@@ -64,8 +64,16 @@ public sealed class LiveTelemetryRingBuffer
     private readonly RingSeries<double?> _cpuTemp;
     private readonly RingSeries<double?> _gpuLoad;
     private readonly RingSeries<double?> _gpuTemp;
+    private readonly RingSeries<double?> _gpuVramPercent;
     private readonly RingSeries<double?> _ramUsage;
     private readonly RingSeries<double?> _powerWatts;
+    private readonly RingSeries<double?> _measuredPowerWatts;
+    private readonly RingSeries<double?> _estimatedPowerWatts;
+    private readonly RingSeries<double?> _cpuPowerWatts;
+    private readonly RingSeries<double?> _gpuPowerWatts;
+    private readonly RingSeries<double?> _batteryPowerWatts;
+    private readonly RingSeries<double?> _primaryFanRpm;
+    private readonly RingSeries<double?> _peakSystemTempC;
 
     public LiveTelemetryRingBuffer(int capacity = 90)
     {
@@ -74,8 +82,16 @@ public sealed class LiveTelemetryRingBuffer
         _cpuTemp = new RingSeries<double?>(capacity);
         _gpuLoad = new RingSeries<double?>(capacity);
         _gpuTemp = new RingSeries<double?>(capacity);
+        _gpuVramPercent = new RingSeries<double?>(capacity);
         _ramUsage = new RingSeries<double?>(capacity);
         _powerWatts = new RingSeries<double?>(capacity);
+        _measuredPowerWatts = new RingSeries<double?>(capacity);
+        _estimatedPowerWatts = new RingSeries<double?>(capacity);
+        _cpuPowerWatts = new RingSeries<double?>(capacity);
+        _gpuPowerWatts = new RingSeries<double?>(capacity);
+        _batteryPowerWatts = new RingSeries<double?>(capacity);
+        _primaryFanRpm = new RingSeries<double?>(capacity);
+        _peakSystemTempC = new RingSeries<double?>(capacity);
     }
 
     public void Push(HardwareSnapshot s)
@@ -86,8 +102,21 @@ public sealed class LiveTelemetryRingBuffer
         var primaryGpu = s.Gpus.Count > 0 ? s.Gpus[0] : null;
         _gpuLoad.Add(primaryGpu?.CoreLoadPercent);
         _gpuTemp.Add(primaryGpu?.TemperatureC);
+        _gpuVramPercent.Add(primaryGpu?.VramLoadPercent);
         _ramUsage.Add(s.Ram.TotalPhysicalGb > 0 ? s.Ram.UsagePercent : null);
         _powerWatts.Add(s.Power.WallPowerWatts ?? s.Power.EstimatedSystemWatts ?? s.Power.MeasuredComponentSumWatts);
+        _measuredPowerWatts.Add(s.Power.MeasuredComponentSumWatts);
+        _estimatedPowerWatts.Add(s.Power.EstimatedSystemWatts);
+        _cpuPowerWatts.Add(s.Power.CpuPackageWatts ?? s.Cpu.PackagePowerWatts);
+        _gpuPowerWatts.Add(s.Power.GpuTotalWatts ?? primaryGpu?.PowerWatts);
+        double? battWatts = s.Battery.HasBattery
+            ? (s.Battery.DischargeRateWatts is > 0 ? s.Battery.DischargeRateWatts : (s.Battery.ChargeRateWatts is > 0 ? s.Battery.ChargeRateWatts : null))
+            : null;
+        _batteryPowerWatts.Add(battWatts);
+        double? primaryFan = s.Motherboard.CpuFanRpm
+            ?? s.ThermalsAndFans.Fans.FirstOrDefault(f => f.Rpm.HasValue)?.Rpm;
+        _primaryFanRpm.Add(primaryFan);
+        _peakSystemTempC.Add(s.ThermalsAndFans.MaxSystemTemperatureC);
     }
 
     public IReadOnlyList<DateTime> Timestamps => _timestamps.Snapshot();
@@ -95,8 +124,16 @@ public sealed class LiveTelemetryRingBuffer
     public IReadOnlyList<double?> CpuTemp => _cpuTemp.Snapshot();
     public IReadOnlyList<double?> GpuLoad => _gpuLoad.Snapshot();
     public IReadOnlyList<double?> GpuTemp => _gpuTemp.Snapshot();
+    public IReadOnlyList<double?> GpuVramPercent => _gpuVramPercent.Snapshot();
     public IReadOnlyList<double?> RamUsage => _ramUsage.Snapshot();
     public IReadOnlyList<double?> PowerWatts => _powerWatts.Snapshot();
+    public IReadOnlyList<double?> MeasuredPowerWatts => _measuredPowerWatts.Snapshot();
+    public IReadOnlyList<double?> EstimatedPowerWatts => _estimatedPowerWatts.Snapshot();
+    public IReadOnlyList<double?> CpuPowerWatts => _cpuPowerWatts.Snapshot();
+    public IReadOnlyList<double?> GpuPowerWatts => _gpuPowerWatts.Snapshot();
+    public IReadOnlyList<double?> BatteryPowerWatts => _batteryPowerWatts.Snapshot();
+    public IReadOnlyList<double?> PrimaryFanRpm => _primaryFanRpm.Snapshot();
+    public IReadOnlyList<double?> PeakSystemTempC => _peakSystemTempC.Snapshot();
 }
 
 public sealed class TelemetryCoordinator : IDisposable
@@ -108,6 +145,7 @@ public sealed class TelemetryCoordinator : IDisposable
     private readonly AlertEvaluator _alertEvaluator;
     private readonly IThermalThrottlingDetector _throttlingDetector;
     private readonly IBottleneckAnalyzer _bottleneckAnalyzer;
+    private readonly ISafetySupervisor? _safetySupervisor;
 
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
@@ -139,7 +177,8 @@ public sealed class TelemetryCoordinator : IDisposable
         ISettingsService settingsService,
         AlertEvaluator alertEvaluator,
         IThermalThrottlingDetector throttlingDetector,
-        IBottleneckAnalyzer bottleneckAnalyzer)
+        IBottleneckAnalyzer bottleneckAnalyzer,
+        ISafetySupervisor? safetySupervisor = null)
     {
         _monitor = monitor;
         _inventoryService = inventoryService;
@@ -148,6 +187,7 @@ public sealed class TelemetryCoordinator : IDisposable
         _alertEvaluator = alertEvaluator;
         _throttlingDetector = throttlingDetector;
         _bottleneckAnalyzer = bottleneckAnalyzer;
+        _safetySupervisor = safetySupervisor;
     }
 
     public async Task StartAsync()
@@ -204,9 +244,23 @@ public sealed class TelemetryCoordinator : IDisposable
     {
         if (e.Mode == PowerModes.Suspend)
         {
-            _monitor.HandlePowerModeChanged(isSuspended: true);
+            HandlePowerModeChange(isSuspended: true);
         }
         else if (e.Mode == PowerModes.Resume)
+        {
+            HandlePowerModeChange(isSuspended: false);
+        }
+    }
+
+    public void HandlePowerModeChange(bool isSuspended)
+    {
+        if (isSuspended)
+        {
+            // Abort any active benchmark or stress test safely before Windows suspends
+            try { _safetySupervisor?.RequestEmergencyStop("System entering sleep/suspend mode."); } catch { }
+            _monitor.HandlePowerModeChanged(isSuspended: true);
+        }
+        else
         {
             _monitor.HandlePowerModeChanged(isSuspended: false);
             _ = RunSafeBackgroundRefreshAsync(includeSmart: false);

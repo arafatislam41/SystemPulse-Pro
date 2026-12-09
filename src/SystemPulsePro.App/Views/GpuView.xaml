@@ -76,10 +76,21 @@
         <Border Style="{StaticResource PulseCard}" Padding="14,10,14,14">
             <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
                 <TabItem Header="{DynamicResource Loc.Ui.Tab.Overview}">
-                    <StackPanel>
-                        <TextBlock Text="{DynamicResource Loc.Gpu.LiveUtilization}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
-                        <controls:LiveChartControl Height="200" Series="{Binding GpuHistorySeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%"/>
-                    </StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="GPU Load &amp; VRAM Usage" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                            <controls:LiveChartControl Height="200" Series="{Binding GpuHistorySeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%" EmptyMessage="Waiting for GPU utilization telemetry..."/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="GPU Core Temperature" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                            <controls:LiveChartControl Height="200" Series="{Binding GpuThermalSeries}" Timestamps="{Binding Timestamps}" YMin="{Binding ThermalYMin}" YMax="{Binding ThermalYMax}" UnitSuffix="{Binding ThermalUnitSuffix}" EmptyMessage="GPU thermal sensor unavailable."/>
+                        </StackPanel>
+                    </Grid>
                 </TabItem>
                 <TabItem Header="{DynamicResource Loc.Ui.Tab.Details}">
                     <DataGrid ItemsSource="{Binding TechnicalDetails}" MaxHeight="360">

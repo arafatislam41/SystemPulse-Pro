@@ -146,7 +146,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         AccessPanel.CurrentModuleKeyProvider = () => CurrentModule.ModuleKey;
         AccessPanel.NavigateToDiagnosticsAsync = () => NavigateByKeyAsync("diagnostics");
 
-        // Collapsible tree-style navigation preserving all 17 modules (0 duplicates, 0 removed)
+        // Section 4 Organizational Tree Navigation — Exact 27 distinct modules (0 duplicates, 0 removed)
         var overviewNode = new NavigationNode("dashboard", "Nav.Dashboard", "\uE80F", _localization, dashboardVm);
         NavigationTree.Add(overviewNode);
 
@@ -156,6 +156,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         hardwareCat.AddChild("ram", "Nav.Ram", "\uE964", ramVm, _localization);
         hardwareCat.AddChild("thermal", "Nav.Thermal", "\uE9CA", thermalVm, _localization);
         hardwareCat.AddChild("battery", "Nav.Battery", "\uE83F", batteryVm, _localization);
+        hardwareCat.AddChild("topology", "Nav.Topology", "\uE839", topologyVm, _localization);
         NavigationTree.Add(hardwareCat);
 
         var storageCat = new NavigationNode("storage", "Nav.Cat.Storage", "\uEDA2", _localization, isExpanded: true);
@@ -164,27 +165,28 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         storageCat.AddChild("benchmark", "Nav.Benchmark", "\uE9D9", benchmarkVm, _localization);
         NavigationTree.Add(storageCat);
 
-        // v1.2.0 Single Collapsible Performance & Diagnostics Suite Category (Benchmarks · Stability · Analysis)
-        var perfSuiteCat = new NavigationNode("perfsuite", "Nav.Cat.PerfSuite", "\uEC4A", _localization, isExpanded: false);
-        perfSuiteCat.AddChild("cpu-bench", "Nav.CpuBench", "\uE950", cpuBenchVm, _localization);
-        perfSuiteCat.AddChild("gpu-bench", "Nav.GpuBench", "\uE7F4", gpuBenchVm, _localization);
-        perfSuiteCat.AddChild("mem-bench", "Nav.MemBench", "\uE964", memBenchVm, _localization);
-        perfSuiteCat.AddChild("cpu-stress", "Nav.CpuStress", "\uE945", cpuStressVm, _localization);
-        perfSuiteCat.AddChild("gpu-stress", "Nav.GpuStress", "\uE7F4", gpuStressVm, _localization);
-        perfSuiteCat.AddChild("ram-test", "Nav.RamTest", "\uE964", ramTestVm, _localization);
-        perfSuiteCat.AddChild("vram-test", "Nav.VramTest", "\uE7F4", vramTestVm, _localization);
-        perfSuiteCat.AddChild("throttling", "Nav.Throttling", "\uE9CA", throttlingVm, _localization);
-        perfSuiteCat.AddChild("bottleneck", "Nav.Bottleneck", "\uE9D2", bottleneckVm, _localization);
-        perfSuiteCat.AddChild("topology", "Nav.Topology", "\uE839", topologyVm, _localization);
-        NavigationTree.Add(perfSuiteCat);
+        var performanceCat = new NavigationNode("performance", "Nav.Cat.Performance", "\uEC4A", _localization, isExpanded: false);
+        performanceCat.AddChild("cpu-bench", "Nav.CpuBench", "\uE950", cpuBenchVm, _localization);
+        performanceCat.AddChild("gpu-bench", "Nav.GpuBench", "\uE7F4", gpuBenchVm, _localization);
+        performanceCat.AddChild("mem-bench", "Nav.MemBench", "\uE964", memBenchVm, _localization);
+        performanceCat.AddChild("bottleneck", "Nav.Bottleneck", "\uE9D2", bottleneckVm, _localization);
+        NavigationTree.Add(performanceCat);
 
-        var systemCat = new NavigationNode("system", "Nav.Cat.System", "\uE770", _localization, isExpanded: false);
-        systemCat.AddChild("hwinfo", "Nav.HwInfo", "\uE770", hwInfoVm, _localization);
-        systemCat.AddChild("power", "Nav.Power", "\uE945", powerVm, _localization);
-        systemCat.AddChild("diagnostics", "Nav.Diagnostics", "\uE9D5", diagnosticsVm, _localization);
-        NavigationTree.Add(systemCat);
+        var diagnosticsCat = new NavigationNode("diagnostics-group", "Nav.Cat.Diagnostics", "\uE9D5", _localization, isExpanded: false);
+        diagnosticsCat.AddChild("cpu-stress", "Nav.CpuStress", "\uE945", cpuStressVm, _localization);
+        diagnosticsCat.AddChild("gpu-stress", "Nav.GpuStress", "\uE7F4", gpuStressVm, _localization);
+        diagnosticsCat.AddChild("ram-test", "Nav.RamTest", "\uE964", ramTestVm, _localization);
+        diagnosticsCat.AddChild("vram-test", "Nav.VramTest", "\uE7F4", vramTestVm, _localization);
+        diagnosticsCat.AddChild("throttling", "Nav.Throttling", "\uE9CA", throttlingVm, _localization);
+        diagnosticsCat.AddChild("diagnostics", "Nav.Diagnostics", "\uE9D5", diagnosticsVm, _localization);
+        NavigationTree.Add(diagnosticsCat);
 
-        var analyticsCat = new NavigationNode("analytics", "Nav.Cat.Analytics", "\uE9D2", _localization, isExpanded: false);
+        var systemPowerCat = new NavigationNode("system-power", "Nav.Cat.SystemPower", "\uE770", _localization, isExpanded: false);
+        systemPowerCat.AddChild("hwinfo", "Nav.HwInfo", "\uE770", hwInfoVm, _localization);
+        systemPowerCat.AddChild("power", "Nav.Power", "\uE945", powerVm, _localization);
+        NavigationTree.Add(systemPowerCat);
+
+        var analyticsCat = new NavigationNode("analytics", "Nav.Cat.HistoryAlertsReports", "\uE9D2", _localization, isExpanded: false);
         analyticsCat.AddChild("history", "Nav.History", "\uE9D2", historyVm, _localization);
         analyticsCat.AddChild("alerts", "Nav.Alerts", "\uE7BA", alertsVm, _localization);
         analyticsCat.AddChild("export", "Nav.Export", "\uEDE1", exportVm, _localization);
@@ -444,12 +446,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         LastUpdatedText = $"{_localization.Get("Header.StatsReset")} · {DateTime.Now:HH:mm:ss}";
     }
 
+    public bool IsWindowMinimized { get; set; }
+
+    public void OnWindowRestored()
+    {
+        IsWindowMinimized = false;
+        if (_disposed) return;
+        var latest = _coordinator.LatestSnapshot;
+        if (latest.TimestampUtc != default)
+        {
+            CurrentModule.ApplySnapshot(latest, _coordinator.LiveBuffer, _settingsService.Current);
+            UpdateLastUpdatedLabel(latest);
+        }
+    }
+
     private void OnSnapshotUpdated(object? sender, HardwareSnapshot snapshot)
     {
-        if (_disposed) return;
+        if (_disposed || IsWindowMinimized) return;
         CurrentModule.ApplySnapshot(snapshot, _coordinator.LiveBuffer, _settingsService.Current);
         UpdateLastUpdatedLabel(snapshot);
-        AccessPanel.RefreshFromCurrentState();
+        if (AccessPanel.IsOpen)
+            AccessPanel.RefreshFromCurrentState();
         PrivilegeStatusText = AccessPanel.HeaderStatusText;
     }
 

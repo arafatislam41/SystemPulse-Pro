@@ -342,8 +342,11 @@ internal static class GpuDirect3D11Engine
         using (ctx)
         {
             var metrics = new List<DiagnosticMetricItem>();
-            double avgFps = 0, onePctLowFps = 0, avgFrameMs = 0, p99FrameMs = 0;
+            double avgFps = 0, onePctLowFps = 0, avgFrameMs = 0, p50FrameMs = 0, p95FrameMs = 0, p99FrameMs = 0;
             double computeGflops = 0, vramBwGbSec = 0;
+
+            metrics.Add(new DiagnosticMetricItem("Dedicated Video Memory", $"{gpu.DedicatedVideoMemoryMb:N0}", "MiB", "Adapter Memory"));
+            metrics.Add(new DiagnosticMetricItem("Shared System Memory", $"{gpu.SharedSystemMemoryMb:N0}", "MiB", "Adapter Memory"));
 
             void Report(double pct, string stage, string msg, double? p1 = null, string? u1 = null, double? p2 = null, string? u2 = null) =>
                 WorkerIpc.EmitProgress(new DiagnosticProgressUpdate(
@@ -355,10 +358,12 @@ internal static class GpuDirect3D11Engine
                 {
                     ct.ThrowIfCancellationRequested();
                     Report(10, "Direct3D 11 Graphics Shader & Texture Render", $"Rendering procedural 3D shader & texture pipeline at {width}×{height} on {gpu.Name}...");
-                    (avgFps, onePctLowFps, avgFrameMs, p99FrameMs, int framesRendered) = RunDirect3DRenderStage(device, ctx, width, height, stageDurationSec, ct);
+                    (avgFps, onePctLowFps, avgFrameMs, p50FrameMs, p95FrameMs, p99FrameMs, int framesRendered) = RunDirect3DRenderStage(device, ctx, width, height, stageDurationSec, ct);
                     metrics.Add(new DiagnosticMetricItem($"Direct3D 11 Render Average FPS ({width}×{height})", $"{avgFps:F1}", "FPS", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("1% Low FPS", $"{onePctLowFps:F1}", "FPS", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("Average Frame Time", $"{avgFrameMs:F2}", "ms", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("Median (P50) Frame Time", $"{p50FrameMs:F2}", "ms", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("P95 Frame Time", $"{p95FrameMs:F2}", "ms", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("P99 Frame Time", $"{p99FrameMs:F2}", "ms", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("Shader Pixel Fill Rate", $"{(avgFps * width * height / 1_000_000.0):F1}", "MPixels/s", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("Frames Rendered", $"{framesRendered}", "frames", "Graphics Rendering"));
@@ -405,7 +410,7 @@ internal static class GpuDirect3D11Engine
                 DurationSeconds = Math.Round(swTotal.Elapsed.TotalSeconds, 2),
                 FinalState = DiagnosticRunState.Completed,
                 CompletionReason = "Completed cleanly on hardware GPU",
-                HardwareSummary = $"{gpu.Name} ({gpu.VendorName}, {gpu.DedicatedVideoMemoryMb:N0} MiB VRAM, {featureLevel})",
+                HardwareSummary = $"{gpu.Name} ({gpu.VendorName}, {gpu.DedicatedVideoMemoryMb:N0} MiB Dedicated / {gpu.SharedSystemMemoryMb:N0} MiB Shared, {featureLevel})",
                 ParametersSummary = $"Adapter={gpu.AdapterIndex}, Resolution={width}x{height}, StageDuration={stageDurationSec}s, D3D11={request.RunDirect3DRender}, Compute={request.RunDirectCompute}, VramBW={request.RunVramBandwidth}",
                 PrimaryScoreLabel = primaryLabel,
                 PrimaryScoreValue = Math.Round(primaryVal, 1),
@@ -416,7 +421,7 @@ internal static class GpuDirect3D11Engine
         }
     }
 
-    private static (double AvgFps, double OnePctLowFps, double AvgMs, double P99Ms, int Frames) RunDirect3DRenderStage(
+    private static (double AvgFps, double OnePctLowFps, double AvgMs, double P50Ms, double P95Ms, double P99Ms, int Frames) RunDirect3DRenderStage(
         ID3D11Device device, ID3D11DeviceContext ctx, int width, int height, int durationSec, CancellationToken ct)
     {
         var vsBytecode = CompileHlsl(RenderVertexShaderHlsl, "VSMain", "vs_5_0");
@@ -485,15 +490,19 @@ internal static class GpuDirect3D11Engine
         }
 
         if (frameTimesMs.Count == 0)
-            return (0, 0, 0, 0, 0);
+            return (0, 0, 0, 0, 0, 0, 0);
 
         frameTimesMs.Sort();
         double avgMs = frameTimesMs.Average();
+        int p50Idx = Math.Clamp((int)Math.Floor(frameTimesMs.Count * 0.50), 0, frameTimesMs.Count - 1);
+        int p95Idx = Math.Clamp((int)Math.Floor(frameTimesMs.Count * 0.95), 0, frameTimesMs.Count - 1);
         int p99Idx = Math.Clamp((int)Math.Floor(frameTimesMs.Count * 0.99), 0, frameTimesMs.Count - 1);
+        double p50Ms = frameTimesMs[p50Idx];
+        double p95Ms = frameTimesMs[p95Idx];
         double p99Ms = frameTimesMs[p99Idx];
         double avgFps = avgMs > 0 ? 1000.0 / avgMs : 0;
         double onePctLowFps = p99Ms > 0 ? 1000.0 / p99Ms : 0;
-        return (avgFps, onePctLowFps, avgMs, p99Ms, frameTimesMs.Count);
+        return (avgFps, onePctLowFps, avgMs, p50Ms, p95Ms, p99Ms, frameTimesMs.Count);
     }
 
     private static double RunDirectComputeFp32Stage(ID3D11Device device, ID3D11DeviceContext ctx, int durationSec, CancellationToken ct)

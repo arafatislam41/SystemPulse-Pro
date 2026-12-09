@@ -33,8 +33,8 @@ public sealed partial class CpuViewModel : ModuleViewModelBase
     private IReadOnlyList<NamedSensorStat> _allRawSensors = [];
 
     public override string ModuleKey => "cpu";
-    public override string Title => "CPU Monitoring";
-    public override string Subtitle => "Processor utilization, package thermals & power, silicon limits, per-core telemetry, and raw sensors";
+    public override string Title => "CPU";
+    public override string Subtitle => "Utilization, package thermals, power, per-core telemetry, and hardware sensors";
 
     [ObservableProperty] private string _cpuName = "Detecting...";
     [ObservableProperty] private string _vendorAndSpec = "N/A";
@@ -76,6 +76,9 @@ public sealed partial class CpuViewModel : ModuleViewModelBase
     [ObservableProperty] private string _copyFeedback = string.Empty;
     [ObservableProperty] private IReadOnlyList<ChartSeries> _loadHistorySeries = [];
     [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
+    [ObservableProperty] private IReadOnlyList<BarChartItem> _perCoreUtilizationBars = [];
+    [ObservableProperty] private IReadOnlyList<BarChartItem> _perCoreClockBars = [];
+    [ObservableProperty] private bool _hasPerCoreClocks;
 
     public ObservableCollection<KeyValueRow> SiliconDetails { get; } = [];
     public ObservableCollection<CpuCoreRow> Cores { get; } = [];
@@ -176,6 +179,9 @@ public sealed partial class CpuViewModel : ModuleViewModelBase
         ];
 
         var coreRows = new List<CpuCoreRow>(c.Cores.Count);
+        var coreLoadBars = new List<BarChartItem>(c.Cores.Count);
+        var coreClkBars = new List<BarChartItem>(c.Cores.Count);
+        double maxClockScale = Math.Max(4500.0, c.BoostClockMaxMhz ?? c.MaxClockMhz ?? 4500.0);
         foreach (var core in c.Cores)
         {
             coreRows.Add(new CpuCoreRow(
@@ -187,8 +193,32 @@ public sealed partial class CpuViewModel : ModuleViewModelBase
                 FormatTemp(core.TemperatureC),
                 FormatVal(core.RequestedVidV, "V", "F3"),
                 FormatVal(core.VoltageV, "V", "F3")));
+
+            if (core.LoadPercent.HasValue)
+            {
+                double ld = core.LoadPercent.Value;
+                Color barColor = ld >= 85 ? Color.FromRgb(239, 68, 68)
+                    : ld >= 60 ? Color.FromRgb(245, 158, 11)
+                    : Color.FromRgb(56, 189, 248);
+                coreLoadBars.Add(new BarChartItem(core.Name, ld, 100.0, $"{ld:F0}%", barColor));
+            }
+
+            double? clkVal = core.EffectiveClockMhz ?? core.ClockMhz;
+            if (clkVal.HasValue && clkVal.Value > 0)
+            {
+                string clkKind = core.EffectiveClockMhz.HasValue ? "eff" : "rep";
+                coreClkBars.Add(new BarChartItem(
+                    core.Name,
+                    clkVal.Value,
+                    Math.Max(maxClockScale, clkVal.Value),
+                    $"{clkVal.Value:F0} MHz ({clkKind})",
+                    Color.FromRgb(20, 184, 166)));
+            }
         }
         SyncCollection(Cores, coreRows);
+        PerCoreUtilizationBars = coreLoadBars;
+        PerCoreClockBars = coreClkBars;
+        HasPerCoreClocks = coreClkBars.Count > 0;
 
         _allRawSensors = c.AdvancedSensors;
         AdvancedSensorCount = _allRawSensors.Count;
@@ -254,11 +284,15 @@ public sealed record GpuDisplayCard(
 public sealed partial class GpuViewModel : ModuleViewModelBase
 {
     public override string ModuleKey => "gpu";
-    public override string Title => "GPU Monitoring";
-    public override string Subtitle => "Graphics load, core/hotspot thermals, board power, VRAM allocation, PCIe link, and fan telemetry";
+    public override string Title => "GPU";
+    public override string Subtitle => "Graphics load, core and hotspot thermals, VRAM allocation, board power, and PCIe link";
 
     [ObservableProperty] private bool _hasGpus;
     [ObservableProperty] private IReadOnlyList<ChartSeries> _gpuHistorySeries = [];
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _gpuThermalSeries = [];
+    [ObservableProperty] private double _thermalYMin = 20;
+    [ObservableProperty] private double _thermalYMax = 100;
+    [ObservableProperty] private string _thermalUnitSuffix = "°C";
     [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
 
     public ObservableCollection<GpuDisplayCard> Gpus { get; } = [];
@@ -334,7 +368,19 @@ public sealed partial class GpuViewModel : ModuleViewModelBase
         Timestamps = buffer.Timestamps;
         GpuHistorySeries =
         [
-            new ChartSeries("Primary GPU Load", Color.FromRgb(34, 197, 94), buffer.GpuLoad, "%")
+            new ChartSeries("GPU Core Load", Color.FromRgb(34, 197, 94), buffer.GpuLoad, "%"),
+            new ChartSeries("VRAM Usage", Color.FromRgb(56, 189, 248), buffer.GpuVramPercent, "%")
+        ];
+
+        var gpuTemps = settings.TemperatureUnit == TemperatureUnit.Fahrenheit
+            ? buffer.GpuTemp.Select(c => c.HasValue ? (c.Value * 9.0 / 5.0 + 32.0) : (double?)null).ToList()
+            : buffer.GpuTemp;
+        ThermalYMin = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? 68 : 20;
+        ThermalYMax = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? 212 : 100;
+        ThermalUnitSuffix = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? "°F" : "°C";
+        GpuThermalSeries =
+        [
+            new ChartSeries("GPU Core Temp", Color.FromRgb(239, 68, 68), gpuTemps, ThermalUnitSuffix)
         ];
     }
 }
@@ -344,8 +390,8 @@ public sealed record RamModuleRow(string Slot, string Capacity, string Type, str
 public sealed partial class RamViewModel : ModuleViewModelBase
 {
     public override string ModuleKey => "ram";
-    public override string Title => "RAM Monitoring";
-    public override string Subtitle => "Physical memory utilization (GiB), commit charge, pagefile footprint, and installed DIMM specifications";
+    public override string Title => "Memory";
+    public override string Subtitle => "Physical memory utilization (GiB), commit charge, pagefile, and installed DIMMs";
 
     [ObservableProperty] private double? _usagePercentNumeric;
     [ObservableProperty] private double _usageBarValue;
@@ -358,6 +404,7 @@ public sealed partial class RamViewModel : ModuleViewModelBase
     [ObservableProperty] private string _temperatureDisplay = "N/A";
     [ObservableProperty] private IReadOnlyList<ChartSeries> _ramSeries = [];
     [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
+    [ObservableProperty] private IReadOnlyList<BarChartItem> _memoryDistributionBars = [];
 
     public ObservableCollection<KeyValueRow> MemoryDetails { get; } = [];
     public ObservableCollection<RamModuleRow> Modules { get; } = [];
@@ -397,6 +444,42 @@ public sealed partial class RamViewModel : ModuleViewModelBase
         [
             new ChartSeries("RAM Usage", Color.FromRgb(129, 140, 248), buffer.RamUsage, "%")
         ];
+
+        var distBars = new List<BarChartItem>();
+        if (r.TotalPhysicalGb > 0)
+        {
+            distBars.Add(new BarChartItem(
+                "Used Physical",
+                r.UsedPhysicalGb,
+                r.TotalPhysicalGb,
+                $"{r.UsedPhysicalGb:F2} / {r.TotalPhysicalGb:F2} GiB",
+                Color.FromRgb(129, 140, 248)));
+            distBars.Add(new BarChartItem(
+                "Available Physical",
+                r.AvailablePhysicalGb,
+                r.TotalPhysicalGb,
+                $"{r.AvailablePhysicalGb:F2} GiB",
+                Color.FromRgb(34, 197, 94)));
+        }
+        if (r.CommitUsedGb.HasValue && r.CommitTotalGb is > 0)
+        {
+            distBars.Add(new BarChartItem(
+                "Commit Charge",
+                r.CommitUsedGb.Value,
+                r.CommitTotalGb.Value,
+                $"{r.CommitUsedGb:F2} / {r.CommitTotalGb:F2} GiB",
+                Color.FromRgb(56, 189, 248)));
+        }
+        if (r.PageFileUsedGb.HasValue && r.PageFileTotalGb is > 0)
+        {
+            distBars.Add(new BarChartItem(
+                "Pagefile Used",
+                r.PageFileUsedGb.Value,
+                r.PageFileTotalGb.Value,
+                $"{r.PageFileUsedGb:F2} / {r.PageFileTotalGb:F2} GiB",
+                Color.FromRgb(245, 158, 11)));
+        }
+        MemoryDistributionBars = distBars;
 
         var moduleRows = new List<RamModuleRow>(r.Modules.Count);
         foreach (var m in r.Modules)

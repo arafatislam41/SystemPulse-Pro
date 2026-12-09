@@ -165,88 +165,134 @@ internal static unsafe class MemoryBenchmarkEngine
 
     private static double MeasureSequentialReadGbPerSec(byte* buf, long bytes, int threads, CancellationToken ct, int targetMs = 900)
     {
-        long chunk = (bytes / threads) & ~255L;
-        if (chunk < 256) { threads = 1; chunk = bytes & ~255L; }
-
-        double bestGbSec = 0;
-        var swTotal = Stopwatch.StartNew();
-        int passes = 0;
-
-        while ((passes < 3 || swTotal.ElapsedMilliseconds < targetMs) && passes < 40 && !ct.IsCancellationRequested)
-        {
-            long sink = 0;
-            var sw = Stopwatch.StartNew();
-            Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
-            {
-                long start = t * chunk;
-                long len = (t == threads - 1) ? (bytes - start) & ~255L : chunk;
-                ulong acc = ReadStreamSimd(buf + start, len);
-                Interlocked.Add(ref sink, (long)acc);
-            });
-            sw.Stop();
-            if (sink == long.MinValue) Console.Error.Write(sink);
-            double gbSec = (bytes / 1e9) / Math.Max(1e-6, sw.Elapsed.TotalSeconds);
-            if (gbSec > bestGbSec) bestGbSec = gbSec;
-            passes++;
-        }
-
-        return bestGbSec;
+        return MeasureSynchronizedBandwidth(
+            bytes,
+            threads,
+            bytesPerPass: bytes,
+            targetMs,
+            ct,
+            (start, len, passIdx) => ReadStreamSimd(buf + start, len));
     }
 
     private static double MeasureSequentialWriteGbPerSec(byte* buf, long bytes, int threads, CancellationToken ct, int targetMs = 900)
     {
-        long chunk = (bytes / threads) & ~255L;
-        if (chunk < 256) { threads = 1; chunk = bytes & ~255L; }
-
-        double bestGbSec = 0;
-        var swTotal = Stopwatch.StartNew();
-        int passes = 0;
-
-        while ((passes < 3 || swTotal.ElapsedMilliseconds < targetMs) && passes < 40 && !ct.IsCancellationRequested)
-        {
-            ulong fillVal = 0xA5A5A5A55A5A5A5AUL ^ (ulong)passes;
-            var sw = Stopwatch.StartNew();
-            Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
+        return MeasureSynchronizedBandwidth(
+            bytes,
+            threads,
+            bytesPerPass: bytes,
+            targetMs,
+            ct,
+            (start, len, passIdx) =>
             {
-                long start = t * chunk;
-                long len = (t == threads - 1) ? (bytes - start) & ~255L : chunk;
-                WriteStreamSimd(buf + start, len, fillVal);
+                WriteStreamSimd(buf + start, len, 0xA5A5A5A55A5A5A5AUL ^ (ulong)passIdx);
+                return 0UL;
             });
-            sw.Stop();
-            double gbSec = (bytes / 1e9) / Math.Max(1e-6, sw.Elapsed.TotalSeconds);
-            if (gbSec > bestGbSec) bestGbSec = gbSec;
-            passes++;
-        }
-
-        return bestGbSec;
     }
 
     private static double MeasureMemoryCopyGbPerSec(byte* src, byte* dst, long bytes, int threads, CancellationToken ct, int targetMs = 900)
     {
-        long chunk = (bytes / threads) & ~255L;
-        if (chunk < 256) { threads = 1; chunk = bytes & ~255L; }
-
-        double bestGbSec = 0;
-        var swTotal = Stopwatch.StartNew();
-        int passes = 0;
-
-        while ((passes < 3 || swTotal.ElapsedMilliseconds < targetMs) && passes < 40 && !ct.IsCancellationRequested)
-        {
-            var sw = Stopwatch.StartNew();
-            Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
+        // Total memory traffic = Read(bytes) + Write(bytes) = 2 * bytes (standard STREAM Copy definition)
+        return MeasureSynchronizedBandwidth(
+            bytes,
+            threads,
+            bytesPerPass: 2L * bytes,
+            targetMs,
+            ct,
+            (start, len, passIdx) =>
             {
-                long start = t * chunk;
-                long len = (t == threads - 1) ? (bytes - start) & ~255L : chunk;
                 CopyStreamSimd(src + start, dst + start, len);
+                return 0UL;
             });
-            sw.Stop();
-            // Total memory traffic = Read(bytes) + Write(bytes) = 2 * bytes (standard STREAM Copy definition)
-            double gbSec = ((2.0 * bytes) / 1e9) / Math.Max(1e-6, sw.Elapsed.TotalSeconds);
-            if (gbSec > bestGbSec) bestGbSec = gbSec;
-            passes++;
+    }
+
+    /// <summary>
+    /// Executes barrier-synchronized, persistent-thread memory passes (eliminating per-pass
+    /// ThreadPool scheduling jitter) across 5 timed windows after warmup, returning the median GB/s
+    /// for tight run-to-run repeatability.
+    /// </summary>
+    private static double MeasureSynchronizedBandwidth(
+        long totalBytes,
+        int threads,
+        long bytesPerPass,
+        int targetMs,
+        CancellationToken ct,
+        Func<long, long, int, ulong> kernel)
+    {
+        long chunk = (totalBytes / threads) & ~255L;
+        if (chunk < 256)
+        {
+            threads = 1;
+            chunk = totalBytes & ~255L;
         }
 
-        return bestGbSec;
+        const int sampleWindows = 5;
+        int windowTargetMs = Math.Max(80, targetMs / sampleWindows);
+        var samplesGbSec = new double[sampleWindows];
+        int validSamples = 0;
+        long sink = 0;
+
+        using var barrier = new Barrier(threads);
+        var sw = new Stopwatch();
+        int passesInWindow = 0;
+        int stopWindow = 0;
+
+        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
+        {
+            long start = t * chunk;
+            long len = (t == threads - 1) ? (totalBytes - start) & ~255L : chunk;
+            ulong localSink = 0;
+
+            // 2 synchronized warmup passes to stabilize JIT, TLB, boost clocks & OS core placement
+            for (int w = 0; w < 2 && !ct.IsCancellationRequested; w++)
+                localSink ^= kernel(start, len, w);
+            barrier.SignalAndWait(ct);
+
+            for (int win = 0; win < sampleWindows && !ct.IsCancellationRequested; win++)
+            {
+                if (t == 0)
+                {
+                    Volatile.Write(ref passesInWindow, 0);
+                    Volatile.Write(ref stopWindow, 0);
+                    sw.Restart();
+                }
+                barrier.SignalAndWait(ct);
+
+                int localPass = 0;
+                while (Volatile.Read(ref stopWindow) == 0 && !ct.IsCancellationRequested)
+                {
+                    localSink ^= kernel(start, len, win * 1000 + localPass);
+                    localPass++;
+                    barrier.SignalAndWait(ct);
+                    if (t == 0)
+                    {
+                        Volatile.Write(ref passesInWindow, localPass);
+                        if (sw.ElapsedMilliseconds >= windowTargetMs || localPass >= 512)
+                            Volatile.Write(ref stopWindow, 1);
+                    }
+                    barrier.SignalAndWait(ct);
+                }
+
+                if (t == 0)
+                {
+                    sw.Stop();
+                    int donePasses = Volatile.Read(ref passesInWindow);
+                    if (donePasses > 0 && sw.Elapsed.TotalSeconds > 1e-6)
+                    {
+                        double totalTransferred = (double)bytesPerPass * donePasses;
+                        samplesGbSec[validSamples++] = (totalTransferred / 1e9) / sw.Elapsed.TotalSeconds;
+                    }
+                }
+                barrier.SignalAndWait(ct);
+            }
+
+            Interlocked.Add(ref sink, (long)localSink);
+        });
+
+        if (sink == long.MinValue) Console.Error.Write(sink);
+        if (validSamples == 0) return 0;
+
+        Array.Sort(samplesGbSec, 0, validSamples);
+        return samplesGbSec[validSamples / 2];
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

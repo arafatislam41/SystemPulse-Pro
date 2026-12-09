@@ -1,8 +1,11 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Windows;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
+using SystemPulsePro.App.Controls;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
@@ -24,7 +27,9 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
     protected readonly TelemetryCoordinator Coordinator;
 
     private CancellationTokenSource? _runCts;
+    private Stopwatch? _runStopwatch;
     private bool _historyLoaded;
+    private readonly List<ChartEventMarker> _sessionEventMarkers = [];
 
     protected abstract DiagnosticToolKind ToolKind { get; }
     protected abstract string DefaultEngineDescription { get; }
@@ -46,6 +51,16 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
     [ObservableProperty] private string _liveGpuTempDisplay = "N/A";
     [ObservableProperty] private string _liveLoadDisplay = "N/A";
     [ObservableProperty] private string _livePowerDisplay = "N/A";
+    [ObservableProperty] private string _elapsedTimeDisplay = "00:00";
+    [ObservableProperty] private long _errorsDetectedCount;
+    [ObservableProperty] private string _errorsDetectedDisplay = "0 errors";
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _liveWorkloadSeries = [];
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _liveThermalSeries = [];
+    [ObservableProperty] private IReadOnlyList<DateTime> _liveChartTimestamps = [];
+    [ObservableProperty] private IReadOnlyList<ChartEventMarker> _liveEventMarkers = [];
+    [ObservableProperty] private double _thermalYMin = 20;
+    [ObservableProperty] private double _thermalYMax = 105;
+    [ObservableProperty] private string _thermalUnitSuffix = "°C";
     [ObservableProperty] private string _lastRunHardwareSummary = "—";
     [ObservableProperty] private string _lastRunParametersSummary = "—";
     [ObservableProperty] private string _lastRunNotes = string.Empty;
@@ -124,6 +139,50 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
         LivePowerDisplay = FormatVal(pwr, " W", "F1");
         LiveTelemetrySummary = $"CPU {FormatVal(snapshot.Cpu.TotalLoadPercent, "%", "F0")} ({LiveCpuTempDisplay}) · GPU {FormatVal(gpu?.CoreLoadPercent, "%", "F0")} ({LiveGpuTempDisplay}) · RAM {snapshot.Ram.UsagePercent:F0}%";
 
+        if (IsRunning && _runStopwatch is not null)
+        {
+            var el = _runStopwatch.Elapsed;
+            ElapsedTimeDisplay = $"{(int)el.TotalMinutes:D2}:{el.Seconds:D2}";
+        }
+
+        // Update live workload & thermal rolling charts with real telemetry + throttling/error markers
+        LiveChartTimestamps = buffer.Timestamps;
+        LiveWorkloadSeries =
+        [
+            new ChartSeries("CPU Load", Color.FromRgb(56, 189, 248), buffer.CpuLoad, "%"),
+            new ChartSeries("GPU Load", Color.FromRgb(34, 197, 94), buffer.GpuLoad, "%")
+        ];
+
+        bool isF = settings.TemperatureUnit == TemperatureUnit.Fahrenheit;
+        ThermalYMin = isF ? 68 : 20;
+        ThermalYMax = isF ? 221 : 105;
+        ThermalUnitSuffix = isF ? "°F" : "°C";
+        IReadOnlyList<double?> Conv(IReadOnlyList<double?> src) =>
+            isF ? src.Select(c => c.HasValue ? (c.Value * 9.0 / 5.0 + 32.0) : (double?)null).ToList() : src;
+
+        var thermals = new List<ChartSeries>();
+        if (buffer.CpuTemp.Any(v => v.HasValue))
+            thermals.Add(new ChartSeries("CPU Temp", Color.FromRgb(245, 158, 11), Conv(buffer.CpuTemp), ThermalUnitSuffix));
+        if (buffer.GpuTemp.Any(v => v.HasValue))
+            thermals.Add(new ChartSeries("GPU Temp", Color.FromRgb(239, 68, 68), Conv(buffer.GpuTemp), ThermalUnitSuffix));
+        LiveThermalSeries = thermals;
+
+        // Detect live throttling events and plot markers on the live timeline
+        if (buffer.Timestamps.Count > 0)
+        {
+            var throttle = Coordinator.LatestThrottling;
+            int idx = buffer.Timestamps.Count - 1;
+            if (throttle is { AnyThrottlingActive: true })
+            {
+                if (_sessionEventMarkers.Count == 0 || _sessionEventMarkers[^1].SampleIndex != idx)
+                {
+                    _sessionEventMarkers.Add(new ChartEventMarker(idx, Color.FromRgb(245, 158, 11), "Throttle"));
+                    if (_sessionEventMarkers.Count > 12) _sessionEventMarkers.RemoveAt(0);
+                    LiveEventMarkers = _sessionEventMarkers.ToArray();
+                }
+            }
+        }
+
         if (!IsRunning)
             RefreshPreCheckBanner();
     }
@@ -171,6 +230,12 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
         IsRunning = true;
         RunState = DiagnosticRunState.Running;
         ProgressPercent = 0;
+        ElapsedTimeDisplay = "00:00";
+        ErrorsDetectedCount = 0;
+        ErrorsDetectedDisplay = "0 errors";
+        _sessionEventMarkers.Clear();
+        LiveEventMarkers = [];
+        _runStopwatch = Stopwatch.StartNew();
         CurrentStage = "Initializing isolated worker...";
         StatusBannerText = $"Running {Title} under Unified Safety Supervisor...";
         ErrorSamples.Clear();
@@ -183,6 +248,19 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
             ProgressPercent = Math.Clamp(p.PercentComplete, 0, 100);
             CurrentStage = p.Stage;
             StatusBannerText = p.StatusMessage;
+            if (_runStopwatch is not null)
+            {
+                var el = _runStopwatch.Elapsed;
+                ElapsedTimeDisplay = $"{(int)el.TotalMinutes:D2}:{el.Seconds:D2}";
+            }
+            if (p.ErrorsDetected > ErrorsDetectedCount)
+            {
+                ErrorsDetectedCount = p.ErrorsDetected;
+                ErrorsDetectedDisplay = $"{p.ErrorsDetected:N0} error(s)";
+                int markerIdx = Math.Max(0, LiveChartTimestamps.Count - 1);
+                _sessionEventMarkers.Add(new ChartEventMarker(markerIdx, Color.FromRgb(239, 68, 68), $"Err:{p.ErrorsDetected}"));
+                LiveEventMarkers = _sessionEventMarkers.ToArray();
+            }
             if (p.LivePrimaryValue.HasValue)
                 PrimaryResultValue = $"{p.LivePrimaryValue.Value:F1} {p.LivePrimaryUnit}".Trim();
         });
@@ -219,6 +297,12 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
         }
         finally
         {
+            _runStopwatch?.Stop();
+            if (_runStopwatch is not null)
+            {
+                var el = _runStopwatch.Elapsed;
+                ElapsedTimeDisplay = $"{(int)el.TotalMinutes:D2}:{el.Seconds:D2}";
+            }
             IsRunning = false;
             RefreshPreCheckBanner();
         }
@@ -333,6 +417,10 @@ public abstract partial class DiagnosticSuiteViewModelBase : ModuleViewModelBase
     {
         PrimaryResultLabel = string.IsNullOrWhiteSpace(run.PrimaryScoreLabel) ? "Primary Result" : run.PrimaryScoreLabel;
         PrimaryResultValue = run.PrimaryScoreDisplay;
+        ErrorsDetectedCount = run.ErrorsDetected;
+        ErrorsDetectedDisplay = $"{run.ErrorsDetected:N0} error(s)";
+        var runSpan = TimeSpan.FromSeconds(Math.Max(0, run.DurationSeconds));
+        ElapsedTimeDisplay = $"{(int)runSpan.TotalMinutes:D2}:{runSpan.Seconds:D2}";
         EngineDisplay = $"{run.EngineName} (v{run.EngineVersion})";
         UpstreamAttributionDisplay = string.IsNullOrWhiteSpace(run.UpstreamAttribution) ? DefaultUpstreamAttribution : run.UpstreamAttribution;
         LastRunHardwareSummary = string.IsNullOrWhiteSpace(run.HardwareSummary) ? "—" : run.HardwareSummary;

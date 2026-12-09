@@ -761,7 +761,7 @@ public static class SmartCtlJsonParser
             return (worst, string.Join("; ", issues));
 
         if (smartPassed == true || tempC.HasValue || wearUsed.HasValue || reallocated.HasValue)
-            return (HealthState.Healthy, "SMART healthy — no anomalies detected");
+            return (HealthState.Healthy, "SMART: Passed");
 
         return (HealthState.Unknown, "Limited SMART telemetry available");
     }

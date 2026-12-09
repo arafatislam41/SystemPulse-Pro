@@ -107,32 +107,54 @@
                     </StackPanel>
                 </TabItem>
 
-                <!-- TAB 1 (Level 2): Per-Core Telemetry -->
+                <!-- TAB 1 (Level 2): Per-Core Telemetry + Compact Utilization / Effective Clock Bar Charts -->
                 <TabItem Header="{DynamicResource Loc.Ui.Tab.PerCore}">
-                    <DataGrid ItemsSource="{Binding Cores}" MaxHeight="420">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Core" Binding="{Binding Name}" Width="92"/>
-                            <DataGridTemplateColumn Header="Load" Width="1.2*">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Grid VerticalAlignment="Center">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="52"/>
-                                            </Grid.ColumnDefinitions>
-                                            <ProgressBar Value="{Binding LoadNumeric, Mode=OneWay}" Minimum="0" Maximum="100" Margin="0,0,8,0"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding LoadDisplay}" Style="{StaticResource MonoDataText}" FontSize="11.5" HorizontalAlignment="Right"/>
-                                        </Grid>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Reported Clk" Binding="{Binding ClockDisplay}" Width="100"/>
-                            <DataGridTextColumn Header="Effective Clk" Binding="{Binding EffectiveClockDisplay}" Width="100"/>
-                            <DataGridTextColumn Header="Temp" Binding="{Binding TempDisplay}" Width="82"/>
-                            <DataGridTextColumn Header="Req. VID" Binding="{Binding RequestedVidDisplay}" Width="86"/>
-                            <DataGridTextColumn Header="Actual V" Binding="{Binding ActualVoltageDisplay}" Width="86"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
+                    <StackPanel>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Style="{StaticResource SubTileCard}" Padding="11,9">
+                                <StackPanel>
+                                    <TextBlock Text="PER-CORE UTILIZATION" Style="{StaticResource KpiLabelText}" Margin="0,0,0,6"/>
+                                    <controls:CompactBarChartControl Items="{Binding PerCoreUtilizationBars}" MaxHeight="220" EmptyMessage="No per-core load telemetry."/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource SubTileCard}" Padding="11,9">
+                                <StackPanel>
+                                    <TextBlock Text="PER-CORE EFFECTIVE / REPORTED CLOCKS" Style="{StaticResource KpiLabelText}" Margin="0,0,0,6"/>
+                                    <controls:CompactBarChartControl Items="{Binding PerCoreClockBars}" MaxHeight="220" EmptyMessage="Per-core clocks require Advanced Mode."/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <DataGrid ItemsSource="{Binding Cores}" MaxHeight="360">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Core" Binding="{Binding Name}" Width="92"/>
+                                <DataGridTemplateColumn Header="Load" Width="1.2*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Grid VerticalAlignment="Center">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="52"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ProgressBar Value="{Binding LoadNumeric, Mode=OneWay}" Minimum="0" Maximum="100" Margin="0,0,8,0"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding LoadDisplay}" Style="{StaticResource MonoDataText}" FontSize="11.5" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="Reported Clk" Binding="{Binding ClockDisplay}" Width="100"/>
+                                <DataGridTextColumn Header="Effective Clk" Binding="{Binding EffectiveClockDisplay}" Width="100"/>
+                                <DataGridTextColumn Header="Temp" Binding="{Binding TempDisplay}" Width="82"/>
+                                <DataGridTextColumn Header="Req. VID" Binding="{Binding RequestedVidDisplay}" Width="86"/>
+                                <DataGridTextColumn Header="Actual V" Binding="{Binding ActualVoltageDisplay}" Width="86"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
                 </TabItem>
 
                 <!-- TAB 2 (Level 3): Searchable, Sortable & Copyable Technical Raw Sensor Table -->

@@ -10,7 +10,7 @@ namespace SystemPulsePro.Worker.Engines;
 /// Non-destructive multi-threaded user-mode System RAM Integrity Tester (MIT).
 /// Implements Walking Ones, Walking Zeros, Alternating (0xAA/0x55), Address-Dependent,
 /// Deterministic Seeded Random, and Moving Inversions over pinned 64-byte-aligned unmanaged memory
-/// strictly bounded below OS-reserved physical memory headroom to avoid OS paging.
+/// bounded below OS-reserved physical memory headroom to reduce OS paging risk.
 /// Clean-room MIT implementation (memtester &amp; memtest86plus excluded due to GPLv2).
 /// </summary>
 internal static unsafe class RamTesterEngine
@@ -132,7 +132,7 @@ internal static unsafe class RamTesterEngine
             ErrorsDetected = finalErrors,
             ErrorSamples = errorSamples.Take(20).ToList(),
             Metrics = metrics,
-            Notes = "User-mode RAM testing verifies allocated free physical pages safely while Windows remains active (reserving >= 25% / >= 2 GiB for OS to prevent disk paging). Unlike bootable pre-OS tests (e.g., Memtest86+), user-mode testing cannot inspect kernel-reserved memory pages."
+            Notes = "Windows user-mode RAM test: reserves >= 25% / >= 2 GiB physical RAM headroom to reduce OS paging risk, cannot verify kernel or OS-reserved memory pages, and cannot guarantee zero paging or zero hardware risk. Use a bootable pre-OS tool for full physical RAM coverage."
         };
     }
 

@@ -17,6 +17,16 @@ public partial class MainWindow : Window
         DataContextChanged += OnDataContextChanged;
         SizeChanged += (_, _) => UpdateResponsiveAccessPanelLayout();
         Loaded += (_, _) => UpdateResponsiveAccessPanelLayout();
+        StateChanged += (_, _) =>
+        {
+            if (DataContext is MainWindowViewModel vm)
+            {
+                if (WindowState == WindowState.Minimized)
+                    vm.IsWindowMinimized = true;
+                else
+                    vm.OnWindowRestored();
+            }
+        };
     }
 
     public void UpdateResponsiveAccessPanelLayout()
@@ -27,8 +37,8 @@ public partial class MainWindow : Window
         if (SidebarColumn is not null)
         {
             SidebarColumn.Width = ActualWidth > 0 && ActualWidth < 1040
-                ? new GridLength(206)
-                : new GridLength(236);
+                ? new GridLength(216)
+                : new GridLength(256);
         }
 
         // Dock side-by-side on wide displays (>= 1480 DIPs);

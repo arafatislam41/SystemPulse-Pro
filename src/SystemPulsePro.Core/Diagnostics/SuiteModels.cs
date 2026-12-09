@@ -262,6 +262,7 @@ public sealed record GpuAdapterDescriptor
     public bool SupportsVulkan { get; init; }
 
     public long DedicatedVideoMemoryMb => DedicatedVideoMemoryBytes / (1024 * 1024);
+    public long SharedSystemMemoryMb => SharedSystemMemoryBytes / (1024 * 1024);
     public string DisplayLabel => $"{Name} ({DedicatedVideoMemoryMb:N0} MiB VRAM · {(IsIntegrated ? "Integrated" : "Dedicated")})";
     public override string ToString() => DisplayLabel;
 }

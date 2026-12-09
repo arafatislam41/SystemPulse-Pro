@@ -206,20 +206,27 @@
 
             <Border Grid.Column="0" Style="{StaticResource PulseCard}" Padding="14,12">
                 <StackPanel>
-                    <TextBlock Text="{DynamicResource Loc.Dashboard.LiveUtilization}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                    <Grid Margin="0,0,0,8">
+                        <TextBlock Text="{DynamicResource Loc.Dashboard.LiveUtilization}" Style="{StaticResource SectionTitleText}" VerticalAlignment="Center"/>
+                        <ComboBox ItemsSource="{Binding LiveWindowOptions}" SelectedItem="{Binding SelectedLiveWindowOption}"
+                                  HorizontalAlignment="Right" Width="106" FontSize="11" Padding="7,3"
+                                  ToolTip="Adjust visible live telemetry sample window"/>
+                    </Grid>
                     <controls:LiveChartControl Height="188"
                                                Series="{Binding UtilizationSeries}"
                                                Timestamps="{Binding ChartTimestamps}"
+                                               MaxVisibleSamples="{Binding LiveChartMaxVisibleSamples}"
                                                YMin="0" YMax="100" UnitSuffix="%"/>
                 </StackPanel>
             </Border>
 
             <Border Grid.Column="2" Style="{StaticResource PulseCard}" Padding="14,12">
                 <StackPanel>
-                    <TextBlock Text="{DynamicResource Loc.Dashboard.LiveThermals}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                    <TextBlock Text="{DynamicResource Loc.Dashboard.LiveThermals}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
                     <controls:LiveChartControl Height="188"
                                                Series="{Binding ThermalSeries}"
                                                Timestamps="{Binding ChartTimestamps}"
+                                               MaxVisibleSamples="{Binding LiveChartMaxVisibleSamples}"
                                                YMin="{Binding ThermalYMin}"
                                                YMax="{Binding ThermalYMax}"
                                                UnitSuffix="{Binding ThermalUnitSuffix}"

@@ -356,9 +356,8 @@ internal static class CpuBenchmarkEngine
         long totalDecompBytes = 0;
         long compTicks = 0;
         long decompTicks = 0;
-        var swWall = Stopwatch.StartNew();
 
-        // Pre-compress once to validate round-trip
+        // Pre-compress once to validate round-trip before timed measurement begins
         byte[] referenceCompressed;
         using (var ms = new MemoryStream())
         {
@@ -367,10 +366,22 @@ internal static class CpuBenchmarkEngine
             referenceCompressed = ms.ToArray();
         }
 
-        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, _ =>
+        using var barrier = new Barrier(threads);
+        var swWall = new Stopwatch();
+
+        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, tid =>
         {
             var compOut = new MemoryStream(corpus.Length);
             var decompBuf = new byte[corpus.Length];
+
+            // Warmup native Brotli encoder before synchronized timed measurement
+            using (var brWarm = new BrotliStream(compOut, CompressionLevel.Fastest, leaveOpen: true))
+                brWarm.Write(corpus, 0, Math.Min(65536, corpus.Length));
+            compOut.SetLength(0);
+
+            barrier.SignalAndWait(ct);
+            if (tid == 0) swWall.Start();
+            barrier.SignalAndWait(ct);
 
             while (swWall.ElapsedMilliseconds < durationMs && !ct.IsCancellationRequested)
             {
@@ -414,18 +425,27 @@ internal static class CpuBenchmarkEngine
         long aesBytes = 0;
         long shaTicks = 0;
         long aesTicks = 0;
-        var swWall = Stopwatch.StartNew();
+        using var barrier = new Barrier(threads);
+        var swWall = new Stopwatch();
 
         byte[] key = SHA256.HashData("SystemPulsePro-v1.2.0-AES-Benchmark"u8);
         byte[] nonce = new byte[12];
         nonce[0] = 0x42;
 
-        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, _ =>
+        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, tid =>
         {
             var hashOut = new byte[32];
             var cipher = new byte[corpus.Length];
             var tag = new byte[16];
             using var aes = new AesGcm(key, 16);
+
+            // Warmup SHA-256 & AES-GCM hardware pipelines before timed window
+            SHA256.HashData(corpus.AsSpan(0, Math.Min(65536, corpus.Length)), hashOut);
+            aes.Encrypt(nonce, corpus.AsSpan(0, Math.Min(65536, corpus.Length)), cipher.AsSpan(0, Math.Min(65536, corpus.Length)), tag);
+
+            barrier.SignalAndWait(ct);
+            if (tid == 0) swWall.Start();
+            barrier.SignalAndWait(ct);
 
             while (swWall.ElapsedMilliseconds < durationMs && !ct.IsCancellationRequested)
             {
