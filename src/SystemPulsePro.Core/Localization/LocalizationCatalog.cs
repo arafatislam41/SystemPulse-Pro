@@ -554,6 +554,15 @@ public static class LocalizationCatalog
         ["Update.CancelBtn"] = "Cancel",
         ["Update.InstallBtn"] = "Install Update",
         ["Update.NetworkDisclosure"] = "Network disclosure: Update checks connect via HTTPS only to public GitHub Releases (github.com/arafatislam41/SystemPulse-Pro). No GitHub account, token, or hardware telemetry is sent. Kernel drivers are never installed silently.",
+
+        // Phase 4 Accessibility & Suite Shell Localization (AUD-020)
+        ["Suite.SafetySupervised"] = "Supervised by Safety Supervisor",
+        ["Suite.PowerPrefix"] = "Power: ",
+        ["Suite.DetectedErrorsHeader"] = "Detected Calculation / Integrity Errors",
+        ["Suite.Btn.StartTooltip"] = "Start this diagnostic workload under Safety Supervisor protection",
+        ["Suite.Btn.StopTooltip"] = "Immediately stop the active workload and terminate its worker process",
+        ["A11y.MainNavigation"] = "Main Module Navigation",
+        ["A11y.PrimaryContent"] = "Active Module Workspace",
         ["Update.Status.Idle"] = "Ready to check for updates.",
         ["Update.Status.Checking"] = "Checking GitHub Releases for updates...",
         ["Update.Status.UpToDate"] = "Up to date",
@@ -1054,6 +1063,15 @@ public static class LocalizationCatalog
         ["Update.CancelBtn"] = "বাতিল",
         ["Update.InstallBtn"] = "আপডেট ইনস্টল করুন",
         ["Update.NetworkDisclosure"] = "নেটওয়ার্ক তথ্য: আপডেট যাচাই কেবল HTTPS-এর মাধ্যমে অফিসিয়াল GitHub Releases (github.com/arafatislam41/SystemPulse-Pro)-এ সংযুক্ত হয়। কোনো GitHub অ্যাকাউন্ট, টোকেন বা হার্ডওয়্যার টেলিমেট্রি পাঠানো হয় না। কার্নেল ড্রাইভার কখনোই নীরবে ইনস্টল করা হয় না।",
+
+        // Phase 4 Accessibility & Suite Shell Localization (AUD-020)
+        ["Suite.SafetySupervised"] = "সেফটি সুপারভাইজার দ্বারা তত্ত্বাবধানকৃত",
+        ["Suite.PowerPrefix"] = "পাওয়ার: ",
+        ["Suite.DetectedErrorsHeader"] = "শনাক্তকৃত গণনা / ইন্টিগ্রিটি ত্রুটি",
+        ["Suite.Btn.StartTooltip"] = "সেফটি সুপারভাইজারের সুরক্ষায় এই ডায়াগনস্টিক ওয়ার্কলোড শুরু করুন",
+        ["Suite.Btn.StopTooltip"] = "সক্রিয় ওয়ার্কলোড তাৎক্ষণিকভাবে বন্ধ করুন এবং ওয়ার্কার প্রসেস সমাপ্ত করুন",
+        ["A11y.MainNavigation"] = "প্রধান মডিউল নেভিগেশন",
+        ["A11y.PrimaryContent"] = "সক্রিয় মডিউল ওয়ার্কস্পেস",
         ["Update.Status.Idle"] = "আপডেট যাচাইয়ের জন্য প্রস্তুত।",
         ["Update.Status.Checking"] = "GitHub Releases-এ আপডেট যাচাই করা হচ্ছে...",
         ["Update.Status.UpToDate"] = "হালনাগাদ রয়েছে",
