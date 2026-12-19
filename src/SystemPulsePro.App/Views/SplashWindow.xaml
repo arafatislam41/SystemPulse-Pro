@@ -32,7 +32,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="SystemPulse Pro" FontSize="22" FontWeight="Bold" Foreground="#F8FAFC"/>
                         <Border Background="#1E293B" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="VersionBadgeText" Text="v1.2.3" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8"/>
+                            <TextBlock x:Name="VersionBadgeText" Text="v1.3.0" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8"/>
                         </Border>
                     </StackPanel>
                     <TextBlock Text="{DynamicResource Loc.App.Category}"
