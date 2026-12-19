@@ -26,11 +26,19 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
     private IReadOnlyList<StorageDriveInfo> _cachedSmartDrives = [];
     private DateTime _lastSmartRefreshUtc = DateTime.MinValue;
     private DateTime _lastLhmStorageUpdateUtc = DateTime.MinValue;
+    private DateTime _lastLhmSlowHardwareUpdateUtc = DateTime.MinValue;
     private DateTime _lastEnvCheckUtc = DateTime.MinValue;
+    private DateTime _lastNetworkFallbackUtc = DateTime.MinValue;
+    private DateTime _lastAgeBuiltUtc = DateTime.MinValue;
+    private DateTime _lastAgeSmartStampUtc = DateTime.MinValue;
+    private DateTime _lastWmiBatteryUtc = DateTime.MinValue;
+    private (double? VoltageV, double? RemainingMwh, double? ChargeW, double? DischargeW, bool? Charging, bool? Discharging) _cachedWmiBattery;
+    private IReadOnlyList<NetworkAdapterMetric> _cachedFallbackNetwork = [];
+    private ComputerAgeAndUsageInfo? _cachedComputerAge;
     private DateTime? _lastSuccessfulPollUtc;
-    private bool _cachedIsElevated;
+    private readonly bool _cachedIsElevated = SystemPrivilegeService.IsCurrentProcessElevated();
     private PawnIoDiagnosticInfo _cachedPawnIo = SystemPrivilegeService.ProbePawnIoDiagnosticsStatic();
-    private string _lhmVersion = SystemPrivilegeService.GetLibreHardwareMonitorVersion();
+    private readonly string _lhmVersion = SystemPrivilegeService.GetLibreHardwareMonitorVersion();
     private string? _cachedPowerPlan;
     private string? _lastConfiguredDiskSpd;
     private string? _cachedDiskSpdPath;
@@ -129,9 +137,7 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
 
     private void RefreshEnvironmentStateLocked()
     {
-        _cachedIsElevated = SystemPrivilegeService.IsCurrentProcessElevated();
         _cachedPawnIo = SystemPrivilegeService.ProbePawnIoDiagnosticsStatic();
-        _lhmVersion = SystemPrivilegeService.GetLibreHardwareMonitorVersion();
         _cachedPowerPlan = Win32NativeApi.TryGetActivePowerPlanName();
         _lastEnvCheckUtc = DateTime.UtcNow;
 
@@ -233,7 +239,7 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
 
         lock (_syncLock)
         {
-            if ((now - _lastEnvCheckUtc).TotalSeconds >= 15 || _lastEnvCheckUtc == DateTime.MinValue)
+            if ((now - _lastEnvCheckUtc).TotalSeconds >= 30 || _lastEnvCheckUtc == DateTime.MinValue)
                 RefreshEnvironmentStateLocked();
         }
 
@@ -285,10 +291,22 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
                 {
                     try
                     {
-                        bool updateStorageNow = (now - _lastLhmStorageUpdateUtc).TotalSeconds >= 30;
-                        _computer.Accept(new UpdateVisitor(updateStorageNow));
+                        int storageMinCadenceSec = settings.AvoidWakingIdleHdds
+                            ? Math.Max(60, settings.SmartRefreshIntervalSeconds)
+                            : 30;
+                        bool updateStorageNow = (now - _lastLhmStorageUpdateUtc).TotalSeconds >= storageMinCadenceSec;
+                        bool updateSlowHwNow = (now - _lastLhmSlowHardwareUpdateUtc).TotalSeconds >= 5.0 || _lastLhmSlowHardwareUpdateUtc == DateTime.MinValue;
+                        var hddModels = settings.AvoidWakingIdleHdds
+                            ? _cachedSmartDrives
+                                .Where(d => d.MediaKind == StorageMediaKind.Hdd && !string.IsNullOrWhiteSpace(d.Model))
+                                .Select(d => d.Model)
+                                .ToList()
+                            : null;
+                        _computer.Accept(new UpdateVisitor(updateStorageNow, updateSlowHwNow, hddModels));
                         if (updateStorageNow)
                             _lastLhmStorageUpdateUtc = now;
+                        if (updateSlowHwNow)
+                            _lastLhmSlowHardwareUpdateUtc = now;
 
                         foreach (var hw in _computer.Hardware)
                         {
@@ -597,12 +615,27 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
         if (fans.Count == 0)
             missingHints.Add("No motherboard/GPU fan tachometers reported (requires Advanced Mode: Admin + PawnIO).");
 
-        // 9. Network fallback
+        // 9. Network fallback (cached for 15s to avoid per-second Win32 IP Helper allocations)
         if (netMetrics.Count == 0)
-            netMetrics.AddRange(ReadOperationalNetworkAdapters());
+        {
+            if ((now - _lastNetworkFallbackUtc).TotalSeconds >= 15.0 || _lastNetworkFallbackUtc == DateTime.MinValue)
+            {
+                _cachedFallbackNetwork = ReadOperationalNetworkAdapters().ToList();
+                _lastNetworkFallbackUtc = now;
+            }
+            netMetrics.AddRange(_cachedFallbackNetwork);
+        }
 
-        // 10. Computer age, boot mode & usage history
-        var computerAge = _ageService.BuildCurrentInfo(storageDrives);
+        // 10. Computer age, boot mode & usage history (recomputed only when SMART refreshes or every 60s)
+        if (_cachedComputerAge is null ||
+            _lastAgeSmartStampUtc != _lastSmartRefreshUtc ||
+            (now - _lastAgeBuiltUtc).TotalSeconds >= 60.0)
+        {
+            _cachedComputerAge = _ageService.BuildCurrentInfo(storageDrives);
+            _lastAgeBuiltUtc = now;
+            _lastAgeSmartStampUtc = _lastSmartRefreshUtc;
+        }
+        var computerAge = _cachedComputerAge;
 
         if (!_isSuspended)
             _lastSuccessfulPollUtc = now;
@@ -1059,6 +1092,7 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
         var coreActualVolts = new Dictionary<int, double>();
         var coreVids = new Dictionary<int, double>();
         var ccdTemps = new List<NamedSensorStat>();
+        var coreThreadLoads = new Dictionary<int, List<double>>();
         var advancedSensors = new List<NamedSensorStat>();
 
         foreach (var s in sensors)
@@ -1077,23 +1111,34 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
                 else if (n.Contains("EDC", StringComparison.OrdinalIgnoreCase))
                     edcPct = Math.Round(v, 1);
                 else if (TryParseCoreNumber(n, out var cIdx))
-                    coreLoads[cIdx] = Math.Round(v, 1);
+                {
+                    // Aggregate SMT/HT sibling threads per physical core (AUD-012) rather than overwriting Thread #1 with Thread #2
+                    if (!coreThreadLoads.TryGetValue(cIdx, out var threadList))
+                    {
+                        threadList = [];
+                        coreThreadLoads[cIdx] = threadList;
+                    }
+                    threadList.Add(Math.Round(v, 1));
+                    coreLoads[cIdx] = threadList.Max();
+                }
             }
             else if (s.SensorType == SensorType.Temperature)
             {
-                if (v <= 0.5)
+                // Evaluate Distance to TjMax BEFORE the ghost-zero filter (AUD-011): 0.0 °C distance means active hardware PROCHOT
+                if ((n.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase) ||
+                     n.Contains("Thermal Limit", StringComparison.OrdinalIgnoreCase)) &&
+                    v >= 0 && v < 140)
+                {
+                    thermalLimitDist = Math.Round(v, 1);
+                    if (v <= 0.5) isThermalThrottling = true;
+                }
+                else if (v <= 0.5)
                 {
                     cpuGhostZeroDetected = true;
                 }
                 else if (v < 140)
                 {
-                    if (n.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase) ||
-                        n.Contains("Thermal Limit", StringComparison.OrdinalIgnoreCase))
-                    {
-                        thermalLimitDist = Math.Round(v, 1);
-                        if (v <= 0.5) isThermalThrottling = true;
-                    }
-                    else if (n.Contains("CCD", StringComparison.OrdinalIgnoreCase))
+                    if (n.Contains("CCD", StringComparison.OrdinalIgnoreCase))
                     {
                         var st = _statsTracker.Record($"cpu/ccd/{n}", v, now);
                         ccdTemps.Add(new NamedSensorStat(n, "CCD Thermal", Math.Round(v, 1), st.Min, st.Max, st.Average, "°C", $"LHM {_lhmVersion} (AMD SMU)", "Direct SMU Diode", now));
@@ -1234,8 +1279,9 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
         if (!pkgTemp.HasValue && coreTemps.Count > 0)
             pkgTemp = Math.Round(coreTemps.Values.Max(), 1);
 
-        if (pkgTemp.HasValue && !isThermalThrottling.HasValue)
-            isThermalThrottling = pkgTemp.Value >= 95.0;
+        // Do NOT synthesize hardware IsThermalThrottling from pkgTemp >= 95.0 (AUD-011):
+        // ThermalThrottlingDetectorService distinguishes confirmed hardware PROCHOT/Distance-to-TjMax
+        // from telemetry-inferred SuspectedTelemetry separately.
 
         // Compute PPT/TDC/EDC percentages when both current and limit exist
         if (!pptPct.HasValue && pptWatts.HasValue && pptLimit is > 0)
@@ -1534,8 +1580,12 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
             };
         }
 
-        var (wmiVolt, wmiRem, wmiChargeW, wmiDischargeW, wmiCharging, wmiDischarging) =
-            WmiHardwareInventoryService.QueryLiveWmiBatteryStatus();
+        if ((DateTime.UtcNow - _lastWmiBatteryUtc).TotalSeconds >= 5.0 || _lastWmiBatteryUtc == DateTime.MinValue)
+        {
+            _cachedWmiBattery = WmiHardwareInventoryService.QueryLiveWmiBatteryStatus();
+            _lastWmiBatteryUtc = DateTime.UtcNow;
+        }
+        var (wmiVolt, wmiRem, wmiChargeW, wmiDischargeW, wmiCharging, wmiDischarging) = _cachedWmiBattery;
 
         double? chargePct = lhmLevel ?? (winPower.HasValue && winPower.Value.BatteryLifePercent <= 100 ? winPower.Value.BatteryLifePercent : null);
         double? designCap = lhmDesignMwh ?? _wmiMeta.BatteryDesignCapacityMwh;
@@ -1946,21 +1996,51 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
     private sealed class UpdateVisitor : IVisitor
     {
         private readonly bool _includeStorage;
+        private readonly bool _includeSlowHardware;
+        private readonly IReadOnlyList<string>? _skipHddModels;
 
-        public UpdateVisitor(bool includeStorage)
+        public UpdateVisitor(bool includeStorage, bool includeSlowHardware = true, IReadOnlyList<string>? skipHddModels = null)
         {
             _includeStorage = includeStorage;
+            _includeSlowHardware = includeSlowHardware;
+            _skipHddModels = skipHddModels;
         }
 
         public void VisitComputer(IComputer computer) => computer.Traverse(this);
         public void VisitHardware(IHardware hardware)
         {
-            if (hardware.HardwareType == HardwareType.Storage && !_includeStorage)
+            // Throttle slow-changing Network & Memory LHM hardware enumerations (Win32 GlobalMemoryStatusEx provides instant 1Hz RAM usage)
+            if (!_includeSlowHardware && hardware.HardwareType is HardwareType.Network or HardwareType.Memory)
                 return;
 
-            hardware.Update();
-            foreach (var sub in hardware.SubHardware)
-                sub.Update();
+            if (hardware.HardwareType == HardwareType.Storage)
+            {
+                if (!_includeStorage)
+                    return;
+
+                // Protect idle/standby mechanical HDDs from background LHM ATA/SCSI SMART wake-ups
+                // (smartctl -n standby handles HDD SMART polling safely without spinning up parked platters).
+                if (_skipHddModels is { Count: > 0 } &&
+                    _skipHddModels.Any(m =>
+                        hardware.Name.Contains(m, StringComparison.OrdinalIgnoreCase) ||
+                        m.Contains(hardware.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return;
+                }
+            }
+
+            try
+            {
+                hardware.Update();
+                foreach (var sub in hardware.SubHardware)
+                {
+                    try { sub.Update(); } catch { }
+                }
+            }
+            catch
+            {
+                // Isolate disconnected/transient hardware errors so remaining sensors keep updating
+            }
         }
         public void VisitSensor(ISensor sensor) { }
         public void VisitParameter(IParameter parameter) { }

@@ -11,13 +11,19 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
 {
     private readonly LocalizationService _localization;
 
+    /// <summary>Single source of truth for current Hardware Access Mode and permission status.</summary>
+    public AdvancedHardwareAccessViewModel AccessStatus { get; }
+
     public override string ModuleKey => "dashboard";
     public override string Title => _localization.Get("Dashboard.Title");
     public override string Subtitle => _localization.Get("Dashboard.Subtitle");
 
-    public DashboardViewModel(LocalizationService localization)
+    public DashboardViewModel(
+        LocalizationService localization,
+        AdvancedHardwareAccessViewModel accessStatus)
     {
         _localization = localization;
+        AccessStatus = accessStatus;
         _localization.LanguageChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(Title));
@@ -26,8 +32,15 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
     }
 
     [ObservableProperty] private double? _healthScore;
+    [ObservableProperty] private bool _hasHealthScore;
+    [ObservableProperty] private string _healthScoreBadgeText = "N/A";
     [ObservableProperty] private HealthState _overallHealthState = HealthState.Unknown;
     [ObservableProperty] private string _healthHeadline = "Collecting live hardware telemetry...";
+    [ObservableProperty] private double _thermalYMin = 20;
+    [ObservableProperty] private double _thermalYMax = 105;
+    [ObservableProperty] private string _thermalUnitSuffix = "°C";
+    [ObservableProperty] private int _warningCount;
+    [ObservableProperty] private string _warningCountText = "0 warnings";
 
     // CPU KPI
     [ObservableProperty] private string _cpuName = "Detecting processor...";
@@ -76,10 +89,23 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
     [ObservableProperty] private string _batterySubtext = "Checking power source...";
     [ObservableProperty] private HealthState _batteryState = HealthState.Unknown;
 
-    // Live Multi-Metric Chart
+    // Live Multi-Metric Chart + Adjustable Time Range
+    public IReadOnlyList<string> LiveWindowOptions { get; } = ["30 samples", "60 samples", "90 samples"];
+    [ObservableProperty] private string _selectedLiveWindowOption = "90 samples";
+    [ObservableProperty] private int _liveChartMaxVisibleSamples = 90;
     [ObservableProperty] private IReadOnlyList<ChartSeries> _utilizationSeries = [];
     [ObservableProperty] private IReadOnlyList<ChartSeries> _thermalSeries = [];
     [ObservableProperty] private IReadOnlyList<DateTime> _chartTimestamps = [];
+
+    partial void OnSelectedLiveWindowOptionChanged(string value)
+    {
+        LiveChartMaxVisibleSamples = value switch
+        {
+            "30 samples" => 30,
+            "60 samples" => 60,
+            _ => 90
+        };
+    }
 
     // Diagnostics & System status
     [ObservableProperty] private string _uptimeDisplay = "0d 00:00:00";
@@ -109,8 +135,14 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
     protected override void OnSnapshotUpdated(HardwareSnapshot s, LiveTelemetryRingBuffer buffer, AppSettings settings)
     {
         HealthScore = s.Health.OverallScore;
+        HasHealthScore = s.Health.OverallScore.HasValue;
+        HealthScoreBadgeText = s.Health.OverallScore.HasValue ? $"{s.Health.OverallScore.Value}/100" : "N/A";
         OverallHealthState = s.Health.OverallState;
         HealthHeadline = s.Health.Headline;
+        WarningCount = s.Health.Diagnostics.Count;
+        WarningCountText = s.Health.Diagnostics.Count == 0
+            ? "No warnings"
+            : $"{s.Health.Diagnostics.Count} warning(s)";
 
         // CPU
         CpuName = s.Cpu.Name;
@@ -128,8 +160,8 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
             GpuLoadDisplay = FormatVal(primaryGpu.CoreLoadPercent, "%");
             GpuTempDisplay = FormatTemp(primaryGpu.TemperatureC);
             GpuVramDisplay = primaryGpu.VramUsedMb.HasValue && primaryGpu.VramTotalMb.HasValue
-                ? $"{primaryGpu.VramUsedMb / 1024.0:F1} / {primaryGpu.VramTotalMb / 1024.0:F1} GB"
-                : (primaryGpu.VramTotalMb.HasValue ? $"{primaryGpu.VramTotalMb / 1024.0:F1} GB VRAM" : "N/A");
+                ? $"{primaryGpu.VramUsedMb / 1024.0:F1} / {primaryGpu.VramTotalMb / 1024.0:F1} GiB"
+                : (primaryGpu.VramTotalMb.HasValue ? $"{primaryGpu.VramTotalMb / 1024.0:F1} GiB VRAM" : "N/A");
         }
         else
         {
@@ -141,10 +173,10 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
         GpuState = s.Health.GpuState;
         GpuSparkline = buffer.GpuLoad;
 
-        // RAM
+        // RAM (Win32 GlobalMemoryStatusEx divided by 1024^3 -> exact IEC GiB)
         RamUsageDisplay = s.Ram.TotalPhysicalGb > 0 ? $"{s.Ram.UsagePercent:F1} %" : "N/A";
         RamDetailDisplay = s.Ram.TotalPhysicalGb > 0
-            ? $"{s.Ram.UsedPhysicalGb:F1} / {s.Ram.TotalPhysicalGb:F1} GB used"
+            ? $"{s.Ram.UsedPhysicalGb:F1} / {s.Ram.TotalPhysicalGb:F1} GiB used"
             : "N/A";
         RamState = s.Health.MemoryState;
         RamSparkline = buffer.RamUsage;
@@ -170,12 +202,12 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
                     ? DataProvenance.Measured
                     : DataProvenance.Unavailable;
         PowerProvenanceLabel = s.Power.WallPowerWatts.HasValue
-            ? "WALL MEASURED"
+            ? "WALL"
             : s.Power.EstimatedSystemWatts.HasValue
                 ? "ESTIMATED"
                 : s.Power.MeasuredComponentSumWatts.HasValue
-                    ? "COMPONENT ONLY"
-                    : "UNAVAILABLE";
+                    ? "COMPONENT"
+                    : "N/A";
         PowerSubtext = s.Power.WallPowerWatts.HasValue
             ? "Direct PSU / Battery DC draw"
             : s.Power.EstimatedSystemWatts.HasValue
@@ -231,6 +263,9 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
             ? buffer.GpuTemp.Select(c => c.HasValue ? (c.Value * 9.0 / 5.0 + 32.0) : (double?)null).ToList()
             : buffer.GpuTemp;
         var tUnit = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? "°F" : "°C";
+        ThermalYMin = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? 68 : 20;
+        ThermalYMax = settings.TemperatureUnit == TemperatureUnit.Fahrenheit ? 221 : 105;
+        ThermalUnitSuffix = tUnit;
 
         ThermalSeries =
         [

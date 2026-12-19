@@ -162,8 +162,8 @@ public sealed record DiskPartitionInfo
         }
     }
 
-    public string SizeDisplay => MetricFormatter.FormatBytes(SizeBytes);
-    public string OffsetDisplay => MetricFormatter.FormatBytes(OffsetBytes);
+    public string SizeDisplay => MetricFormatter.FormatBinaryBytes(SizeBytes);
+    public string OffsetDisplay => MetricFormatter.FormatBinaryBytes(OffsetBytes);
 }
 
 public sealed record DiskPartitionLayout
@@ -188,9 +188,9 @@ public sealed record DiskPartitionLayout
         _ => "Unknown"
     };
 
-    public string CapacityDisplay => MetricFormatter.FormatBytes(CapacityBytes);
-    public string AllocatedDisplay => MetricFormatter.FormatBytes(AllocatedBytes);
-    public string UnallocatedDisplay => MetricFormatter.FormatBytes(UnallocatedBytes);
+    public string CapacityDisplay => MetricFormatter.FormatBinaryBytes(CapacityBytes);
+    public string AllocatedDisplay => MetricFormatter.FormatBinaryBytes(AllocatedBytes);
+    public string UnallocatedDisplay => MetricFormatter.FormatBinaryBytes(UnallocatedBytes);
 
     public string SectorSizeDisplay => (LogicalSectorSizeBytes, PhysicalSectorSizeBytes) switch
     {

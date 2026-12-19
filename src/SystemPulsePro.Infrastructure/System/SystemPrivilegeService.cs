@@ -21,9 +21,23 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
     private readonly IHistoryRepository _historyRepo;
     private readonly ISettingsService _settingsService;
 
+    private readonly object _diagCacheLock = new();
+    private EnvironmentDiagnosticStatus? _cachedDiagStatus;
+    private DateTime _cachedDiagStatusUtc = DateTime.MinValue;
+    private string? _cachedDiagSmartPathArg;
+    private string? _cachedDiagDiskSpdPathArg;
     private bool? _cachedHvci;
     private bool? _cachedSecureBoot;
     private bool _securityProbed;
+
+    public void InvalidateDiagnosticCache()
+    {
+        lock (_diagCacheLock)
+        {
+            _cachedDiagStatus = null;
+            _cachedDiagStatusUtc = DateTime.MinValue;
+        }
+    }
 
     public SystemPrivilegeService(
         ISmartDiagnosticsService smartService,
@@ -236,7 +250,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 DriverPath: null,
                 LastWin32Error: null,
                 Detail: "Signed PawnIO kernel driver is not installed. LibreHardwareMonitor 0.9.6 requires PawnIO for CPU MSR/SMU and motherboard SuperIO hardware sensors.",
-                Recommendation: "Use 'Guided PawnIO Setup' to download and approve official PawnIO 2.2.0 (Secure Boot & HVCI Memory Integrity compatible), then restart as Administrator.");
+                Recommendation: "Open the Hardware Access Panel and select 'Enable Advanced Mode' to review and approve official PawnIO setup.");
         }
 
         // Check whether SCM reported driver signature / block failure (577 = ERROR_INVALID_IMAGE_HASH, 1275 = ERROR_DRIVER_BLOCKED, 2001 = ERROR_BAD_DRIVER)
@@ -299,7 +313,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 DriverPath: driverPath,
                 LastWin32Error: lastErr == 0 ? 5 : lastErr,
                 Detail: $"Signed PawnIO driver ({driverVersion ?? "installed"}) is RUNNING, but opening \\\\.\\PawnIO requires Administrator privileges (Win32 error {(lastErr == 0 ? 5 : lastErr)}).",
-                Recommendation: "Click 'Restart as Administrator' to enter Advanced Hardware Mode.");
+                Recommendation: "Open the Hardware Access Panel and select 'Enable Advanced Mode' to elevate via Windows UAC.");
         }
 
         if (!isRunning)
@@ -351,7 +365,8 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 @"root\Microsoft\Windows\DeviceGuard",
                 "SELECT SecurityServicesRunning, VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard");
             searcher.Options.Timeout = TimeSpan.FromSeconds(3);
-            foreach (ManagementObject obj in searcher.Get())
+            using var collection = searcher.Get();
+            foreach (ManagementObject obj in collection)
             {
                 using (obj)
                 {
@@ -367,6 +382,17 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
 
     public EnvironmentDiagnosticStatus GetDiagnosticStatus(AppSettings settings)
     {
+        lock (_diagCacheLock)
+        {
+            if (_cachedDiagStatus is not null &&
+                (DateTime.UtcNow - _cachedDiagStatusUtc).TotalSeconds < 10 &&
+                string.Equals(_cachedDiagSmartPathArg, settings.SmartCtlExecutablePath, StringComparison.Ordinal) &&
+                string.Equals(_cachedDiagDiskSpdPathArg, settings.DiskSpdExecutablePath, StringComparison.Ordinal))
+            {
+                return _cachedDiagStatus;
+            }
+        }
+
         EnsureSecurityPostureProbed();
         var smartPath = _smartService.ResolveSmartCtlPath(settings.SmartCtlExecutablePath);
         var diskSpdPath = _benchmarkService.ResolveDiskSpdPath(settings.DiskSpdExecutablePath);
@@ -379,7 +405,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         string hvciLabel = _cachedHvci == true ? "HVCI Memory Integrity: Enabled" : (_cachedHvci == false ? "HVCI: Disabled by OS" : "HVCI: Intact");
         string sbLabel = _cachedSecureBoot == true ? "Secure Boot: Enabled" : (_cachedSecureBoot == false ? "Secure Boot: Off in BIOS" : "Secure Boot: Intact");
 
-        return new EnvironmentDiagnosticStatus(
+        var result = new EnvironmentDiagnosticStatus(
             isAdmin,
             pawnDiag.IsInstalled,
             !string.IsNullOrWhiteSpace(smartPath),
@@ -397,6 +423,16 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             IsPortableModeActive(),
             _cachedHvci,
             _cachedSecureBoot);
+
+        lock (_diagCacheLock)
+        {
+            _cachedDiagStatus = result;
+            _cachedDiagStatusUtc = DateTime.UtcNow;
+            _cachedDiagSmartPathArg = settings.SmartCtlExecutablePath;
+            _cachedDiagDiskSpdPathArg = settings.DiskSpdExecutablePath;
+        }
+
+        return result;
     }
 
     public const string OfficialPawnIoVersion = "2.2.0";
@@ -466,15 +502,18 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 return false;
             }
 
-            var parent = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent))
+            // Walk EVERY ancestor directory up to the drive root to prevent ancestor junction/symlink hijacks (AUD-003)
+            var dir = Path.GetDirectoryName(fullPath);
+            while (!string.IsNullOrWhiteSpace(dir))
             {
-                var dirAttrs = File.GetAttributes(parent);
-                if ((dirAttrs & FileAttributes.ReparsePoint) != 0)
+                var parent = Path.GetDirectoryName(dir);
+                if (parent is null) break; // drive root
+                if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
                 {
-                    reason = "Symlink/reparse-point staging directories are blocked to prevent path substitution.";
+                    reason = "Symlink/reparse-point ancestor directories are blocked to prevent path substitution.";
                     return false;
                 }
+                dir = parent;
             }
         }
         catch (Exception ex)
@@ -604,30 +643,8 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         return true;
     }
 
-    public bool TryLaunchApprovedInstaller(string installerPath)
-    {
-        if (!IsSafeLocalInstallerPath(installerPath, out _))
-            return false;
-
-        var verify = VerifyPawnIoPackage(installerPath);
-        if (!verify.IsValid)
-            return false;
-
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = Path.GetFullPath(installerPath),
-                UseShellExecute = true,
-                Verb = "runas"
-            });
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    // Retired unpinned installer launch helper (AUD-023): callers must use LaunchVerifiedPawnIoInstallerAsync with pinned SHA-256.
+    public bool TryLaunchApprovedInstaller(string installerPath) => false;
 
     public PawnIoVerificationResult VerifyPawnIoPackage(string installerPath, string? expectedSha256Hex = null)
     {
@@ -635,21 +652,25 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             return new PawnIoVerificationResult(false, installerPath, null, false, null, pathError);
 
         string fullPath = Path.GetFullPath(installerPath);
-        string shaHex;
         try
         {
-            var fi = new FileInfo(fullPath);
-            if (fi.Length <= 0 || fi.Length > MaxPawnIoPackageBytes)
-                return new PawnIoVerificationResult(false, fullPath, null, false, null, "Package file size is outside safe expected bounds.");
-
-            using var fs = File.OpenRead(fullPath);
-            var hash = SHA256.HashData(fs);
-            shaHex = Convert.ToHexString(hash);
+            using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return VerifyPawnIoOpenStream(fullPath, fs, expectedSha256Hex);
         }
         catch (Exception ex)
         {
             return new PawnIoVerificationResult(false, fullPath, null, false, null, $"Failed to read package hash: {ex.Message}");
         }
+    }
+
+    private static PawnIoVerificationResult VerifyPawnIoOpenStream(string fullPath, FileStream openReadStream, string? expectedSha256Hex)
+    {
+        if (openReadStream.Length <= 0 || openReadStream.Length > MaxPawnIoPackageBytes)
+            return new PawnIoVerificationResult(false, fullPath, null, false, null, "Package file size is outside safe expected bounds.");
+
+        openReadStream.Position = 0;
+        var hash = SHA256.HashData(openReadStream);
+        string shaHex = Convert.ToHexString(hash);
 
         if (!string.IsNullOrWhiteSpace(expectedSha256Hex) &&
             !string.Equals(shaHex, expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -659,12 +680,19 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 $"SHA-256 verification failed. Expected {expectedSha256Hex}, got {shaHex}.");
         }
 
-        bool sigValid = VerifyAuthenticodeSignature(fullPath, out string? signerSubject, out uint trustError);
+        bool sigValid = VerifyAuthenticodeSignature(fullPath, openReadStream.SafeFileHandle.DangerousGetHandle(), out string? signerSubject, out uint trustError);
         if (!sigValid)
         {
             return new PawnIoVerificationResult(
                 false, fullPath, shaHex, false, signerSubject,
                 $"Authenticode digital signature verification failed (WinVerifyTrust 0x{trustError:X8}). Execution blocked.");
+        }
+
+        if (string.IsNullOrWhiteSpace(signerSubject))
+        {
+            return new PawnIoVerificationResult(
+                false, fullPath, shaHex, false, null,
+                "Authenticode certificate subject could not be verified. Execution blocked.");
         }
 
         return new PawnIoVerificationResult(
@@ -673,7 +701,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             shaHex,
             true,
             signerSubject,
-            $"Verified signed package (SHA-256: {shaHex[..16]}… · Signer: {signerSubject ?? "Valid Authenticode"}).");
+            $"Verified signed package (SHA-256: {shaHex[..16]}… · Signer: {signerSubject}).");
     }
 
     public PawnIoCompatibilityCheck CheckPawnIoPlatformCompatibility()
@@ -752,6 +780,12 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             http.DefaultRequestHeaders.UserAgent.ParseAdd($"SystemPulsePro/{AppIdentity.Version}");
 
             using var resp = await http.GetAsync(OfficialPawnIoDownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (resp.RequestMessage?.RequestUri is not { Scheme: "https" })
+            {
+                return new PawnIoVerificationResult(
+                    false, null, null, false, null,
+                    "Official PawnIO download redirected to a non-HTTPS endpoint. Download aborted for security.");
+            }
             if (!resp.IsSuccessStatusCode)
             {
                 return new PawnIoVerificationResult(
@@ -813,10 +847,20 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             File.Move(verifyTarget, targetFile, overwrite: true);
             return verified with { FilePath = targetFile };
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); } catch { }
             return new PawnIoVerificationResult(false, null, null, false, null, "PawnIO package download was cancelled.");
+        }
+        catch (TaskCanceledException)
+        {
+            try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); } catch { }
+            return new PawnIoVerificationResult(false, null, null, false, null, "Download timed out while contacting GitHub (offline or slow network). Continuing gracefully in Standard Mode.");
+        }
+        catch (HttpRequestException)
+        {
+            try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); } catch { }
+            return new PawnIoVerificationResult(false, null, null, false, null, "Unable to reach GitHub to download official PawnIO (system appears offline or network is restricted). Continuing gracefully in Standard Mode.");
         }
         catch (Exception ex)
         {
@@ -834,31 +878,39 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         if (!IsSafeLocalInstallerPath(verifiedInstallerPath, out var pathError))
             return new PawnIoInstallResult(false, false, null, pathError);
 
+        // Require a pinned 64-character SHA-256 digest before executing any driver installer (AUD-023)
+        if (string.IsNullOrWhiteSpace(expectedSha256Hex) || expectedSha256Hex.Trim().Length != 64)
+            return new PawnIoInstallResult(false, false, null, "Pinned SHA-256 digest is required before executing any PawnIO driver installer.");
+
         bool alreadyElevated = IsCurrentProcessElevated();
         string? adminProtectedStagingDir = null;
         string executionPath = Path.GetFullPath(verifiedInstallerPath);
+        FileStream? lockedVerificationStream = null;
 
         try
         {
             if (alreadyElevated)
             {
-                // TOCTOU / temp-file substitution defense:
+                // TOCTOU / temp-file substitution defense (AUD-003):
                 // Never execute directly from a user-writable %TEMP% or caller-supplied path while elevated.
-                // Copy into a freshly created Administrator+SYSTEM-only ACL directory, then verify SHA-256
-                // AND Windows Authenticode signature on the protected copy before executing it.
+                // Copy into a freshly created Administrator+SYSTEM-only ACL directory (with verified ancestors),
+                // then hold a FileShare.Read handle open across SHA-256 -> WinVerifyTrust(hFile) -> Process.Start.
                 adminProtectedStagingDir = CreateAdminOnlyStagingDirectory();
                 executionPath = Path.Combine(adminProtectedStagingDir, "PawnIO_setup.exe");
                 File.Copy(Path.GetFullPath(verifiedInstallerPath), executionPath, overwrite: false);
             }
 
-            var check = VerifyPawnIoPackage(executionPath, expectedSha256Hex);
+            // Hold FileShare.Read lock open across hash, WinVerifyTrust(hFile), and Process.Start (AUD-003)
+            lockedVerificationStream = new FileStream(executionPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var check = VerifyPawnIoOpenStream(executionPath, lockedVerificationStream, expectedSha256Hex);
             if (!check.IsValid || !check.SignatureValid)
                 return new PawnIoInstallResult(false, false, null, check.Summary);
 
             ProcessStartInfo psi;
             if (alreadyElevated && automatedInstall)
             {
-                // Already legitimately elevated via Windows UAC: run verified protected copy silently in background
+                // Already legitimately elevated via Windows UAC: run verified protected copy silently in background.
+                // Do not redirect stdout/stderr without draining to avoid potential pipe-buffer deadlocks.
                 psi = new ProcessStartInfo
                 {
                     FileName = executionPath,
@@ -866,8 +918,8 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                     WorkingDirectory = adminProtectedStagingDir ?? Path.GetDirectoryName(executionPath) ?? AppContext.BaseDirectory,
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
+                    RedirectStandardOutput = false,
+                    RedirectStandardError = false
                 };
             }
             else
@@ -888,6 +940,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
                 return new PawnIoInstallResult(false, false, null, "Failed to launch PawnIO installer process.");
 
             await proc.WaitForExitAsync(cancellationToken);
+            InvalidateDiagnosticCache();
             bool ok = proc.ExitCode == 0;
             return new PawnIoInstallResult(
                 ok,
@@ -907,6 +960,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         }
         finally
         {
+            try { lockedVerificationStream?.Dispose(); } catch { }
             if (!string.IsNullOrWhiteSpace(adminProtectedStagingDir))
             {
                 try { if (Directory.Exists(adminProtectedStagingDir)) Directory.Delete(adminProtectedStagingDir, recursive: true); } catch { }
@@ -921,19 +975,12 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
     /// </summary>
     private static string CreateAdminOnlyStagingDirectory()
     {
-        string baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "SystemPulsePro",
-            "VerifiedDriverStaging");
-        Directory.CreateDirectory(baseDir);
-
-        string stagingDir = Path.Combine(baseDir, $"stage_{Guid.NewGuid():N}");
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-
         var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
 
+        var security = new DirectorySecurity();
+        security.SetOwner(adminsSid);
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.AddAccessRule(new FileSystemAccessRule(
             adminsSid,
             FileSystemRights.FullControl,
@@ -947,8 +994,38 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             PropagationFlags.None,
             AccessControlType.Allow));
 
+        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        string appRoot = Path.Combine(programData, "SystemPulsePro");
+        string baseDir = Path.Combine(appRoot, "VerifiedDriverStaging");
+
+        EnsureAdminOwnedNonReparseDirectory(appRoot, adminsSid, systemSid, security);
+        EnsureAdminOwnedNonReparseDirectory(baseDir, adminsSid, systemSid, security);
+
+        string stagingDir = Path.Combine(baseDir, $"stage_{Guid.NewGuid():N}");
         FileSystemAclExtensions.CreateDirectory(security, stagingDir);
         return stagingDir;
+    }
+
+    internal static void EnsureAdminOwnedNonReparseDirectory(
+        string directoryPath,
+        SecurityIdentifier adminsSid,
+        SecurityIdentifier systemSid,
+        DirectorySecurity adminOnlyAcl)
+    {
+        if (Directory.Exists(directoryPath))
+        {
+            if ((File.GetAttributes(directoryPath) & FileAttributes.ReparsePoint) != 0)
+                throw new UnauthorizedAccessException($"Refusing to use reparse-point staging ancestor: {directoryPath}");
+
+            var existingAcl = new DirectoryInfo(directoryPath).GetAccessControl(AccessControlSections.Owner);
+            var owner = existingAcl.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+            if (owner is null || (!owner.Equals(adminsSid) && !owner.Equals(systemSid)))
+                throw new UnauthorizedAccessException($"Staging ancestor '{directoryPath}' is not owned by Administrators or SYSTEM (potential %ProgramData% pre-creation hijack).");
+        }
+        else
+        {
+            FileSystemAclExtensions.CreateDirectory(adminOnlyAcl, directoryPath);
+        }
     }
 
     public async Task<PawnIoDiagnosticInfo> WaitForPawnIoAccessibleAsync(
@@ -976,10 +1053,11 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
     // Native Authenticode signature verification (wintrust.dll + crypt32.dll) — zero deprecation warnings
     private static readonly Guid WinTrustActionGenericVerifyV2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
     private const uint WtdUiNone = 2;
-    private const uint WtdRevokeNone = 0;
+    private const uint WtdRevokeWholeChain = 1;
     private const uint WtdChoiceFile = 1;
     private const uint WtdStateActionVerify = 1;
     private const uint WtdStateActionClose = 2;
+    private const uint WtdRevocationCheckChainExcludeRoot = 0x00000080;
     private const uint WtdCacheOnlyUrlRetrieval = 0x00001000;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -1051,7 +1129,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CryptMsgClose(IntPtr hCryptMsg);
 
-    private static bool VerifyAuthenticodeSignature(string filePath, out string? signerSubject, out uint trustStatus)
+    private static bool VerifyAuthenticodeSignature(string filePath, IntPtr openFileHandle, out string? signerSubject, out uint trustStatus)
     {
         signerSubject = TryReadAuthenticodeSignerName(filePath);
         trustStatus = 0x800B0100; // TRUST_E_NOSIGNATURE
@@ -1060,7 +1138,7 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         {
             cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
             pcwszFilePath = filePath,
-            hFile = IntPtr.Zero,
+            hFile = openFileHandle,
             pgKnownSubject = IntPtr.Zero
         };
 
@@ -1073,11 +1151,11 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
             {
                 cbStruct = (uint)Marshal.SizeOf<WinTrustData>(),
                 dwUIChoice = WtdUiNone,
-                fdwRevocationChecks = WtdRevokeNone,
+                fdwRevocationChecks = WtdRevokeWholeChain,
                 dwUnionChoice = WtdChoiceFile,
                 pFile = fileInfoPtr,
                 dwStateAction = WtdStateActionVerify,
-                dwProvFlags = WtdCacheOnlyUrlRetrieval
+                dwProvFlags = WtdRevocationCheckChainExcludeRoot | WtdCacheOnlyUrlRetrieval
             };
 
             trustStatus = WinVerifyTrust(IntPtr.Zero, WinTrustActionGenericVerifyV2, ref data);

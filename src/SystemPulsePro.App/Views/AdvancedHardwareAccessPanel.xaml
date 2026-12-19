@@ -353,51 +353,79 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- STICKY FOOTER ACTIONS -->
+            <!-- STICKY FOOTER ACTIONS (Single Primary Enable Advanced Mode OR Active Status) -->
             <Border Grid.Row="2" Padding="13,10"
                     Background="{DynamicResource HeaderBackgroundBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="0,1,0,0">
                 <StackPanel>
-                    <Button Command="{Binding EnableAdvancedModeCommand}"
-                            Style="{StaticResource PrimaryButton}"
-                            Padding="12,8" FontSize="12" Margin="0,0,0,6"
-                            HorizontalContentAlignment="Center"
-                            IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
-                            Visibility="{Binding CanShowEnableAdvancedButton, Converter={StaticResource BoolToVis}}"
-                            AutomationProperties.Name="Enable Advanced Mode">
-                        <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.EnableAdvanced}" TextWrapping="Wrap" TextAlignment="Center"/>
-                    </Button>
-
-                    <Button Command="{Binding ContinueInStandardModeCommand}"
-                            Style="{StaticResource SubtleButton}"
-                            Padding="10,7" FontSize="11.5" Margin="0,0,0,6"
-                            HorizontalContentAlignment="Center"
-                            AutomationProperties.Name="Continue in Standard Mode">
-                        <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.ContinueStandard}" TextWrapping="Wrap" TextAlignment="Center"/>
-                    </Button>
-
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="6"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Command="{Binding ToggleLearnMoreCommand}"
+                    <!-- When Advanced Mode is ACTIVE & FUNCTIONING: Replace activation button with clear Active status -->
+                    <StackPanel Visibility="{Binding IsAdvancedModeActiveAndFunctioning, Converter={StaticResource BoolToVis}}">
+                        <Border CornerRadius="6" Padding="10,8" Margin="0,0,0,7"
+                                Background="{DynamicResource StatusHealthySoftBrush}"
+                                BorderBrush="{DynamicResource StatusHealthyBrush}" BorderThickness="1">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center"
+                                             Fill="{DynamicResource StatusHealthyBrush}"/>
+                                    <TextBlock Text="{DynamicResource Loc.AccessPanel.ActiveBannerTitle}"
+                                               FontSize="12" FontWeight="Bold"
+                                               Foreground="{DynamicResource StatusHealthyBrush}"/>
+                                </StackPanel>
+                                <TextBlock Text="{DynamicResource Loc.AccessPanel.ActiveBannerDetail}"
+                                           FontSize="10.8" TextWrapping="Wrap" Margin="0,3,0,0"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            </StackPanel>
+                        </Border>
+                        <Button Command="{Binding ClosePanelCommand}"
                                 Style="{StaticResource SubtleButton}"
-                                Padding="8,6" FontSize="11"
-                                HorizontalContentAlignment="Center"
-                                AutomationProperties.Name="Learn More">
-                            <TextBlock Text="{Binding LearnMoreButtonText}" TextWrapping="Wrap" TextAlignment="Center"/>
+                                Padding="10,6.5" FontSize="11.5"
+                                HorizontalContentAlignment="Center">
+                            <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.Close}"/>
                         </Button>
-                        <Button Grid.Column="2" Command="{Binding DontShowAgainCommand}"
+                    </StackPanel>
+
+                    <!-- When NOT yet in Advanced Mode Active: Single centralized Enable Advanced Mode workflow -->
+                    <StackPanel Visibility="{Binding CanShowEnableAdvancedButton, Converter={StaticResource BoolToVis}}">
+                        <Button Command="{Binding EnableAdvancedModeCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                Padding="12,8" FontSize="12" Margin="0,0,0,6"
+                                HorizontalContentAlignment="Center"
+                                IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                AutomationProperties.Name="Enable Advanced Mode">
+                            <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.EnableAdvanced}" TextWrapping="Wrap" TextAlignment="Center"/>
+                        </Button>
+
+                        <Button Command="{Binding ContinueInStandardModeCommand}"
                                 Style="{StaticResource SubtleButton}"
-                                Padding="8,6" FontSize="11"
+                                Padding="10,6.5" FontSize="11.5" Margin="0,0,0,6"
                                 HorizontalContentAlignment="Center"
-                                AutomationProperties.Name="Don't Show Again">
-                            <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.DontShowAgain}" TextWrapping="Wrap" TextAlignment="Center"/>
+                                AutomationProperties.Name="Continue in Standard Mode">
+                            <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.ContinueStandard}" TextWrapping="Wrap" TextAlignment="Center"/>
                         </Button>
-                    </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" Command="{Binding ToggleLearnMoreCommand}"
+                                    Style="{StaticResource SubtleButton}"
+                                    Padding="8,5.5" FontSize="11"
+                                    HorizontalContentAlignment="Center"
+                                    AutomationProperties.Name="Learn More">
+                                <TextBlock Text="{Binding LearnMoreButtonText}" TextWrapping="Wrap" TextAlignment="Center"/>
+                            </Button>
+                            <Button Grid.Column="2" Command="{Binding DontShowAgainCommand}"
+                                    Style="{StaticResource SubtleButton}"
+                                    Padding="8,5.5" FontSize="11"
+                                    HorizontalContentAlignment="Center"
+                                    AutomationProperties.Name="Don't Show Again">
+                                <TextBlock Text="{DynamicResource Loc.AccessPanel.Btn.DontShowAgain}" TextWrapping="Wrap" TextAlignment="Center"/>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

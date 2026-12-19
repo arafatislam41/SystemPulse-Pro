@@ -267,7 +267,7 @@ public sealed class UniversalCompatibilityAndBrandingTests
         Assert.Equal("United International University (UIU)", AppIdentity.DeveloperUniversity);
         Assert.Equal("Computer Science and Engineering (CSE)", AppIdentity.DeveloperAcademicDepartment);
         Assert.Equal("Student", AppIdentity.DeveloperAcademicStatus);
-        Assert.Equal("1.1.2", AppIdentity.Version);
+        Assert.Equal("1.2.2", AppIdentity.Version);
         Assert.Equal("Hardware Monitoring, Diagnostics & Performance Analysis", AppIdentity.ProductCategory);
         Assert.Equal("© 2026 Md. Arafat Islam", AppIdentity.Copyright);
 
@@ -300,7 +300,7 @@ public sealed class UniversalCompatibilityAndBrandingTests
         }
 
         // Verify key Bengali labels actually contain Bengali Unicode script (U+0980..U+09FF)
-        Assert.Contains("ড্যাশবোর্ড", LocalizationCatalog.Get("Nav.Dashboard", "bn"));
+        Assert.Contains("সারসংক্ষেপ", LocalizationCatalog.Get("Nav.Dashboard", "bn"));
         Assert.Contains("সেটিংস", LocalizationCatalog.Get("Nav.Settings", "bn"));
         Assert.Contains("বাংলাদেশ", LocalizationCatalog.Get("App.DeveloperCredit", "bn"));
         Assert.Equal("en", LocalizationCatalog.NormalizeCode("unknown-locale"));
@@ -309,7 +309,7 @@ public sealed class UniversalCompatibilityAndBrandingTests
         // Scalability: registering a new community locale falls back cleanly for omitted keys
         LocalizationCatalog.RegisterLocale("de-test", new Dictionary<string, string> { ["Nav.Settings"] = "Einstellungen" });
         Assert.Equal("Einstellungen", LocalizationCatalog.Get("Nav.Settings", "de-test"));
-        Assert.Equal("Dashboard", LocalizationCatalog.Get("Nav.Dashboard", "de-test"));
+        Assert.Equal("Overview", LocalizationCatalog.Get("Nav.Dashboard", "de-test"));
     }
 
     [Fact]

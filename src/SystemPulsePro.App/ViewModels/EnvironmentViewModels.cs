@@ -37,10 +37,12 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
     private readonly IHistoryRepository _historyRepo;
     private readonly TelemetryCoordinator _coordinator;
     private DateTime _lastEnergyHistoryLoadUtc = DateTime.MinValue;
+    private bool _isLoadingTariff;
+    private bool _isReloadingEnergyHistory;
 
     public override string ModuleKey => "power";
-    public override string Title => "Power Consumption & Energy";
-    public override string Subtitle => "Measured component vs estimated system vs wall/PSU power, Wh/kWh energy integration, and configurable electricity cost";
+    public override string Title => "Power Consumption";
+    public override string Subtitle => "Measured component vs estimated system vs wall/PSU power, Wh/kWh energy integration, and electricity cost";
 
     [ObservableProperty] private string _measuredSumDisplay = "N/A";
     [ObservableProperty] private string _measuredStatsDisplay = "Min/Avg/Max: N/A";
@@ -78,9 +80,12 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
     [ObservableProperty] private CurrencyPreset _selectedCurrency;
     [ObservableProperty] private string _tariffRateInput = "8.95";
     [ObservableProperty] private string _tariffStatusNote = string.Empty;
+    [ObservableProperty] private bool _isTariffExpanded;
+    [ObservableProperty] private string _copyFeedback = string.Empty;
 
     [ObservableProperty] private IReadOnlyList<ChartSeries> _powerSeries = [];
     [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
+    [ObservableProperty] private IReadOnlyList<BarChartItem> _dailyEnergyBars = [];
 
     public ObservableCollection<CurrencyPreset> CurrencyOptions { get; } =
     [
@@ -97,20 +102,54 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
     public PowerViewModel(
         ISettingsService settingsService,
         IHistoryRepository historyRepo,
-        TelemetryCoordinator coordinator)
+        TelemetryCoordinator coordinator,
+        UiStateService? uiState = null)
     {
         _settingsService = settingsService;
         _historyRepo = historyRepo;
         _coordinator = coordinator;
         _selectedCurrency = CurrencyOptions[0];
+        AttachUiState(uiState, defaultTab: 0);
+        _isTariffExpanded = GetSavedSectionExpanded("power.tariff", defaultExpanded: false);
+    }
+
+    partial void OnIsTariffExpandedChanged(bool value) => SaveSectionExpanded("power.tariff", value);
+
+    [RelayCommand]
+    private void CopyRailsTable()
+    {
+        var tsv = UiStateService.BuildTsv(
+            Rails,
+            ("Component", r => r.Component),
+            ("Sensor", r => r.SensorName),
+            ("Power", r => r.WattsDisplay),
+            ("Type", r => r.ProvenanceBadge),
+            ("Scope", r => r.ScopeLabel),
+            ("Source", r => r.Source));
+        if (UiStateService.TryCopyText(tsv))
+            CopyFeedback = $"Copied {Rails.Count} power rail rows (TSV).";
+    }
+
+    partial void OnSelectedCurrencyChanged(CurrencyPreset value)
+    {
+        if (_isLoadingTariff || value is null) return;
+        TariffRateInput = value.DefaultTariff.ToString("F2");
     }
 
     public override async Task OnActivatedAsync()
     {
-        var s = _settingsService.Current;
-        var match = CurrencyOptions.FirstOrDefault(c => c.Code.Equals(s.ElectricityCurrencyCode, StringComparison.OrdinalIgnoreCase)) ?? CurrencyOptions[0];
-        SelectedCurrency = match;
-        TariffRateInput = s.ElectricityTariffPerKwh.ToString("F2");
+        _isLoadingTariff = true;
+        try
+        {
+            var s = _settingsService.Current;
+            var match = CurrencyOptions.FirstOrDefault(c => c.Code.Equals(s.ElectricityCurrencyCode, StringComparison.OrdinalIgnoreCase)) ?? CurrencyOptions[0];
+            SelectedCurrency = match;
+            TariffRateInput = s.ElectricityTariffPerKwh.ToString("F2");
+        }
+        finally
+        {
+            _isLoadingTariff = false;
+        }
         await ReloadEnergyHistoryAsync();
     }
 
@@ -137,6 +176,8 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
 
     private async Task ReloadEnergyHistoryAsync()
     {
+        if (_isReloadingEnergyHistory) return;
+        _isReloadingEnergyHistory = true;
         try
         {
             var s = _settingsService.Current;
@@ -144,6 +185,8 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
             _lastEnergyHistoryLoadUtc = DateTime.UtcNow;
 
             var rows = new List<DailyEnergyRow>(history.Count);
+            var energyBars = new List<BarChartItem>();
+            double maxWh = Math.Max(1.0, history.Select(h => h.PrimaryWh).DefaultIfEmpty(0).Max());
             double total30dKwh = 0;
             foreach (var d in history)
             {
@@ -156,13 +199,30 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
                     $"{s.ElectricityCurrencySymbol}{cost:F2} {s.ElectricityCurrencyCode}",
                     $"Avg {d.AverageWatts:F1} W · Peak {d.PeakWatts:F1} W",
                     d.ProvenanceLabel));
+
+                if (d.PrimaryWh > 0 && energyBars.Count < 10)
+                {
+                    energyBars.Add(new BarChartItem(
+                        d.DateLocal,
+                        d.PrimaryWh,
+                        maxWh,
+                        $"{d.PrimaryWh:F1} Wh",
+                        d.ProvenanceLabel.Contains("Est", StringComparison.OrdinalIgnoreCase)
+                            ? Color.FromRgb(245, 158, 11)
+                            : Color.FromRgb(20, 184, 166)));
+                }
             }
             SyncCollection(DailyEnergyHistory, rows);
+            DailyEnergyBars = energyBars;
 
             double total30dCost = total30dKwh * Math.Max(0, s.ElectricityTariffPerKwh);
             MonthlyHistorySummary = $"Recorded 30-Day Energy: {total30dKwh:F3} kWh · Est. Cost: {s.ElectricityCurrencySymbol}{total30dCost:F2} {s.ElectricityCurrencyCode} (@ {s.ElectricityCurrencySymbol}{s.ElectricityTariffPerKwh:F2}/kWh)";
         }
         catch { }
+        finally
+        {
+            _isReloadingEnergyHistory = false;
+        }
     }
 
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
@@ -216,13 +276,25 @@ public sealed partial class PowerViewModel : ModuleViewModelBase
             _ = ReloadEnergyHistoryAsync();
 
         Timestamps = buffer.Timestamps;
-        PowerSeries =
-        [
-            new ChartSeries(
+        var powerSeries = new List<ChartSeries>();
+        if (buffer.MeasuredPowerWatts.Any(v => v.HasValue))
+            powerSeries.Add(new ChartSeries("Measured Components", Color.FromRgb(20, 184, 166), buffer.MeasuredPowerWatts, " W"));
+        if (buffer.EstimatedPowerWatts.Any(v => v.HasValue))
+            powerSeries.Add(new ChartSeries("Estimated System", Color.FromRgb(245, 158, 11), buffer.EstimatedPowerWatts, " W"));
+        if (buffer.CpuPowerWatts.Any(v => v.HasValue))
+            powerSeries.Add(new ChartSeries("CPU Package", Color.FromRgb(56, 189, 248), buffer.CpuPowerWatts, " W"));
+        if (buffer.GpuPowerWatts.Any(v => v.HasValue))
+            powerSeries.Add(new ChartSeries("GPU Board", Color.FromRgb(34, 197, 94), buffer.GpuPowerWatts, " W"));
+        if (buffer.BatteryPowerWatts.Any(v => v.HasValue))
+            powerSeries.Add(new ChartSeries("Battery", Color.FromRgb(129, 140, 248), buffer.BatteryPowerWatts, " W"));
+        if (powerSeries.Count == 0 && buffer.PowerWatts.Any(v => v.HasValue))
+        {
+            powerSeries.Add(new ChartSeries(
                 p.SystemTotalProvenance == DataProvenance.Estimated ? "Power (Estimated)" : "Power (Measured)",
                 p.SystemTotalProvenance == DataProvenance.Estimated ? Color.FromRgb(245, 158, 11) : Color.FromRgb(20, 184, 166),
-                buffer.PowerWatts, "W")
-        ];
+                buffer.PowerWatts, " W"));
+        }
+        PowerSeries = powerSeries;
 
         var railRows = new List<PowerRailRow>(p.Rails.Count);
         foreach (var rail in p.Rails)
@@ -251,8 +323,8 @@ public sealed partial class ThermalFanViewModel : ModuleViewModelBase
     private IReadOnlyList<VoltageSensorReading> _allVolts = [];
 
     public override string ModuleKey => "thermal";
-    public override string Title => "Motherboard, Temperatures & Cooling";
-    public override string Subtitle => "Read-only SuperIO motherboard thermals, cooling fan tachometers, +12V/+5V/+3.3V voltage rails, and session Min/Avg/Max";
+    public override string Title => "Motherboard & Cooling";
+    public override string Subtitle => "Read-only SuperIO thermals, fan tachometers, +12V/+5V/+3.3V rails, and live thermal/RPM trends";
 
     [ObservableProperty] private string _maxTempDisplay = "N/A";
     [ObservableProperty] private string _avgCpuGpuTempDisplay = "N/A";
@@ -272,6 +344,7 @@ public sealed partial class ThermalFanViewModel : ModuleViewModelBase
     [ObservableProperty] private string _rail33VDisplay = "N/A";
 
     [ObservableProperty] private string _searchQuery = string.Empty;
+    [ObservableProperty] private string _copyFeedback = string.Empty;
     [ObservableProperty] private bool _hasTemperatures;
     [ObservableProperty] private bool _hasFans;
     [ObservableProperty] private bool _hasVoltages;
@@ -280,12 +353,42 @@ public sealed partial class ThermalFanViewModel : ModuleViewModelBase
     [ObservableProperty] private string _superIoStatusLabel = "Available";
     [ObservableProperty] private string _superIoReasonDetail = string.Empty;
     [ObservableProperty] private string _superIoSolution = string.Empty;
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _thermalTrendSeries = [];
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _fanRpmTrendSeries = [];
+    [ObservableProperty] private IReadOnlyList<DateTime> _timestamps = [];
+    [ObservableProperty] private double _thermalYMin = 20;
+    [ObservableProperty] private double _thermalYMax = 100;
+    [ObservableProperty] private string _thermalUnitSuffix = "°C";
 
     public ObservableCollection<TempSensorRow> Temperatures { get; } = [];
     public ObservableCollection<FanSensorRow> Fans { get; } = [];
     public ObservableCollection<VoltageSensorRow> Voltages { get; } = [];
 
+    public ThermalFanViewModel(UiStateService? uiState = null)
+    {
+        AttachUiState(uiState, defaultTab: 0);
+    }
+
     partial void OnSearchQueryChanged(string value) => ApplyFilter();
+
+    [RelayCommand]
+    private void CopyActiveTable()
+    {
+        string tsv = SelectedTabIndex switch
+        {
+            1 => UiStateService.BuildTsv(Fans,
+                ("Hardware", f => f.Hardware), ("Role", f => f.Role), ("Fan", f => f.Sensor),
+                ("Speed", f => f.RpmDisplay), ("Min/Max RPM", f => f.MinMaxDisplay), ("Duty", f => f.DutyDisplay), ("Source", f => f.Source)),
+            2 => UiStateService.BuildTsv(Voltages,
+                ("Hardware", v => v.Hardware), ("Role", v => v.Role), ("Sensor", v => v.Sensor),
+                ("Current", v => v.CurrentV), ("Min", v => v.MinV), ("Avg", v => v.AvgV), ("Max", v => v.MaxV), ("State", v => v.State.ToString())),
+            _ => UiStateService.BuildTsv(Temperatures,
+                ("Hardware", t => t.Hardware), ("Role", t => t.Role), ("Sensor", t => t.Sensor),
+                ("Current", t => t.Current), ("Min", t => t.Min), ("Avg", t => t.Avg), ("Max", t => t.Max), ("Source", t => t.Source))
+        };
+        if (UiStateService.TryCopyText(tsv))
+            CopyFeedback = "Copied active sensor table to clipboard (TSV).";
+    }
 
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
     {
@@ -329,6 +432,28 @@ public sealed partial class ThermalFanViewModel : ModuleViewModelBase
         _allFans = tf.Fans;
         _allVolts = mb.Voltages;
         ApplyFilter();
+
+        Timestamps = buffer.Timestamps;
+        bool isF = settings.TemperatureUnit == TemperatureUnit.Fahrenheit;
+        ThermalYMin = isF ? 68 : 20;
+        ThermalYMax = isF ? 212 : 100;
+        ThermalUnitSuffix = isF ? "°F" : "°C";
+
+        IReadOnlyList<double?> Conv(IReadOnlyList<double?> src) =>
+            isF ? src.Select(c => c.HasValue ? (c.Value * 9.0 / 5.0 + 32.0) : (double?)null).ToList() : src;
+
+        var thermalSeries = new List<ChartSeries>();
+        if (buffer.PeakSystemTempC.Any(v => v.HasValue))
+            thermalSeries.Add(new ChartSeries("Peak System", Color.FromRgb(239, 68, 68), Conv(buffer.PeakSystemTempC), ThermalUnitSuffix));
+        if (buffer.CpuTemp.Any(v => v.HasValue))
+            thermalSeries.Add(new ChartSeries("CPU Package", Color.FromRgb(245, 158, 11), Conv(buffer.CpuTemp), ThermalUnitSuffix));
+        if (buffer.GpuTemp.Any(v => v.HasValue))
+            thermalSeries.Add(new ChartSeries("GPU Core", Color.FromRgb(56, 189, 248), Conv(buffer.GpuTemp), ThermalUnitSuffix));
+        ThermalTrendSeries = thermalSeries;
+
+        FanRpmTrendSeries = buffer.PrimaryFanRpm.Any(v => v.HasValue)
+            ? [new ChartSeries("Primary Fan", Color.FromRgb(20, 184, 166), buffer.PrimaryFanRpm, " RPM")]
+            : [];
     }
 
     private void ApplyFilter()
@@ -386,11 +511,14 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
     public override string Subtitle => "ACPI battery capacity degradation, wear level, charge/discharge wattage, and cycle tracking";
 
     [ObservableProperty] private bool _hasBattery;
+    [ObservableProperty] private bool _isDetailsExpanded;
     [ObservableProperty] private string _batteryName = "Checking battery...";
     [ObservableProperty] private string _manufacturerAndChem = "N/A";
     [ObservableProperty] private string _statusText = "N/A";
     [ObservableProperty] private double? _chargeNumeric;
+    [ObservableProperty] private double _chargeBarValue;
     [ObservableProperty] private double? _healthNumeric;
+    [ObservableProperty] private double _healthBarValue;
     [ObservableProperty] private string _chargeDisplay = "N/A";
     [ObservableProperty] private string _healthDisplay = "N/A";
     [ObservableProperty] private string _wearDisplay = "N/A";
@@ -405,6 +533,16 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
     [ObservableProperty] private HealthState _batteryState = HealthState.Unknown;
     [ObservableProperty] private string? _notes;
 
+    public ObservableCollection<KeyValueRow> BatterySpecRows { get; } = [];
+
+    public BatteryViewModel(UiStateService? uiState = null)
+    {
+        AttachUiState(uiState, defaultTab: 0);
+        _isDetailsExpanded = GetSavedSectionExpanded("battery.details", defaultExpanded: false);
+    }
+
+    partial void OnIsDetailsExpandedChanged(bool value) => SaveSectionExpanded("battery.details", value);
+
     protected override void OnSnapshotUpdated(HardwareSnapshot snapshot, LiveTelemetryRingBuffer buffer, AppSettings settings)
     {
         var b = snapshot.Battery;
@@ -413,7 +551,9 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
         ManufacturerAndChem = $"{b.Manufacturer} · {b.Chemistry}";
         StatusText = b.StatusText;
         ChargeNumeric = b.ChargePercent;
+        ChargeBarValue = Math.Clamp(b.ChargePercent ?? 0, 0, 100);
         HealthNumeric = b.HealthPercent;
+        HealthBarValue = Math.Clamp(b.HealthPercent ?? 0, 0, 100);
         ChargeDisplay = FormatVal(b.ChargePercent, "%", "F0");
         HealthDisplay = FormatVal(b.HealthPercent, "%");
         WearDisplay = FormatVal(b.WearLevelPercent, "%");
@@ -433,5 +573,15 @@ public sealed partial class BatteryViewModel : ModuleViewModelBase
         TemperatureDisplay = FormatTemp(b.TemperatureC);
         BatteryState = b.HealthState;
         Notes = b.Notes;
+
+        SyncCollection(BatterySpecRows,
+        [
+            new("Manufacturer & Chemistry", ManufacturerAndChem, "ACPI Smart Battery"),
+            new("Design Capacity", DesignCapacityDisplay, "Factory rated capacity"),
+            new("Full Charge Capacity", FullCapacityDisplay, $"Health: {HealthDisplay} · Wear: {WearDisplay}"),
+            new("Remaining Charge", RemainingCapacityDisplay, $"Charge Level: {ChargeDisplay}"),
+            new("Terminal Voltage", VoltageDisplay, $"Charge / Discharge Rate: {RateDisplay}"),
+            new("Cycle Count", CycleCountDisplay, $"Battery Temperature: {TemperatureDisplay}")
+        ]);
     }
 }

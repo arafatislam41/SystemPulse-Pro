@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.App.ViewModels;
+using SystemPulsePro.App.ViewModels.Suite;
 using SystemPulsePro.App.Views;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
@@ -26,10 +27,15 @@ public partial class App : Application
         bool isSelfCheck = e.Args.Any(a => a.Equals("--self-check", StringComparison.OrdinalIgnoreCase));
         bool simulatePawnIoMissing = e.Args.Any(a => a.Equals("--simulate-pawnio-missing", StringComparison.OrdinalIgnoreCase));
         string? screenshotDir = ParseArgValue(e.Args, "--capture-screenshots");
+        string? soakPollsStr = ParseArgValue(e.Args, "--soak-polls");
+        int soakPolls = int.TryParse(soakPollsStr, out int parsedSoak) ? Math.Clamp(parsedSoak, 0, 120) : 0;
+        string? passiveSoakMinStr = ParseArgValue(e.Args, "--passive-soak-minutes");
+        int passiveSoakMinutes = int.TryParse(passiveSoakMinStr, out int parsedPassiveMin) ? Math.Clamp(parsedPassiveMin, 0, 120) : 0;
+        string? passiveSoakOut = ParseArgValue(e.Args, "--passive-soak-out");
         string? initialPageKey = ParseArgValue(e.Args, "--page");
         string? waitPidStr = ParseArgValue(e.Args, "--wait-for-pid");
         string? pendingPawnIoPath = ParseArgValue(e.Args, "--install-pawnio");
-        bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir);
+        bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir) || soakPolls > 0 || passiveSoakMinutes > 0;
 
         // Wait gracefully for exiting parent instance during elevated restart handoff
         if (int.TryParse(waitPidStr, out int parentPid) && parentPid > 0)
@@ -70,6 +76,21 @@ public partial class App : Application
 
         var errors = new List<string>();
 
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            var errText = $"[AppDomainUnhandled] {args.ExceptionObject}";
+            errors.Add(errText);
+            TryWriteErrorLog(errText);
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            var errText = $"[UnobservedTask] {args.Exception}";
+            errors.Add(errText);
+            TryWriteErrorLog(errText);
+            args.SetObserved();
+        };
+
         DispatcherUnhandledException += (_, args) =>
         {
             var errText = args.Exception.ToString();
@@ -94,7 +115,24 @@ public partial class App : Application
 
             services.AddSingleton<ThemeService>();
             services.AddSingleton<LocalizationService>();
+            services.AddSingleton<UiStateService>();
+            services.AddSingleton<WindowPlacementService>();
             services.AddSingleton<TelemetryCoordinator>();
+            services.AddSingleton<SoftwareUpdateViewModel>(sp => new SoftwareUpdateViewModel(
+                sp.GetRequiredService<IApplicationUpdateService>(),
+                sp.GetRequiredService<ISettingsService>(),
+                sp.GetRequiredService<LocalizationService>(),
+                prepareAppShutdownAsync: async () =>
+                {
+                    try
+                    {
+                        sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.");
+                        sp.GetRequiredService<TelemetryCoordinator>().Dispose();
+                    }
+                    catch { }
+                    await Task.Delay(150);
+                },
+                requestAppShutdown: () => Dispatcher.BeginInvoke(() => Shutdown(0))));
 
             // 17 Core Module ViewModels + Shell ViewModel
             services.AddSingleton<DashboardViewModel>();
@@ -115,6 +153,19 @@ public partial class App : Application
             services.AddSingleton<SettingsViewModel>();
             services.AddSingleton<AboutViewModel>();
             services.AddSingleton<AdvancedHardwareAccessViewModel>();
+
+            // v1.2.0 Advanced Performance & Stability Suite (10 Native Modules)
+            services.AddSingleton<CpuBenchmarkViewModel>();
+            services.AddSingleton<GpuBenchmarkViewModel>();
+            services.AddSingleton<MemoryBenchmarkViewModel>();
+            services.AddSingleton<CpuStressViewModel>();
+            services.AddSingleton<GpuStressViewModel>();
+            services.AddSingleton<RamTesterViewModel>();
+            services.AddSingleton<VramTesterViewModel>();
+            services.AddSingleton<ThermalThrottlingViewModel>();
+            services.AddSingleton<BottleneckAnalyzerViewModel>();
+            services.AddSingleton<HardwareTopologyViewModel>();
+
             services.AddSingleton<MainWindowViewModel>();
             services.AddSingleton<MainWindow>();
 
@@ -122,6 +173,11 @@ public partial class App : Application
 
             var locService = _serviceProvider.GetRequiredService<LocalizationService>();
             locService.ApplyLanguage("en");
+
+            // Load persisted settings BEFORE constructing MainWindow & singleton ViewModels so
+            // saved window placement, expanded sections, and selected module tabs restore cleanly on startup.
+            var settingsService = _serviceProvider.GetRequiredService<ISettingsService>();
+            await settingsService.LoadAsync();
 
             SplashWindow? splash = null;
             if (!isAutomatedRun || !string.IsNullOrWhiteSpace(screenshotDir))
@@ -136,34 +192,60 @@ public partial class App : Application
                 }
             }
 
-            var sw = Stopwatch.StartNew();
-            var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
-            var mainVm = _serviceProvider.GetRequiredService<MainWindowViewModel>();
-            mainWindow.DataContext = mainVm;
-            if (!string.IsNullOrWhiteSpace(screenshotDir))
+            try
             {
-                mainWindow.SuppressAnimations = true;
-                mainWindow.Width = 1380;
-                mainWindow.Height = 860;
-                mainWindow.WindowState = WindowState.Normal;
+                var sw = Stopwatch.StartNew();
+                var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
+                var mainVm = _serviceProvider.GetRequiredService<MainWindowViewModel>();
+                var placementService = _serviceProvider.GetRequiredService<WindowPlacementService>();
+                mainWindow.DataContext = mainVm;
+
+                bool isScreenshotRun = !string.IsNullOrWhiteSpace(screenshotDir);
+                placementService.Attach(mainWindow, allowRestoreSavedPlacement: !isScreenshotRun && passiveSoakMinutes <= 0);
+
+                if (isScreenshotRun)
+                {
+                    mainWindow.SuppressAnimations = true;
+                    mainWindow.Width = 1380;
+                    mainWindow.Height = 860;
+                    mainWindow.WindowState = WindowState.Normal;
+                }
+                if (passiveSoakMinutes > 0)
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    mainWindow.ShowActivated = false;
+                    mainWindow.Title = $"SystemPulse Pro v{AppIdentity.Version} — {passiveSoakMinutes}-Min Passive Stability Soak (Automated)";
+                }
+                splash?.UpdateStatus("Initializing hardware telemetry & SMART diagnostics...");
+                mainWindow.Show();
+
+                await mainVm.InitializeAsync(initialPageKey, pendingPawnIoPath);
+                splash?.Close();
+                splash = null;
+                var initMs = sw.ElapsedMilliseconds;
+
+                if (isAutomatedRun && simulatePawnIoMissing)
+                {
+                    mainVm.AccessPanel.SetAutomatedDiagnosticOverride(PawnIoDriverState.NotInstalled, adminOverride: false);
+                    mainVm.AccessPanel.EvaluateStartupVisibility();
+                }
+
+                if (isAutomatedRun)
+                {
+                    if (passiveSoakMinutes > 0)
+                    {
+                        await RunPassiveLongSoakAsync(mainWindow, mainVm, _serviceProvider, initMs, passiveSoakMinutes, passiveSoakOut, errors);
+                    }
+                    else
+                    {
+                        await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, soakPolls, errors);
+                    }
+                    Shutdown(errors.Count == 0 ? 0 : 1);
+                }
             }
-            splash?.UpdateStatus("Initializing hardware telemetry & SMART diagnostics...");
-            mainWindow.Show();
-
-            await mainVm.InitializeAsync(initialPageKey, pendingPawnIoPath);
-            splash?.Close();
-            var initMs = sw.ElapsedMilliseconds;
-
-            if (isAutomatedRun && simulatePawnIoMissing)
+            finally
             {
-                mainVm.AccessPanel.SetAutomatedDiagnosticOverride(PawnIoDriverState.NotInstalled, adminOverride: false);
-                mainVm.AccessPanel.EvaluateStartupVisibility();
-            }
-
-            if (isAutomatedRun)
-            {
-                await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, errors);
-                Shutdown(errors.Count == 0 ? 0 : 1);
+                try { splash?.Close(); } catch { }
             }
         }
         catch (Exception ex)
@@ -201,6 +283,7 @@ public partial class App : Application
         long initMs,
         string? screenshotDir,
         bool simulatePawnIoMissing,
+        int soakPolls,
         List<string> errors)
     {
         var coordinator = sp.GetRequiredService<TelemetryCoordinator>();
@@ -241,7 +324,9 @@ public partial class App : Application
             $"SmartCtlVersion={snap.SmartCtlStatus?.VersionString ?? "N/A"}",
             $"Backend={snap.SensorBackendStatus}",
             $"Status={vm.LastUpdatedText}",
-            $"NavItems={vm.NavigationItems.Count}",
+            $"WorkingSetMB={Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0):F1}",
+            $"NavTreeRoots={vm.NavigationTree.Count}",
+            $"NavItems={vm.AllLeafPages.Count}",
             $"CPU={snap.Cpu.Name} | Load={MetricFormatter.FormatNullable(snap.Cpu.TotalLoadPercent, "%")} | Temp={MetricFormatter.FormatTemperature(snap.Cpu.PackageTemperatureC)} | Power={MetricFormatter.FormatNullable(snap.Cpu.PackagePowerWatts, "W")} | CorePwr={MetricFormatter.FormatNullable(snap.Cpu.CorePowerWatts, "W")} | SoCPwr={MetricFormatter.FormatNullable(snap.Cpu.SocPowerWatts, "W")} | Clock={MetricFormatter.FormatNullable(snap.Cpu.CoreClockAverageMhz, "MHz", "F0")} | EffClk={MetricFormatter.FormatNullable(snap.Cpu.EffectiveClockAverageMhz, "MHz", "F0")} | Boost={MetricFormatter.FormatNullable(snap.Cpu.BoostClockMaxMhz, "MHz", "F0")} | Volt={MetricFormatter.FormatNullable(snap.Cpu.CoreVoltageV, "V", "F3")} | VID={MetricFormatter.FormatNullable(snap.Cpu.CoreVidAverageV, "V", "F3")} | SoCV={MetricFormatter.FormatNullable(snap.Cpu.SocVoltageV, "V", "F3")} | PPT={MetricFormatter.FormatNullable(snap.Cpu.PptWatts, "W")} | TDC={MetricFormatter.FormatNullable(snap.Cpu.TdcAmps, "A")} | EDC={MetricFormatter.FormatNullable(snap.Cpu.EdcAmps, "A")} | Throttle={snap.Cpu.ThermalThrottlingDisplay} | CCDs={snap.Cpu.CcdTemperatures.Count} | RawCpuSensors={snap.Cpu.AdvancedSensors.Count}"
         };
 
@@ -269,7 +354,8 @@ public partial class App : Application
         {
             lines.Add(
                 $"Drive[{d.DiskIndex}]={d.Model} | SN={d.SerialNumber} | FW={d.FirmwareVersion} | Kind={d.MediaKindLabel} | " +
-                $"Src={d.SmartSource} | Health={d.HealthState} | Temp={MetricFormatter.FormatTemperature(d.TemperatureC)} | " +
+                $"Src={d.SmartSource} | Health={d.HealthState} | CDI={d.CrystalHealthLabel} | Mode={d.TransferModeDisplay} | Std={d.StandardVersion} | Feat={d.SupportedFeatures} | " +
+                $"Temp={MetricFormatter.FormatTemperature(d.TemperatureC)} | " +
                 $"POH={MetricFormatter.FormatInt(d.PowerOnHours)} | Cycles={MetricFormatter.FormatInt(d.PowerCycleCount)} | " +
                 $"Written={d.TotalDataWrittenDisplay} | Read={d.TotalDataReadDisplay} | Wear={MetricFormatter.FormatNullable(d.WearLevelUsedPercent, "%", "F0")} | " +
                 $"Rem={MetricFormatter.FormatNullable(d.HealthRemainingPercent, "%", "F0")} | Unsafe={MetricFormatter.FormatInt(d.UnsafeShutdowns)} | " +
@@ -285,7 +371,7 @@ public partial class App : Application
         }
 
         // Capture first-run right-side Advanced Hardware Access panel screenshots (Dark, Light, Bengali, Small Screen) when open
-        var dashNavInitial = vm.NavigationItems.FirstOrDefault(n => n.Key == "dashboard");
+        var dashNavInitial = vm.AllLeafPages.FirstOrDefault(n => n.Key == "dashboard");
         if (dashNavInitial is not null)
             await vm.NavigateCommand.ExecuteAsync(dashNavInitial);
 
@@ -361,23 +447,49 @@ public partial class App : Application
             lines.Add($"AccessPanelAfterContinueStandard={vm.AccessPanel.IsOpen}");
         }
 
-        // Exercise ALL navigation views in live WPF dispatcher and capture screenshots when requested
-        foreach (var item in vm.NavigationItems)
+        // Exercise ALL 17 tree navigation views in live WPF dispatcher and verify parent auto-expansion
+        foreach (var item in vm.AllLeafPages)
         {
             await vm.NavigateCommand.ExecuteAsync(item);
+            if (item.Parent is not null && !item.Parent.IsExpanded)
+                errors.Add($"Parent category '{item.Parent.Key}' did not auto-expand for '{item.Key}'.");
             if (item.Target is SensorDiagnosticsViewModel diagVm && !string.IsNullOrWhiteSpace(screenshotDir))
             {
                 await diagVm.TestSmartCtlCommand.ExecuteAsync(null);
             }
             await WaitForRenderAsync(win);
-            lines.Add($"ViewOK={item.Key}:{item.Label}");
+            lines.Add($"ViewOK={item.Key}:{item.Label} | Parent={item.Parent?.Key ?? "root"}");
 
             if (!string.IsNullOrWhiteSpace(screenshotDir))
                 CaptureWindowPng(win, Path.Combine(screenshotDir, $"{item.Key}.png"));
 
+            // Exercise internal progressive-disclosure tabs on SSD view (Partition Map + SMART & Technical)
+            if (item.Target is SsdNvmeViewModel ssdVm && !string.IsNullOrWhiteSpace(screenshotDir))
+            {
+                int origTab = ssdVm.SelectedTabIndex;
+                ssdVm.SelectedTabIndex = 1;
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "ssd_partitions.png"));
+                ssdVm.SelectedTabIndex = 2;
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(screenshotDir, "ssd_smart.png"));
+                ssdVm.SelectedTabIndex = origTab;
+                await WaitForRenderAsync(win);
+            }
+
             // Read-only UI verification of SMART unhealthy-drive benchmark guard (NEVER runs any benchmark or disk I/O)
             if (item.Target is BenchmarkViewModel benchVm)
             {
+                bool origAdv = benchVm.IsAdvancedExpanded;
+                lines.Add($"BenchmarkAdvancedDefaultCollapsed={!origAdv}");
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                {
+                    benchVm.IsAdvancedExpanded = true;
+                    await WaitForRenderAsync(win);
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "benchmark_advanced.png"));
+                    benchVm.IsAdvancedExpanded = origAdv;
+                    await WaitForRenderAsync(win);
+                }
                 string initialDrive = benchVm.SelectedDriveRoot;
                 lines.Add($"BenchmarkDefaultDrive={initialDrive} | DefaultBlocked={benchVm.IsTargetDriveBlocked} | CanStart={benchVm.CanStartBenchmark}");
 
@@ -404,27 +516,74 @@ public partial class App : Application
                         await WaitForRenderAsync(win);
                     }
                 }
+
+                // Read-only UI verification of strict Read-Only disclosure & consent gate (ZERO disk writes)
+                benchVm.ReadOnlyMode = true;
+                await WaitForRenderAsync(win);
+                lines.Add($"BenchmarkReadOnlyConsentGateCheck=ConsentMissing:{benchVm.IsReadOnlyConsentMissing} | CanStart:{benchVm.CanStartBenchmark}");
+                if (!string.IsNullOrWhiteSpace(screenshotDir))
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "benchmark_ro_consent.png"));
+                benchVm.ReadOnlyMode = false;
+                await WaitForRenderAsync(win);
             }
         }
 
         // Capture Dashboard and About (Developer Profile) in Light theme and return to Dark theme
-        var dashNav = vm.NavigationItems.FirstOrDefault(n => n.Key == "dashboard");
+        var dashNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "dashboard");
         if (dashNav is not null)
             await vm.NavigateCommand.ExecuteAsync(dashNav);
+
+        // Capture resolution & DPI-equivalent DIP viewport checks on Dashboard
+        if (!string.IsNullOrWhiteSpace(screenshotDir))
+        {
+            double origW = win.Width, origH = win.Height;
+            foreach (var (tag, w, h) in new[]
+            {
+                ("vp_1366x768", 1366.0, 768.0),
+                ("vp_1920x1080_150dpi", 1280.0, 720.0),
+                ("vp_1920x1080_200dpi", 960.0, 540.0)
+            })
+            {
+                win.Width = w;
+                win.Height = h;
+                win.UpdateResponsiveAccessPanelLayout();
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(screenshotDir, $"dashboard_{tag}.png"));
+            }
+            win.Width = origW;
+            win.Height = origH;
+            win.UpdateResponsiveAccessPanelLayout();
+            await WaitForRenderAsync(win);
+        }
 
         await vm.ToggleThemeCommand.ExecuteAsync(null);
         await WaitForRenderAsync(win);
         lines.Add($"ThemeAfterToggle1={vm.ThemeButtonLabel}");
         if (!string.IsNullOrWhiteSpace(screenshotDir))
+        {
+            var lightDir = Path.Combine(screenshotDir, "light");
+            Directory.CreateDirectory(lightDir);
             CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_light.png"));
 
-        var aboutNav = vm.NavigationItems.FirstOrDefault(n => n.Key == "about");
-        if (aboutNav is not null)
+            // Capture ALL 27 modules in Light Theme as well as Dark Theme
+            foreach (var item in vm.AllLeafPages)
+            {
+                await vm.NavigateCommand.ExecuteAsync(item);
+                await WaitForRenderAsync(win);
+                CaptureWindowPng(win, Path.Combine(lightDir, $"{item.Key}.png"));
+                if (item.Key == "about")
+                    CaptureWindowPng(win, Path.Combine(screenshotDir, "about_light.png"));
+            }
+            lines.Add($"LightThemeAll27Captured={vm.AllLeafPages.Count}");
+        }
+        else
         {
-            await vm.NavigateCommand.ExecuteAsync(aboutNav);
-            await WaitForRenderAsync(win);
-            if (!string.IsNullOrWhiteSpace(screenshotDir))
-                CaptureWindowPng(win, Path.Combine(screenshotDir, "about_light.png"));
+            var aboutNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "about");
+            if (aboutNav is not null)
+            {
+                await vm.NavigateCommand.ExecuteAsync(aboutNav);
+                await WaitForRenderAsync(win);
+            }
         }
 
         if (dashNav is not null)
@@ -443,7 +602,7 @@ public partial class App : Application
 
         foreach (var bnKey in new[] { "benchmark", "settings", "about" })
         {
-            var navItem = vm.NavigationItems.FirstOrDefault(n => n.Key == bnKey);
+            var navItem = vm.AllLeafPages.FirstOrDefault(n => n.Key == bnKey);
             if (navItem is not null)
             {
                 await vm.NavigateCommand.ExecuteAsync(navItem);
@@ -461,16 +620,65 @@ public partial class App : Application
         await WaitForRenderAsync(win);
         lines.Add($"LanguageAfterToggle2={vm.LanguageButtonLabel} | Title={vm.CurrentPageTitle}");
 
-        // Exercise Pause / Resume / Refresh buttons
+        // Exercise Pause / Resume / Refresh buttons and verify Dismiss -> Reopen of centralized Access Panel
         vm.TogglePauseCommand.Execute(null);
         vm.TogglePauseCommand.Execute(null);
         await vm.RefreshNowCommand.ExecuteAsync(null);
+
+        await vm.AccessPanel.ContinueInStandardModeCommand.ExecuteAsync(null);
+        bool closedAfterDismiss = !vm.AccessPanel.IsOpen;
+        vm.AccessPanel.TogglePanelFromHeaderCommand.Execute(null);
+        bool reopenedFromHeader = vm.AccessPanel.IsOpen;
+        vm.AccessPanel.ClosePanelCommand.Execute(null);
+        lines.Add($"AccessPanelDismissReopenOk={closedAfterDismiss && reopenedFromHeader}");
+
+        // Optional sustained steady-state memory & background process soak audit (zero screenshot bitmap allocations)
+        if (soakPolls > 0)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            using var soakProc = Process.GetCurrentProcess();
+            soakProc.Refresh();
+            double startWs = soakProc.WorkingSet64 / (1024.0 * 1024.0);
+            double startPriv = soakProc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            double startHeap = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+            int startHandles = soakProc.HandleCount;
+            int startThreads = soakProc.Threads.Count;
+
+            var soakTimes = new List<long>(soakPolls);
+            for (int i = 0; i < soakPolls; i++)
+            {
+                var ssw = Stopwatch.StartNew();
+                await coordinator.ForceRefreshAsync(includeSmart: false);
+                soakTimes.Add(ssw.ElapsedMilliseconds);
+                await Task.Delay(200);
+            }
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            soakProc.Refresh();
+            double endWs = soakProc.WorkingSet64 / (1024.0 * 1024.0);
+            double endPriv = soakProc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            double endHeap = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+            int endHandles = soakProc.HandleCount;
+            int endThreads = soakProc.Threads.Count;
+            int activeSmartCtl = Process.GetProcessesByName("smartctl").Length;
+
+            lines.Add($"SoakPolls={soakPolls} | AvgPollMs={soakTimes.Average():F1} | MaxPollMs={soakTimes.Max()}");
+            lines.Add($"SoakWorkingSetMB={startWs:F1}->{endWs:F1} (Delta={endWs - startWs:+0.0;-0.0;0.0})");
+            lines.Add($"SoakPrivateMemMB={startPriv:F1}->{endPriv:F1} (Delta={endPriv - startPriv:+0.0;-0.0;0.0})");
+            lines.Add($"SoakManagedHeapMB={startHeap:F1}->{endHeap:F1} (Delta={endHeap - startHeap:+0.0;-0.0;0.0})");
+            lines.Add($"SoakHandles={startHandles}->{endHandles} | Threads={startThreads}->{endThreads} | LingeringSmartCtl={activeSmartCtl}");
+        }
 
         using var proc = Process.GetCurrentProcess();
         proc.Refresh();
         lines.Add($"WorkingSetMB={proc.WorkingSet64 / (1024.0 * 1024.0):F1}");
         lines.Add($"PrivateMemMB={proc.PrivateMemorySize64 / (1024.0 * 1024.0):F1}");
         lines.Add($"ManagedHeapMB={GC.GetTotalMemory(false) / (1024.0 * 1024.0):F1}");
+        lines.Add($"Handles={proc.HandleCount} | Threads={proc.Threads.Count}");
         lines.Add($"GCCounts=Gen0:{GC.CollectionCount(0)},Gen1:{GC.CollectionCount(1)},Gen2:{GC.CollectionCount(2)}");
         lines.Add($"TotalCpuSec={proc.TotalProcessorTime.TotalSeconds:F2}");
         lines.Add($"UnhandledErrors={errors.Count}");
@@ -481,6 +689,168 @@ public partial class App : Application
         WriteSelfCheckLog(report);
         if (!string.IsNullOrWhiteSpace(screenshotDir))
             File.WriteAllText(Path.Combine(screenshotDir, "validation_summary.txt"), report);
+    }
+
+    private static async Task RunPassiveLongSoakAsync(
+        MainWindow win,
+        MainWindowViewModel vm,
+        ServiceProvider sp,
+        long initMs,
+        int totalMinutes,
+        string? outPath,
+        List<string> errors)
+    {
+        var coordinator = sp.GetRequiredService<TelemetryCoordinator>();
+        var settingsSvc = sp.GetRequiredService<ISettingsService>();
+        var dashNav = vm.AllLeafPages.FirstOrDefault(n => n.Key == "dashboard");
+        if (dashNav is not null)
+            await vm.NavigateCommand.ExecuteAsync(dashNav);
+        if (vm.AccessPanel.IsOpen)
+            await vm.AccessPanel.ContinueInStandardModeCommand.ExecuteAsync(null);
+        await WaitForRenderAsync(win);
+
+        string reportPath = string.IsNullOrWhiteSpace(outPath)
+            ? Path.Combine(ResolveLogDirectory(), "passive_soak_report.txt")
+            : outPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
+
+        using var proc = Process.GetCurrentProcess();
+        int cpuCores = Math.Max(1, Environment.ProcessorCount);
+
+        static long SumChartFrames(DependencyObject root)
+        {
+            long sum = 0;
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is Controls.LiveChartControl lc) sum += lc.RenderedFrameCount;
+                sum += SumChartFrames(child);
+            }
+            return sum;
+        }
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        proc.Refresh();
+
+        var startWallUtc = DateTime.UtcNow;
+        var prevWall = Stopwatch.StartNew();
+        var prevCpu = proc.TotalProcessorTime;
+        double startPrivMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+        double startWsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+        double startHeapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+        int startHandles = proc.HandleCount;
+        int startThreads = proc.Threads.Count;
+
+        int minimizeStartMin = totalMinutes >= 10 ? totalMinutes / 2 : -1;
+        int minimizeEndMin = totalMinutes >= 10 ? Math.Min(totalMinutes - 2, minimizeStartMin + 5) : -1;
+
+        var activeCpuSamples = new List<double>();
+        var minimizedCpuSamples = new List<double>();
+        var uiPingSamplesMs = new List<double>();
+        double peakPrivMb = startPrivMb;
+        double peakWsMb = startWsMb;
+        double peakCpuPct = 0;
+        long hiddenFramesDelta = 0;
+        long restoredFramesDelta = 0;
+        long framesAtMinimize = 0;
+        long framesAtRestore = 0;
+
+        var rows = new List<string>
+        {
+            $"# SystemPulse Pro v{AppIdentity.Version} Passive Monitoring Soak Report",
+            $"StartedUtc={startWallUtc:O}",
+            $"DurationMinutes={totalMinutes} | PollingIntervalMs={settingsSvc.Current.PollingIntervalMs} | LogicalCPUs={cpuCores} | InitMs={initMs}",
+            $"Baseline: PrivMB={startPrivMb:F1} | WsMB={startWsMb:F1} | HeapMB={startHeapMb:F1} | Handles={startHandles} | Threads={startThreads}",
+            "Minute,Mode,CpuPct,PrivMB,WsMB,HeapMB,Handles,Threads,TotalPolls,AvgPollMs,MaxPollMs,UiPingMs,ChartFrames,SmartCtlCount,Errors"
+        };
+
+        File.WriteAllLines(reportPath, rows);
+
+        for (int min = 1; min <= totalMinutes; min++)
+        {
+            bool shouldMinimize = minimizeStartMin > 0 && min > minimizeStartMin && min <= minimizeEndMin;
+            if (shouldMinimize && win.WindowState != WindowState.Minimized)
+            {
+                win.WindowState = WindowState.Minimized;
+                await Task.Delay(500);
+                framesAtMinimize = SumChartFrames(win);
+            }
+            else if (!shouldMinimize && win.WindowState == WindowState.Minimized)
+            {
+                hiddenFramesDelta = SumChartFrames(win) - framesAtMinimize;
+                win.WindowState = WindowState.Normal;
+                await WaitForRenderAsync(win);
+                framesAtRestore = SumChartFrames(win);
+            }
+
+            // Wait 60 seconds of real passive background monitoring
+            await Task.Delay(TimeSpan.FromSeconds(60));
+
+            // Measure UI thread responsiveness ping
+            var uiSw = Stopwatch.StartNew();
+            await win.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+            uiSw.Stop();
+            double uiPingMs = uiSw.Elapsed.TotalMilliseconds;
+            uiPingSamplesMs.Add(uiPingMs);
+
+            proc.Refresh();
+            double elapsedSec = Math.Max(0.1, prevWall.Elapsed.TotalSeconds);
+            var curCpu = proc.TotalProcessorTime;
+            double cpuPct = ((curCpu - prevCpu).TotalSeconds / (elapsedSec * cpuCores)) * 100.0;
+            prevCpu = curCpu;
+            prevWall.Restart();
+
+            if (cpuPct > peakCpuPct) peakCpuPct = cpuPct;
+            if (shouldMinimize) minimizedCpuSamples.Add(cpuPct);
+            else activeCpuSamples.Add(cpuPct);
+
+            double privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            double wsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+            double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+            if (privMb > peakPrivMb) peakPrivMb = privMb;
+            if (wsMb > peakWsMb) peakWsMb = wsMb;
+
+            long chartFrames = SumChartFrames(win);
+            if (minimizeEndMin > 0 && min == minimizeEndMin + 1)
+                restoredFramesDelta = chartFrames - framesAtRestore;
+
+            int smartCount = Process.GetProcessesByName("smartctl").Length;
+            string modeTag = shouldMinimize ? "Minimized" : "Active";
+            string csvLine = $"{min},{modeTag},{cpuPct:F2},{privMb:F1},{wsMb:F1},{heapMb:F1},{proc.HandleCount},{proc.Threads.Count},{coordinator.TotalPollCount},{coordinator.AveragePollDurationMs:F1},{coordinator.MaxPollDurationMs},{uiPingMs:F2},{chartFrames},{smartCount},{errors.Count}";
+            rows.Add(csvLine);
+            File.WriteAllLines(reportPath, rows);
+        }
+
+        if (win.WindowState == WindowState.Minimized)
+        {
+            hiddenFramesDelta = SumChartFrames(win) - framesAtMinimize;
+            win.WindowState = WindowState.Normal;
+            await WaitForRenderAsync(win);
+        }
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        proc.Refresh();
+        double endPrivMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+        double endWsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+        double endHeapMb = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+
+        rows.Add($"# SUMMARY");
+        rows.Add($"CompletedUtc={DateTime.UtcNow:O}");
+        rows.Add($"ActiveAvgCpuPct={(activeCpuSamples.Count > 0 ? activeCpuSamples.Average() : 0):F2} | MinimizedAvgCpuPct={(minimizedCpuSamples.Count > 0 ? minimizedCpuSamples.Average() : 0):F2} | PeakCpuPct={peakCpuPct:F2}");
+        rows.Add($"PrivateMemMB={startPrivMb:F1}->{endPrivMb:F1} (Delta={endPrivMb - startPrivMb:+0.0;-0.0;0.0}, Peak={peakPrivMb:F1})");
+        rows.Add($"WorkingSetMB={startWsMb:F1}->{endWsMb:F1} (Delta={endWsMb - startWsMb:+0.0;-0.0;0.0}, Peak={peakWsMb:F1})");
+        rows.Add($"ManagedHeapMB={startHeapMb:F1}->{endHeapMb:F1} (Delta={endHeapMb - startHeapMb:+0.0;-0.0;0.0})");
+        rows.Add($"Handles={startHandles}->{proc.HandleCount} | Threads={startThreads}->{proc.Threads.Count}");
+        rows.Add($"OrganicPolls={coordinator.TotalPollCount} | AvgPollMs={coordinator.AveragePollDurationMs:F1} | MaxPollMs={coordinator.MaxPollDurationMs}");
+        rows.Add($"UiPingAvgMs={(uiPingSamplesMs.Count > 0 ? uiPingSamplesMs.Average() : 0):F2} | UiPingMaxMs={(uiPingSamplesMs.Count > 0 ? uiPingSamplesMs.Max() : 0):F2}");
+        rows.Add($"HiddenMinimizedChartFramesDelta={hiddenFramesDelta} | RestoredChartFramesDelta={restoredFramesDelta}");
+        rows.Add($"LingeringSmartCtl={Process.GetProcessesByName("smartctl").Length} | UnhandledErrors={errors.Count}");
+        File.WriteAllLines(reportPath, rows);
     }
 
     private static async Task WaitForRenderAsync(MainWindow win)
@@ -564,6 +934,14 @@ public partial class App : Application
     {
         try
         {
+            // Immediately stop any active diagnostic/stress worker process cleanly before tearing down services
+            _serviceProvider?.GetService<ISafetySupervisor>()?.RequestEmergencyStop("Application exiting.", immediateKill: true);
+        }
+        catch { }
+
+        try
+        {
+            _serviceProvider?.GetService<MainWindowViewModel>()?.Dispose();
             _serviceProvider?.GetService<TelemetryCoordinator>()?.Dispose();
             _serviceProvider?.Dispose();
         }

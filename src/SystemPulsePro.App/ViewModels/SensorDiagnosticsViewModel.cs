@@ -12,7 +12,6 @@ namespace SystemPulsePro.App.ViewModels;
 
 public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
 {
-    private const string PawnIoOfficialReleaseUrl = "https://github.com/namazso/PawnIO.Setup/releases";
     private const string SmartmontoolsOfficialUrl = "https://github.com/smartmontools/smartmontools/releases";
 
     private readonly TelemetryCoordinator _coordinator;
@@ -23,6 +22,9 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
     private readonly AdvancedHardwareAccessViewModel _accessPanel;
 
     private IReadOnlyList<SensorDiagnosticEntry> _allDiagnostics = [];
+
+    /// <summary>Single source of truth for privilege level, PawnIO status, and centralized hardware access workflow.</summary>
+    public AdvancedHardwareAccessViewModel AccessStatus => _accessPanel;
 
     public override string ModuleKey => "diagnostics";
     public override string Title => "Hardware Access & Sensor Diagnostics";
@@ -106,7 +108,8 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
         ISystemPrivilegeService privilegeService,
         ISmartDiagnosticsService smartService,
         IReportExportService exportService,
-        AdvancedHardwareAccessViewModel accessPanel)
+        AdvancedHardwareAccessViewModel accessPanel,
+        UiStateService? uiState = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -114,6 +117,24 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
         _smartService = smartService;
         _exportService = exportService;
         _accessPanel = accessPanel;
+        AttachUiState(uiState, defaultTab: 0);
+    }
+
+    [RelayCommand]
+    private void CopyDiagnosticsTable()
+    {
+        var tsv = UiStateService.BuildTsv(
+            FilteredDiagnostics,
+            ("Domain", d => d.Domain),
+            ("Metric", d => d.MetricName),
+            ("Value", d => d.CurrentValue),
+            ("Status", d => d.StatusLabel),
+            ("Source", d => d.DataSource),
+            ("Last OK", d => d.LastSuccessDisplay),
+            ("Reason", d => d.ReasonDetail),
+            ("Solution", d => d.ActionableSolution));
+        if (UiStateService.TryCopyText(tsv))
+            ActionNotice = $"Copied {FilteredDiagnostics.Count} sensor diagnostic rows (TSV).";
     }
 
     [RelayCommand]
@@ -258,155 +279,13 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
     }
 
     [RelayCommand]
-    private async Task SelectStandardModeAsync()
-    {
-        var s = _settingsService.Current;
-        s.PreferredAccessMode = HardwareAccessMode.Standard;
-        await _settingsService.SaveAsync(s);
-        PreferredAccessMode = HardwareAccessMode.Standard;
-        ActionNotice = IsAdministrator
-            ? "Preference saved to Standard Mode. Next normal launch will run without requesting elevation."
-            : "Standard Mode active: safe non-elevated monitoring using Windows APIs, NVML, and bundled smartctl.";
-    }
-
-    [RelayCommand]
-    private async Task SelectAdvancedModeAsync()
-    {
-        var s = _settingsService.Current;
-        s.PreferredAccessMode = HardwareAccessMode.Advanced;
-        s.LastSelectedModuleKey = ModuleKey;
-        await _settingsService.SaveAsync(s);
-        PreferredAccessMode = HardwareAccessMode.Advanced;
-
-        if (IsAdministrator && PawnIoState == PawnIoDriverState.RunningAccessible)
-        {
-            ActionNotice = "Advanced Hardware Mode is already active (Administrator + signed PawnIO running and accessible).";
-            return;
-        }
-
-        if (PawnIoState == PawnIoDriverState.NotInstalled)
-        {
-            _accessPanel.OpenPanel();
-            await _accessPanel.EnableAdvancedModeCommand.ExecuteAsync(null);
-            ActionNotice = "Integrated PawnIO driver setup opened. Review and approve the signed driver setup in the right-side panel.";
-            return;
-        }
-
-        if (!IsAdministrator)
-        {
-            await RequestElevationAsync();
-        }
-        else
-        {
-            ActionNotice = $"Advanced Mode selected, but PawnIO state is '{PawnIoBadge}'. Review PawnIO service status and click 'Refresh Diagnostics'.";
-        }
-    }
-
-    [RelayCommand]
-    private async Task RequestElevationAsync()
-    {
-        var confirm = MessageBox.Show(
-            "Restart SystemPulse Pro with Administrator privileges?\n\n" +
-            "• Preserves your settings, portable mode, monitoring history, and current page.\n" +
-            "• May unlock CPU package temperature (Tctl/Tdie), CCD/core clocks, voltages, CPU power, and SuperIO motherboard fans/voltages (when paired with the signed PawnIO driver and supported by hardware).\n" +
-            "• Grants full raw SMART IOCTL access on SATA/NVMe controllers.\n" +
-            "• Never disables Secure Boot, HVCI Memory Integrity, UAC, or Windows Defender.",
-            "Explicit Approval — Restart as Administrator",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-
-        if (confirm != MessageBoxResult.Yes)
-            return;
-
-        var outcome = await Core.Analytics.HardwareAccessWorkflow.RequestAdministratorElevationAsync(
-            _settingsService,
-            _privilegeService,
-            ModuleKey,
-            IsAdministrator);
-
-        if (outcome == ElevationRelaunchOutcome.LaunchedElevated)
-        {
-            Application.Current.Shutdown();
-        }
-        else if (outcome == ElevationRelaunchOutcome.AlreadyElevated)
-        {
-            ActionNotice = "SystemPulse Pro is already running with Administrator privileges.";
-        }
-        else
-        {
-            ActionNotice = "Administrator elevation was cancelled or declined at the Windows UAC prompt. Remaining safely in Standard Mode.";
-        }
-    }
-
-    [RelayCommand]
-    private void OpenPawnIoGuidedSetup()
-    {
-        var confirm = MessageBox.Show(
-            "Open the official PawnIO Releases page in your browser?\n\n" +
-            "About PawnIO (used by LibreHardwareMonitor 0.9.6):\n" +
-            "• Microsoft-signed kernel driver that safely replaces legacy vulnerable WinRing0 (CVE-2020-14979).\n" +
-            "• Fully compatible with Windows 11 Secure Boot and HVCI Memory Integrity.\n" +
-            "• SystemPulse Pro NEVER silently installs or modifies any kernel driver.\n\n" +
-            $"Official URL:\n{PawnIoOfficialReleaseUrl}\n\n" +
-            "After downloading PawnIO_setup.exe, install it with UAC approval and click 'Restart as Administrator'.",
-            "Explicit Approval — Official PawnIO Setup",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Information);
-
-        if (confirm == MessageBoxResult.Yes)
-        {
-            bool opened = _privilegeService.TryOpenOfficialUrl(PawnIoOfficialReleaseUrl);
-            ActionNotice = opened
-                ? "Opened official PawnIO GitHub releases page in your default browser."
-                : $"Could not launch browser automatically. Official URL: {PawnIoOfficialReleaseUrl}";
-        }
-    }
-
-    [RelayCommand]
-    private void RunApprovedPawnIoInstaller()
-    {
-        var dlg = new OpenFileDialog
-        {
-            Title = "Select Downloaded Official PawnIO_setup.exe",
-            Filter = "PawnIO Installer (PawnIO_setup.exe)|PawnIO_setup.exe|Executables (*.exe)|*.exe"
-        };
-
-        if (dlg.ShowDialog() != true)
-            return;
-
-        var verify = _privilegeService.VerifyPawnIoPackage(dlg.FileName);
-        if (!verify.IsValid)
-        {
-            ActionNotice = verify.Summary;
-            MessageBox.Show(
-                $"The selected file failed digital signature verification and will not be launched:\n\n{verify.Summary}\n\nDownload only the official Microsoft-signed PawnIO release from:\n{PawnIoOfficialReleaseUrl}",
-                "Signature Verification Failed — Launch Blocked",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return;
-        }
-
-        var confirm = MessageBox.Show(
-            $"Launch the verified signed driver installer with explicit Windows UAC approval?\n\n{dlg.FileName}\n{verify.Summary}\n\n" +
-            "• Secure Boot, HVCI Memory Integrity, and Windows Defender remain fully enabled.\n" +
-            "• No persistent elevated SystemPulse Pro background service is created.",
-            "Explicit Approval — Install Signed PawnIO Driver",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-
-        if (confirm == MessageBoxResult.Yes)
-        {
-            bool started = _privilegeService.TryLaunchApprovedInstaller(dlg.FileName);
-            ActionNotice = started
-                ? "Launched verified signed PawnIO installer. Click 'Refresh Diagnostics' after installation finishes."
-                : "Installer launch was cancelled or blocked by UAC.";
-        }
-    }
-
-    [RelayCommand]
     private async Task ExportDiagnosticReportAsync()
     {
-        var exportDir = _settingsService.Current.DefaultExportDirectory;
+        var s = _settingsService.Current;
+        var exportDir = s.DefaultExportDirectory;
+        var prefix = s.RedactSensitiveIdentifiersInExports
+            ? "SystemPulsePro_HardwareAccess_Redacted"
+            : $"SystemPulsePro_HardwareAccess_{Environment.MachineName}";
         var dlg = new SaveFileDialog
         {
             Title = "Export Hardware Access Diagnostic Report",
@@ -414,7 +293,7 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
             InitialDirectory = Directory.Exists(exportDir)
                 ? exportDir
                 : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            FileName = $"SystemPulsePro_HardwareAccess_{Environment.MachineName}_{DateTime.Now:yyyyMMdd_HHmmss}.txt"
+            FileName = $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}.txt"
         };
 
         if (dlg.ShowDialog() != true)
@@ -422,8 +301,7 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
 
         try
         {
-            var env = _privilegeService.GetDiagnosticStatus(_settingsService.Current);
-            var s = _settingsService.Current;
+            var env = _privilegeService.GetDiagnosticStatus(s);
             var saved = await _exportService.ExportHardwareDiagnosticsReportAsync(
                 dlg.FileName,
                 _coordinator.LatestSnapshot,
@@ -502,7 +380,9 @@ public sealed partial class SensorDiagnosticsViewModel : ModuleViewModelBase
     private async Task RefreshDiagnosticsAsync()
     {
         ActionNotice = "Refreshing hardware sensors, PawnIO driver status, & SMART diagnostics...";
+        _privilegeService.InvalidateDiagnosticCache();
         await _coordinator.ForceRefreshAsync(includeSmart: true);
+        _accessPanel.RefreshFromCurrentState(forceInvalidateCache: true);
         RefreshEnvironmentCards();
         ActionNotice = $"Diagnostics refreshed at {DateTime.Now:HH:mm:ss}.";
     }

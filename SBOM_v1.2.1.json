@@ -1,0 +1,123 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-09T07:45:00Z",
+    "component": {
+      "type": "application",
+      "name": "SystemPulse Pro",
+      "version": "1.2.1",
+      "author": "Md. Arafat Islam",
+      "licenses": [{ "license": { "id": "MIT" } }],
+      "description": "Offline Windows Hardware Monitoring, Diagnostics & Advanced Performance/Stability Suite"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "LibreHardwareMonitorLib",
+      "version": "0.9.6",
+      "purl": "pkg:nuget/LibreHardwareMonitorLib@0.9.6",
+      "licenses": [{ "license": { "id": "MPL-2.0" } }]
+    },
+    {
+      "type": "library",
+      "name": "CommunityToolkit.Mvvm",
+      "version": "8.4.2",
+      "purl": "pkg:nuget/CommunityToolkit.Mvvm@8.4.2",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "Microsoft.Data.Sqlite",
+      "version": "10.0.x",
+      "purl": "pkg:nuget/Microsoft.Data.Sqlite",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "Microsoft.Extensions.DependencyInjection",
+      "version": "10.0.x",
+      "purl": "pkg:nuget/Microsoft.Extensions.DependencyInjection",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "System.Management",
+      "version": "10.0.x",
+      "purl": "pkg:nuget/System.Management",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "Vortice.Direct3D11",
+      "version": "3.8.3",
+      "purl": "pkg:nuget/Vortice.Direct3D11@3.8.3",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "Vortice.DXGI",
+      "version": "3.8.3",
+      "purl": "pkg:nuget/Vortice.DXGI@3.8.3",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "Vortice.D3DCompiler",
+      "version": "3.8.3",
+      "purl": "pkg:nuget/Vortice.D3DCompiler@3.8.3",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "application",
+      "name": "smartmontools (smartctl.exe)",
+      "version": "7.5-r5714",
+      "licenses": [{ "license": { "id": "GPL-2.0-or-later" } }],
+      "description": "Unmodified out-of-process CLI bundled under tools/smartmontools with COPYING.txt and SOURCE_OFFER.txt"
+    },
+    {
+      "type": "library",
+      "name": "open-mpi/hwloc (adapted topology-windows.c)",
+      "version": "560beb35f5a5bda36d6e2de383ce8d750fc3f071",
+      "licenses": [{ "license": { "id": "BSD-3-Clause" } }]
+    },
+    {
+      "type": "library",
+      "name": "microsoft/X-Mem (adapted pointer-chasing latency & NUMA)",
+      "version": "5c2d5c6bf2c899c838bf6af07fadaeb5c0a261e9",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "ssvb/tinymembench (adapted cache-to-RAM sweep)",
+      "version": "a2cf6d7e382e3aea1eb39173174d9fa28cad15f3",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "wilicc/gpu-burn (adapted SGEMM + compare.cu in HLSL)",
+      "version": "0d19c94dcb2e9b6858b7586a4c327674cd67113b",
+      "licenses": [{ "license": { "id": "BSD-2-Clause" } }]
+    },
+    {
+      "type": "library",
+      "name": "GpuZelenograd/memtest_vulkan (adapted VRAM compute test in HLSL)",
+      "version": "fd9ff59cde85cf11e25263e3f32d7adae0ba5e3b",
+      "licenses": [{ "license": { "id": "Zlib" } }]
+    },
+    {
+      "type": "library",
+      "name": "CrystalDiskInfo (adapted SMART / NVMe IOCTL rules)",
+      "version": "9.9.5",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    },
+    {
+      "type": "library",
+      "name": "CrystalDiskMark (adapted DiskSpd profile methodology)",
+      "version": "9.0.3",
+      "licenses": [{ "license": { "id": "MIT" } }]
+    }
+  ]
+}

@@ -3,68 +3,104 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="SystemPulse Pro Setup"
         Icon="pack://application:,,,/app.ico"
-        Width="590" Height="455"
-        ResizeMode="NoResize"
+        Width="610" Height="490"
+        MinWidth="540" MinHeight="430"
+        ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         Background="#0B0F17" Foreground="#F1F5F9"
-        FontFamily="Segoe UI Variable Display, Segoe UI, Nirmala UI">
-    <Grid Margin="28,22">
+        FontFamily="Segoe UI Variable Text, Segoe UI Variable Display, Segoe UI, Nirmala UI"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Grid Margin="26,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,16">
-            <TextBlock x:Name="HeaderTitle" Text="Install SystemPulse Pro v1.1.2" FontSize="22" FontWeight="SemiBold" Foreground="#F1F5F9"/>
-            <TextBlock x:Name="HeaderSubtitle"
-                       Text="Hardware Monitoring, Diagnostics &amp; Performance Analysis · Developed by Md. Arafat Islam (CSE, UIU · Bangladesh)"
-                       FontSize="12" Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>
-        </StackPanel>
-
-        <!-- Body -->
-        <Border Grid.Row="1" Background="#141C2B" BorderBrush="#222F45" BorderThickness="1" CornerRadius="10" Padding="18">
-            <StackPanel>
-                <!-- Existing Installation Banner (Upgrade / Repair) -->
-                <Border x:Name="ExistingInstallBanner" Visibility="Collapsed"
-                        Background="#172554" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,12">
-                    <TextBlock x:Name="ExistingInstallText" FontSize="12" Foreground="#E0F2FE" TextWrapping="Wrap"/>
-                </Border>
-
-                <!-- Install / Upgrade / Repair Options -->
-                <StackPanel x:Name="InstallPanel">
-                    <TextBlock Text="INSTALL LOCATION (PER-USER — WORKS UNDER ANY WINDOWS USERNAME)" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A3B8" Margin="0,0,0,6"/>
-                    <TextBox x:Name="InstallDirBox" Background="#0E1420" Foreground="#F1F5F9" BorderBrush="#334666"
-                             Padding="10,7" FontSize="12.5" Margin="0,0,0,12"/>
-                    <CheckBox x:Name="StartMenuCheck" Content="Create Start Menu shortcut" IsChecked="True" Foreground="#F1F5F9" Margin="0,3"/>
-                    <CheckBox x:Name="DesktopCheck" Content="Create Desktop shortcut" IsChecked="True" Foreground="#F1F5F9" Margin="0,3"/>
-                    <CheckBox x:Name="LaunchCheck" Content="Launch SystemPulse Pro after setup completes" IsChecked="True" Foreground="#F1F5F9" Margin="0,3"/>
-                    <TextBlock Text="Includes self-contained .NET 10 runtime, bundled Smartmontools 7.5 (GPLv2), MIT/MPL-2.0 notices, and full Upgrade/Repair/Uninstall support. Never installs kernel drivers silently or alters Windows security protections."
-                               FontSize="11" Foreground="#64748B" TextWrapping="Wrap" Margin="0,10,0,0"/>
-                </StackPanel>
-
-                <!-- Uninstall Options -->
-                <StackPanel x:Name="UninstallPanel" Visibility="Collapsed">
-                    <TextBlock x:Name="UninstallPathText" FontSize="13" Foreground="#F1F5F9" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                    <CheckBox x:Name="RemoveDataCheck" Content="Also delete local settings and SQLite telemetry history (%LOCALAPPDATA%\SystemPulsePro)"
-                              IsChecked="False" Foreground="#F1F5F9" Margin="0,4"/>
-                    <TextBlock Text="All application binaries, shortcuts, and Windows Apps &amp; Features entries will be cleanly removed."
-                               FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,12,0,0"/>
-                </StackPanel>
-
-                <!-- Progress -->
-                <StackPanel Margin="0,14,0,0">
-                    <ProgressBar x:Name="SetupProgress" Height="8" Minimum="0" Maximum="100" Value="0" Foreground="#38BDF8" Background="#223047" BorderThickness="0"/>
-                    <TextBlock x:Name="StatusText" Text="Ready." FontSize="12" Foreground="#94A3B8" Margin="0,7,0,0"/>
-                </StackPanel>
+        <!-- Header with EN / বাংলা Toggle -->
+        <Grid Grid.Row="0" Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                <TextBlock x:Name="HeaderTitle" Text="Install SystemPulse Pro v1.2.2" FontSize="20" FontWeight="SemiBold" Foreground="#F1F5F9"/>
+                <TextBlock x:Name="HeaderSubtitle"
+                           Text="Hardware Monitoring, Diagnostics &amp; Performance Analysis · Developed by Md. Arafat Islam (CSE, UIU · Bangladesh)"
+                           FontSize="11.5" Foreground="#94A3B8" Margin="0,4,0,0" TextWrapping="Wrap"/>
             </StackPanel>
+            <Button x:Name="LangToggleBtn" Grid.Column="1" Content="বাংলা" Click="OnToggleLanguageClick"
+                    VerticalAlignment="Top" Padding="10,5" FontSize="11.5"
+                    Background="#141C2B" Foreground="#E2E8F0" BorderBrush="#334666" BorderThickness="1" Cursor="Hand"/>
+        </Grid>
+
+        <!-- Responsive Scrollable Body -->
+        <Border Grid.Row="1" Background="#141C2B" BorderBrush="#222F45" BorderThickness="1" CornerRadius="10" Padding="18">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <!-- Existing Installation Banner (Upgrade / Repair) -->
+                    <Border x:Name="ExistingInstallBanner" Visibility="Collapsed"
+                            Background="#172554" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,12">
+                        <TextBlock x:Name="ExistingInstallText" FontSize="12" Foreground="#E0F2FE" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <!-- STEP 1: Install / Upgrade / Repair Options -->
+                    <StackPanel x:Name="InstallPanel">
+                        <TextBlock x:Name="InstallLocLabel" Text="INSTALL LOCATION (PER-USER — STANDARD PRIVILEGES)" FontSize="10.5" FontWeight="SemiBold" Foreground="#94A3B8" Margin="0,0,0,6"/>
+                        <TextBox x:Name="InstallDirBox" Background="#0E1420" Foreground="#F1F5F9" BorderBrush="#334666"
+                                 Padding="10,7" FontSize="12.5" Margin="0,0,0,12"/>
+                        <CheckBox x:Name="StartMenuCheck" Content="Create Start Menu shortcut" IsChecked="True" Foreground="#F1F5F9" Margin="0,3"/>
+                        <CheckBox x:Name="DesktopCheck" Content="Create Desktop shortcut" IsChecked="True" Foreground="#F1F5F9" Margin="0,3"/>
+                        <TextBlock x:Name="InstallFootNote"
+                                   Text="Includes self-contained .NET 10 runtime, isolated worker &amp; updater helpers, Smartmontools 7.5 (GPLv2), and license notices. Launches in Standard Mode only after you click Finish; never installs kernel drivers silently."
+                                   FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                    </StackPanel>
+
+                    <!-- STEP 1 (ALT): Uninstall Options -->
+                    <StackPanel x:Name="UninstallPanel" Visibility="Collapsed">
+                        <TextBlock x:Name="UninstallPathText" FontSize="12.5" Foreground="#F1F5F9" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                        <CheckBox x:Name="RemoveDataCheck" Content="Also delete local settings and SQLite telemetry history (%LOCALAPPDATA%\SystemPulsePro)"
+                                  IsChecked="False" Foreground="#F1F5F9" Margin="0,4"/>
+                        <TextBlock x:Name="UninstallFootNote"
+                                   Text="Only SystemPulse Pro installed files, shortcuts, and Apps &amp; Features entries are removed; unrelated user files are preserved."
+                                   FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,12,0,0"/>
+                    </StackPanel>
+
+                    <!-- STEP 2: Dedicated Completion Page (Shown ONLY after verified completion; waits for Finish) -->
+                    <StackPanel x:Name="CompletionPanel" Visibility="Collapsed">
+                        <Border Background="#0F291E" BorderBrush="#22C55E" BorderThickness="1" CornerRadius="8" Padding="14,11" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock x:Name="CompletionHeading" Text="Installation Complete" FontSize="15" FontWeight="SemiBold" Foreground="#DCFCE7"/>
+                                <TextBlock x:Name="CompletionSummary" FontSize="12" Foreground="#BBF7D0" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <CheckBox x:Name="CompletionLaunchCheck"
+                                  Content="Launch SystemPulse Pro"
+                                  IsChecked="True"
+                                  Foreground="#F1F5F9"
+                                  FontSize="13"
+                                  FontWeight="Medium"
+                                  Margin="2,4,0,8"/>
+
+                        <TextBlock x:Name="CompletionStandardModeNote"
+                                   Text="SystemPulse Pro opens in Standard Mode with normal user privileges. Advanced Mode elevation and optional PawnIO driver installation always require your separate explicit approval."
+                                   FontSize="11.2" Foreground="#94A3B8" TextWrapping="Wrap" Margin="2,0,0,0"/>
+                    </StackPanel>
+
+                    <!-- Progress & Live Status -->
+                    <StackPanel Margin="0,14,0,0">
+                        <ProgressBar x:Name="SetupProgress" Height="8" Minimum="0" Maximum="100" Value="0" Foreground="#38BDF8" Background="#223047" BorderThickness="0"/>
+                        <TextBlock x:Name="StatusText" Text="Ready." FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
         </Border>
 
-        <!-- Footer Attribution & Buttons -->
-        <Grid Grid.Row="2" Margin="0,16,0,0">
-            <TextBlock Text="© 2026 Md. Arafat Islam · iamarafatislam41@gmail.com · 100% Offline"
-                       FontSize="10.8" Foreground="#64748B" VerticalAlignment="Center"/>
+        <!-- Footer Attribution & Action Buttons -->
+        <Grid Grid.Row="2" Margin="0,14,0,0">
+            <TextBlock x:Name="FooterAttribution" Text="© 2026 Md. Arafat Islam · iamarafatislam41@gmail.com"
+                       FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="RepairBtn" Content="Repair" Click="OnRepairClick" Padding="14,8" Margin="0,0,8,0"
                         Visibility="Collapsed"
@@ -75,7 +111,7 @@
                 <Button x:Name="CancelBtn" Content="Close" Click="OnCloseClick" Padding="16,8" Margin="0,0,8,0"
                         Background="#1A2438" Foreground="#F1F5F9" BorderBrush="#334666" BorderThickness="1" Cursor="Hand"/>
                 <Button x:Name="ActionBtn" Content="Install" Click="OnActionClick" Padding="20,8"
-                        Background="#0284C7" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand"/>
+                        Background="#0369A1" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand"/>
             </StackPanel>
         </Grid>
     </Grid>

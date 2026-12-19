@@ -1,3 +1,4 @@
+using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
 
 namespace SystemPulsePro.Core.Services;
@@ -69,6 +70,9 @@ public interface IHistoryRepository
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<DailyEnergySummary>> GetDailyEnergyHistoryAsync(int days = 30, CancellationToken cancellationToken = default);
     Task<long> GetDatabaseSizeBytesAsync(CancellationToken cancellationToken = default);
+    Task InsertDiagnosticRunAsync(DiagnosticRunRecord record, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    Task<IReadOnlyList<DiagnosticRunRecord>> GetDiagnosticRunsAsync(DiagnosticToolKind? toolKind = null, int limit = 50, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<DiagnosticRunRecord>>([]);
 }
 
 public interface ISettingsService
@@ -83,6 +87,7 @@ public interface ISettingsService
 public interface ISystemPrivilegeService
 {
     EnvironmentDiagnosticStatus GetDiagnosticStatus(AppSettings settings);
+    void InvalidateDiagnosticCache() { }
     PawnIoDiagnosticInfo ProbePawnIoDiagnostics();
     bool TryRelaunchAsAdministrator(string? preserveModuleKey = null);
     ElevationRelaunchOutcome RelaunchAsAdministrator(string? preserveModuleKey = null, string? pendingVerifiedPawnIoPath = null);
@@ -144,4 +149,25 @@ public interface IReportExportService
         string filePath,
         IReadOnlyList<TelemetryHistorySample> history,
         CancellationToken cancellationToken = default);
+
+    Task<string> ExportDiagnosticRunHtmlAsync(
+        string filePath,
+        DiagnosticRunRecord run,
+        DiagnosticRunRecord? previousRun = null,
+        bool redactSensitiveData = true,
+        DeveloperProfile? developerProfile = null,
+        CancellationToken cancellationToken = default) => Task.FromResult(filePath);
+
+    Task<string> ExportDiagnosticRunCsvAsync(
+        string filePath,
+        DiagnosticRunRecord run,
+        bool redactSensitiveData = true,
+        CancellationToken cancellationToken = default) => Task.FromResult(filePath);
+
+    Task<string> ExportDiagnosticRunJsonAsync(
+        string filePath,
+        DiagnosticRunRecord run,
+        DiagnosticRunRecord? previousRun = null,
+        bool redactSensitiveData = true,
+        CancellationToken cancellationToken = default) => Task.FromResult(filePath);
 }

@@ -79,7 +79,8 @@ public sealed class WmiHardwareInventoryService : IHardwareInventoryService
         try
         {
             using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT Voltage, RemainingCapacity, ChargeRate, DischargeRate, Charging, Discharging FROM BatteryStatus");
-            foreach (ManagementObject obj in searcher.Get())
+            using var collection = searcher.Get();
+            foreach (ManagementObject obj in collection)
             {
                 using (obj)
                 {
@@ -431,7 +432,8 @@ public sealed class WmiHardwareInventoryService : IHardwareInventoryService
         {
             using var searcher = new ManagementObjectSearcher(scope, query);
             searcher.Options.Timeout = TimeSpan.FromSeconds(4);
-            foreach (ManagementObject obj in searcher.Get())
+            using var collection = searcher.Get();
+            foreach (ManagementObject obj in collection)
             {
                 using (obj)
                 {

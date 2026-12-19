@@ -20,9 +20,9 @@ All components operate 100% offline during normal monitoring with zero telemetry
 
 1. .NET 10 Runtime, WPF Desktop Framework & System Libraries (Microsoft Corporation)
    Packages: Microsoft.NETCore.App, Microsoft.WindowsDesktop.App,
-             Microsoft.Extensions.DependencyInjection (10.0.15),
-             Microsoft.Extensions.DependencyInjection.Abstractions (10.0.15),
-             System.Management (10.0.15), System.CodeDom (10.0.15),
+             Microsoft.Extensions.DependencyInjection (10.0.16),
+             Microsoft.Extensions.DependencyInjection.Abstractions (10.0.16),
+             System.Management (10.0.16), System.CodeDom (10.0.16),
              System.IO.Ports (10.0.3), System.IO.FileSystem.AccessControl (5.0.0)
    License: MIT License
    Source: https://github.com/dotnet/runtime | https://github.com/dotnet/wpf
@@ -40,7 +40,7 @@ All components operate 100% offline during normal monitoring with zero telemetry
    License: MIT License
    Source: https://github.com/CommunityToolkit/dotnet
 
-4. Microsoft.Data.Sqlite (v10.0.15) & SQLitePCLRaw (v2.1.13) / SQLite
+4. Microsoft.Data.Sqlite (v10.0.16) & SQLitePCLRaw (v2.1.14) / SQLite
    Packages: Microsoft.Data.Sqlite, Microsoft.Data.Sqlite.Core (MIT),
              SQLitePCLRaw.bundle_e_sqlite3, SQLitePCLRaw.core,
              SQLitePCLRaw.lib.e_sqlite3, SQLitePCLRaw.provider.e_sqlite3 (Apache-2.0),
@@ -116,8 +116,102 @@ All components operate 100% offline during normal monitoring with zero telemetry
       UAC, and Windows Defender fully enabled.
 
 13. Microsoft DiskSpd (`diskspd.exe`, Optional External)
-    License: MIT License
+    License: Source code is MIT License; official Microsoft-signed precompiled
+             binary release (`DiskSpd.ZIP`) is governed by the Microsoft
+             Software License Terms (EULA Section 2 prohibits redistribution).
     Source: https://github.com/microsoft/diskspd
-    Integration: NOT bundled; optional external CLI invoked against isolated
-    temporary scratch files when configured by the user. SystemPulse Pro uses
-    its built-in safe Async Direct I/O fallback engine when absent.
+    Redistribution Restriction & Integration Policy:
+    - NOT bundled in this Git repository, Portable ZIP, or Windows Installer.
+    - Optional external CLI invoked only if the user obtains it independently
+      and configures its path in Settings. When absent, SystemPulse Pro uses
+      its built-in unbuffered async overlapped I/O engine (`FILE_FLAG_NO_BUFFERING`).
+
+-------------------------------------------------------------------------------
+4. UPSTREAM OPEN-SOURCE METHODOLOGY & CLEAN-ROOM C# ATTRIBUTIONS (MIT)
+-------------------------------------------------------------------------------
+
+14. CrystalDiskInfo (`v9.9.5`, upstream commit `cabe686`)
+    Copyright: (c) 2008-2026 hiyohiyo / Noriyuki Miyazaki;
+               NVMeInterpreter & SlotSpeedGetter modules (c) Minkyu Kim
+    License: MIT License
+    Source: https://github.com/hiyohiyo/CrystalDiskInfo
+    Integration:
+    - Clean-room C# adaptation in `NvmeSmartLogParser.cs`,
+      `CrystalDiskInfoSmartEvaluator.cs`, and `CrystalDiskStorageProbeService.cs`
+      for native Windows `IOCTL_STORAGE_QUERY_PROPERTY` NVMe SMART/Identify
+      probing, PCIe slot speed lookup (`SetupAPI DEVPKEY_PciDevice_*`), vendor-
+      calibrated SSD wear/write decoding, ATA POH normalization, and upstream-
+      equivalent `CheckDiskStatus` (`Good`/`Caution`/`Bad`/`Unknown`) evaluation.
+    - No CrystalDiskInfo executables or verbatim C++ source files are bundled.
+
+15. CrystalDiskMark (`v9.0.3`, upstream commit `0ceaa7a`)
+    Copyright: (c) 2008-2026 hiyohiyo / Noriyuki Miyazaki
+    License: MIT License
+    Source: https://github.com/hiyohiyo/CrystalDiskMark
+    Integration:
+    - Clean-room C# adaptation in `CrystalDiskMarkMethodology.cs` and
+      `DiskSpdBenchmarkService.cs` for official benchmark profiles (`Default`,
+      `NVMe SSD`, `Real World`), DiskSpd CLI argument generation (`-S`, `-ag`,
+      `-si`, `-Z`), NTFS compression disablement (`FSCTL_SET_COMPRESSION`),
+      decimal MB/s (`10^6 B/s`) reporting, and multi-pass Max-Throughput /
+      Min-Latency aggregation (plus SystemPulse Pro's strict unhealthy-drive
+      blocking and zero-write Read-Only consent protections).
+    - No CrystalDiskMark executables or verbatim C++ source files are bundled.
+
+-------------------------------------------------------------------------------
+5. SYSTEMPULSE PRO v1.2.0 PERFORMANCE & STABILITY SUITE ATTRIBUTIONS
+-------------------------------------------------------------------------------
+
+16. Vortice.Direct3D11, Vortice.DXGI & Vortice.D3DCompiler (v3.8.3, Amer Koleci)
+    License: MIT License
+    Source: https://github.com/amerkoleci/Vortice.Windows
+    Integration:
+    - Managed Direct3D 11, DXGI, and D3DCompiler bindings linked exclusively inside
+      the isolated `SystemPulsePro.Worker.exe` executable. Zero proprietary GPU SDKs.
+
+17. open-mpi/hwloc (commit `560beb35f5a5bda36d6e2de383ce8d750fc3f071`)
+    Copyright: (c) 2004-2016 Inria, Indiana University, CNRS, Cisco Systems, Intel et al.
+    License: BSD-3-Clause
+    Source: https://github.com/open-mpi/hwloc
+    Integration:
+    - Windows `GetLogicalProcessorInformationEx(RelationAll)` record-walking logic
+      (`hwloc/topology-windows.c`) adapted in `WindowsHardwareTopologyService.cs`.
+
+18. microsoft/X-Mem (commit `5c2d5c6bf2c899c838bf6af07fadaeb5c0a261e9`)
+    Copyright: (c) 2014 Microsoft (Mark Gottscho)
+    License: MIT License
+    Source: https://github.com/microsoft/X-Mem
+    Integration:
+    - Pointer-chasing random-access latency and NUMA thread affinity adapted in
+      `MemoryBenchmarkEngine.cs`.
+
+19. ssvb/tinymembench (commit `a2cf6d7e382e3aea1eb39173174d9fa28cad15f3`)
+    Copyright: (c) 2011-2016 Siarhei Siamashka
+    License: MIT License
+    Source: https://github.com/ssvb/tinymembench
+    Integration:
+    - Cache-to-RAM working-set sweep methodology adapted in `MemoryBenchmarkEngine.cs`.
+
+20. wilicc/gpu-burn (commit `0d19c94dcb2e9b6858b7586a4c327674cd67113b`)
+    Copyright: (c) 2016-2020 Ville Timonen
+    License: BSD 2-Clause License
+    Source: https://github.com/wilicc/gpu-burn
+    Integration:
+    - Tiled FP32 SGEMM + atomic epsilon comparison (`compare.cu`) ported from CUDA
+      to vendor-neutral DirectCompute 5.0 HLSL in `GpuStressEngine.cs`.
+
+21. GpuZelenograd/memtest_vulkan (commit `fd9ff59cde85cf11e25263e3f32d7adae0ba5e3b`)
+    Copyright: (c) 2022 galkinvv by GpuZelenograd
+    License: zlib License
+    Source: https://github.com/GpuZelenograd/memtest_vulkan
+    Integration:
+    - Reversed-write/rotated-read GPU memory testing & atomic bit/offset diagnostics
+      ported from WGSL to DirectCompute 5.0 HLSL in `VramTesterEngine.cs` (plainly
+      marked as an altered HLSL port, not the original Rust/Vulkan binary).
+
+22. Audited & Excluded Projects (Not Imported into MIT Modules):
+    - gwoltman/prime95 (Proprietary GIMPS EULA)
+    - stress-ng, memtester, memtest86plus (GNU GPLv2)
+    - clpeak (GNU GPLv3)
+    - eembc/coremark (CoreMark® Acceptable Use Agreement prohibits trademark use on
+      modified/derivative software; zero CoreMark® branding or scores are used).

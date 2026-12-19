@@ -25,6 +25,7 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
     private readonly ISystemPrivilegeService _privilegeService;
     private readonly IReportExportService _exportService;
     private readonly LocalizationService _localization;
+    public SoftwareUpdateViewModel? SoftwareUpdate { get; }
 
     private SystemCompatibilityReport? _latestReport;
 
@@ -63,10 +64,21 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         new(".NET 10 LTS & WPF", "10.0 LTS", "MIT", "Microsoft / .NET Foundation", "Runtime & Windows desktop UI"),
         new("LibreHardwareMonitorLib", "0.9.6", "MPL-2.0", "LibreHardwareMonitor Contributors", "Hardware sensor telemetry (PawnIO-based)"),
         new("Smartmontools (smartctl)", "7.5 (r5714)", "GPLv2", "Smartmontools Project", "Bundled unmodified out-of-process CLI (with COPYING & SOURCE_OFFER)"),
-        new("Microsoft.Data.Sqlite / SQLite", "10.0 / Public Domain", "MIT / Public Domain", "Microsoft & SQLite Authors", "Local WAL telemetry & energy history"),
+        new("Microsoft.Data.Sqlite / SQLitePCLRaw / SQLite", "10.0.16 / 2.1.14 / Public Domain", "MIT / Apache-2.0 / Public Domain", "Microsoft, Eric Sink & SQLite Authors", "Local WAL telemetry, energy history & native e_sqlite3.dll"),
         new("CommunityToolkit.Mvvm", "8.4.2", "MIT", ".NET Foundation", "Source-generated MVVM framework"),
+        new("SharpGen.Runtime & SharpGen.Runtime.COM", "2.4.2-beta", "MIT", "Alexandre Mutel / SharpGenTools", "Transitive COM interop runtime used by Vortice.Windows in isolated worker"),
+        new("HidSharp / DiskInfoToolkit / BlackSharp.Core / RAMSPDToolkit-NDD", "2.6.4 / 1.1.2 / 1.0.7 / 1.4.2", "Apache-2.0 / MIT", "Transitive LibreHardwareMonitor Dependencies", "USB HID, storage & SMBus helper libraries consumed via LibreHardwareMonitorLib"),
         new("PawnIO Driver (Optional External)", "2.2.0", "Freeware binary / GPLv2 source", "namazso (pawnio.eu)", "NOT bundled; optional user-approved Microsoft-signed kernel driver"),
-        new("Microsoft DiskSpd (Optional External)", "Official", "MIT", "Microsoft", "NOT bundled; optional benchmark CLI (built-in Direct I/O fallback)")
+        new("Microsoft DiskSpd (Optional External)", "Official", "MIT source / MS EULA binary", "Microsoft", "NOT bundled (binary non-redistributable); optional external benchmark CLI"),
+        new("CrystalDiskInfo (Upstream Reference)", "9.9.5", "MIT", "hiyohiyo / Noriyuki Miyazaki & Minkyu Kim", "Clean-room C# adaptation of NVMe IOCTL probe, PCIe link speed & CheckDiskStatus rules"),
+        new("CrystalDiskMark (Upstream Reference)", "9.0.3", "MIT", "hiyohiyo / Noriyuki Miyazaki", "Clean-room C# adaptation of DiskSpd profiles, CLI flags & peak/min-latency aggregation"),
+        new("Vortice.Direct3D11 / DXGI / D3DCompiler", "3.8.3", "MIT", "Amer Koleci (Vortice.Windows)", "Managed bindings to Windows Direct3D 11, DXGI & HLSL compiler in isolated worker"),
+        new("open-mpi/hwloc (Upstream Adaptation)", "commit 560beb3", "BSD-3-Clause", "Inria / Open MPI Contributors", "Windows GetLogicalProcessorInformationEx CPU/Cache/NUMA topology discovery logic"),
+        new("microsoft/X-Mem (Upstream Adaptation)", "commit 5c2d5c6", "MIT", "Microsoft (Mark Gottscho)", "Pointer-chasing random-access latency & NUMA-aware memory benchmark methodology"),
+        new("ssvb/tinymembench (Upstream Adaptation)", "commit a2cf6d7", "MIT", "Siarhei Siamashka", "Cache-to-RAM working-set sweep & latency chain methodology"),
+        new("wilicc/gpu-burn (Upstream Adaptation)", "commit 0d19c94", "BSD-2-Clause", "Ville Timonen", "FP32 SGEMM + atomic epsilon error-compare GPU stress methodology ported to HLSL"),
+        new("GpuZelenograd/memtest_vulkan (Upstream Adaptation)", "commit fd9ff59", "zlib", "galkinvv / GpuZelenograd", "Reversed-write/rotated-read VRAM test & bit-offset error reporting ported to HLSL"),
+        new("7-Zip Public Domain (Reference Study)", "commit d3296e3", "Public Domain", "Igor Pavlov", "Compression/SHA-256 throughput study (LGPL & unRAR files excluded)")
     ];
 
     public AboutViewModel(
@@ -74,13 +86,17 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         ISettingsService settingsService,
         ISystemPrivilegeService privilegeService,
         IReportExportService exportService,
-        LocalizationService localization)
+        LocalizationService localization,
+        UiStateService? uiState = null,
+        SoftwareUpdateViewModel? softwareUpdate = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
         _privilegeService = privilegeService;
         _exportService = exportService;
         _localization = localization;
+        SoftwareUpdate = softwareUpdate;
+        AttachUiState(uiState, defaultTab: 0);
 
         _localization.LanguageChanged += (_, _) =>
         {

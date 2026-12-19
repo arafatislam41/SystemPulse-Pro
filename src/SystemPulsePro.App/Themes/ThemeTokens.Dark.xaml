@@ -1,15 +1,15 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Surfaces -->
-    <Color x:Key="AppBackgroundColor">#0B0F17</Color>
-    <Color x:Key="SidebarBackgroundColor">#0F1521</Color>
-    <Color x:Key="HeaderBackgroundColor">#101725</Color>
-    <Color x:Key="CardBackgroundColor">#141C2B</Color>
-    <Color x:Key="CardElevatedColor">#1A2438</Color>
-    <Color x:Key="CardHoverColor">#1D2940</Color>
-    <Color x:Key="BorderSubtleColor">#222F45</Color>
-    <Color x:Key="BorderStrongColor">#334666</Color>
-    <Color x:Key="InputBackgroundColor">#0E1420</Color>
+    <!-- Surfaces (Restrained Native Windows Dark Palette) -->
+    <Color x:Key="AppBackgroundColor">#10141C</Color>
+    <Color x:Key="SidebarBackgroundColor">#141923</Color>
+    <Color x:Key="HeaderBackgroundColor">#141923</Color>
+    <Color x:Key="CardBackgroundColor">#181F2B</Color>
+    <Color x:Key="CardElevatedColor">#1E2635</Color>
+    <Color x:Key="CardHoverColor">#242E40</Color>
+    <Color x:Key="BorderSubtleColor">#273244</Color>
+    <Color x:Key="BorderStrongColor">#384760</Color>
+    <Color x:Key="InputBackgroundColor">#121720</Color>
 
     <!-- Text -->
     <Color x:Key="TextPrimaryColor">#F1F5F9</Color>

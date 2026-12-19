@@ -97,7 +97,7 @@ public static class SystemCompatibilityEvaluator
             hasCpuKernelSensors
                 ? $"Direct hardware CPU thermal, clock, and power telemetry active ({cpuVendor})."
                 : $"Utilization and WMI specs active in Standard Mode. Thermal (Tctl/Tdie or Intel DTS), clocks, voltages, and RAPL/SMU power require optional Advanced Mode (Admin + signed PawnIO).",
-            hasCpuKernelSensors ? "No action needed." : "Optional: Install signed PawnIO 2.2.0 and click Restart as Administrator in Sensor Diagnostics."));
+            hasCpuKernelSensors ? "No action needed." : "Optional: Open the Hardware Access Panel and select Enable Advanced Mode."));
 
         // 3. Graphics (Single & Multi-GPU: NVIDIA / AMD / Intel)
         if (snapshot.Gpus.Count == 0)

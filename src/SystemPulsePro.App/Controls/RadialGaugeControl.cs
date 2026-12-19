@@ -42,6 +42,10 @@ public sealed class RadialGaugeControl : FrameworkElement
     public Brush? AccentBrush { get => (Brush?)GetValue(AccentBrushProperty); set => SetValue(AccentBrushProperty, value); }
     public string ValueFormat { get => (string)GetValue(ValueFormatProperty); set => SetValue(ValueFormatProperty, value); }
 
+    private static readonly Typeface ValueTypeface = new(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly Typeface UnitTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
+    private static readonly Typeface LabelTypeface = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
@@ -60,22 +64,26 @@ public sealed class RadialGaugeControl : FrameworkElement
         const double startAngle = 150.0; // bottom-left
         const double sweepTotal = 240.0; // 240-degree arc
 
-        DrawArc(dc, center, radius, startAngle, sweepTotal, new Pen(trackBrush, thickness)
+        var trackPen = new Pen(trackBrush, thickness)
         {
             StartLineCap = PenLineCap.Round,
             EndLineCap = PenLineCap.Round
-        });
+        };
+        trackPen.Freeze();
+        DrawArc(dc, center, radius, startAngle, sweepTotal, trackPen);
 
         if (Value.HasValue && !double.IsNaN(Value.Value) && Maximum > Minimum)
         {
             double ratio = Math.Clamp((Value.Value - Minimum) / (Maximum - Minimum), 0.0, 1.0);
             if (ratio > 0.005)
             {
-                DrawArc(dc, center, radius, startAngle, sweepTotal * ratio, new Pen(accentBrush, thickness)
+                var accentPen = new Pen(accentBrush, thickness)
                 {
                     StartLineCap = PenLineCap.Round,
                     EndLineCap = PenLineCap.Round
-                });
+                };
+                accentPen.Freeze();
+                DrawArc(dc, center, radius, startAngle, sweepTotal * ratio, accentPen);
             }
         }
 
@@ -84,25 +92,22 @@ public sealed class RadialGaugeControl : FrameworkElement
             ? Value.Value.ToString(ValueFormat, CultureInfo.InvariantCulture)
             : "N/A";
 
-        var valTypeface = new Typeface(new FontFamily("Cascadia Mono, Consolas"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         var valText = new FormattedText(displayVal, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            valTypeface, Math.Max(14, size * 0.21), Value.HasValue ? textPrimary : textSecondary, dpi);
+            ValueTypeface, Math.Max(14, size * 0.21), Value.HasValue ? textPrimary : textSecondary, dpi);
 
         dc.DrawText(valText, new Point(center.X - valText.Width / 2.0, center.Y - valText.Height * 0.62));
 
         if (!string.IsNullOrWhiteSpace(Unit) && Value.HasValue)
         {
-            var unitTypeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
             var unitText = new FormattedText(Unit, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                unitTypeface, Math.Max(10, size * 0.10), textSecondary, dpi);
+                UnitTypeface, Math.Max(10, size * 0.10), textSecondary, dpi);
             dc.DrawText(unitText, new Point(center.X - unitText.Width / 2.0, center.Y + valText.Height * 0.24));
         }
 
         if (!string.IsNullOrWhiteSpace(Label))
         {
-            var lblTypeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
             var lblText = new FormattedText(Label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                lblTypeface, Math.Max(9.5, size * 0.095), textSecondary, dpi);
+                LabelTypeface, Math.Max(9.5, size * 0.095), textSecondary, dpi);
             dc.DrawText(lblText, new Point(center.X - lblText.Width / 2.0, center.Y + radius * 0.64));
         }
     }

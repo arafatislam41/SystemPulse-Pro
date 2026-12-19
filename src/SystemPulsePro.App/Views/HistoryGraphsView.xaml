@@ -3,11 +3,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:SystemPulsePro.App.Controls">
     <StackPanel>
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
+        <!-- LEVEL 1: Time Window Controls & SQLite Database Stats -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="14,11">
             <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource Loc.History.TimeWindow}" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,10,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    <ComboBox ItemsSource="{Binding Ranges}" SelectedItem="{Binding SelectedRange}" Width="150" Margin="0,0,12,0"/>
+                    <ComboBox ItemsSource="{Binding Ranges}" SelectedItem="{Binding SelectedRange}" Width="145" Margin="0,0,10,0"/>
                     <Button Content="{DynamicResource Loc.History.ReloadBtn}" Command="{Binding LoadRangeCommand}" Style="{StaticResource SubtleButton}"/>
                 </StackPanel>
 
@@ -18,28 +19,42 @@
             </Grid>
         </Border>
 
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Loc.History.UtilTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
-                <controls:LiveChartControl Height="220" Series="{Binding LoadSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%"
-                                           EmptyMessage="Historical SQLite telemetry accumulates automatically every polling cycle."/>
-            </StackPanel>
-        </Border>
+        <!-- PROGRESSIVE DISCLOSURE CHART TABS (PERSISTED) -->
+        <Border Style="{StaticResource PulseCard}" Padding="14,10,14,14">
+            <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+                <TabItem Header="{DynamicResource Loc.Ui.Tab.AllCharts}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.History.UtilTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                        <controls:LiveChartControl Height="180" Series="{Binding LoadSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%"
+                                                   EmptyMessage="Historical SQLite telemetry accumulates automatically every polling cycle." Margin="0,0,0,14"/>
 
-        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,14">
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Loc.History.TempTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
-                <controls:LiveChartControl Height="220" Series="{Binding ThermalSeries}" Timestamps="{Binding Timestamps}" YMin="20" YMax="105" UnitSuffix="°C"
-                                           EmptyMessage="No historical thermal sensor samples recorded in selected window."/>
-            </StackPanel>
-        </Border>
+                        <TextBlock Text="{DynamicResource Loc.History.TempTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                        <controls:LiveChartControl Height="180" Series="{Binding ThermalSeries}" Timestamps="{Binding Timestamps}"
+                                                   YMin="{Binding ThermalYMin}" YMax="{Binding ThermalYMax}" UnitSuffix="{Binding ThermalUnitSuffix}"
+                                                   EmptyMessage="No historical thermal sensor samples recorded in selected window." Margin="0,0,0,14"/>
 
-        <Border Style="{StaticResource PulseCard}">
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Loc.History.PowerTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
-                <controls:LiveChartControl Height="210" Series="{Binding PowerSeries}" Timestamps="{Binding Timestamps}" YMin="0" UnitSuffix=" W"
-                                           EmptyMessage="No power rail samples recorded in selected window."/>
-            </StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.History.PowerTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                        <controls:LiveChartControl Height="175" Series="{Binding PowerSeries}" Timestamps="{Binding Timestamps}" YMin="0" UnitSuffix=" W"
+                                                   EmptyMessage="No power rail samples recorded in selected window."/>
+                    </StackPanel>
+                </TabItem>
+
+                <TabItem Header="{DynamicResource Loc.Ui.Tab.Utilization}">
+                    <controls:LiveChartControl Height="340" Series="{Binding LoadSeries}" Timestamps="{Binding Timestamps}" YMin="0" YMax="100" UnitSuffix="%"
+                                               EmptyMessage="Historical SQLite telemetry accumulates automatically every polling cycle."/>
+                </TabItem>
+
+                <TabItem Header="{DynamicResource Loc.Ui.Tab.Thermals}">
+                    <controls:LiveChartControl Height="340" Series="{Binding ThermalSeries}" Timestamps="{Binding Timestamps}"
+                                               YMin="{Binding ThermalYMin}" YMax="{Binding ThermalYMax}" UnitSuffix="{Binding ThermalUnitSuffix}"
+                                               EmptyMessage="No historical thermal sensor samples recorded in selected window."/>
+                </TabItem>
+
+                <TabItem Header="{DynamicResource Loc.Ui.Tab.Power}">
+                    <controls:LiveChartControl Height="340" Series="{Binding PowerSeries}" Timestamps="{Binding Timestamps}" YMin="0" UnitSuffix=" W"
+                                               EmptyMessage="No power rail samples recorded in selected window."/>
+                </TabItem>
+            </TabControl>
         </Border>
     </StackPanel>
 </UserControl>

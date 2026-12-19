@@ -433,7 +433,7 @@ public sealed class FirstRunAccessAndProfileTests
             "Developed by Md. Arafat Islam, a Computer Science and Engineering student at United International University, Bangladesh.",
             AppIdentity.DeveloperDescription);
         Assert.Equal("© 2026 Md. Arafat Islam", AppIdentity.Copyright);
-        Assert.Equal("1.1.2", AppIdentity.Version);
+        Assert.Equal("1.2.2", AppIdentity.Version);
 
         // Installer metadata matches centralized branding exactly
         Assert.Equal(AppIdentity.ProductName, InstallerEngine.AppName);
@@ -547,7 +547,7 @@ public sealed class FirstRunAccessAndProfileTests
         Assert.Equal("Optional Driver Missing", en["PermStatus.OptionalDriverMissing"]);
         Assert.Equal("Partial Hardware Access", en["PermStatus.PartialHardwareAccess"]);
         Assert.Equal("Driver Blocked or Unavailable", en["PermStatus.DriverBlockedOrUnavailable"]);
-        Assert.Equal("Unlock Advanced Hardware Monitoring", en["AccessPanel.Title"]);
+        Assert.Equal("Advanced Hardware Access", en["AccessPanel.Title"]);
     }
 
     private static HardwareSnapshot CreateStandardSnapshot() => new()
