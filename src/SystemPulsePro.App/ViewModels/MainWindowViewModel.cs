@@ -151,6 +151,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SoftwareUpdate = softwareUpdateVm;
         AccessPanel.CurrentModuleKeyProvider = () => CurrentModule.ModuleKey;
         AccessPanel.NavigateToDiagnosticsAsync = () => NavigateByKeyAsync("diagnostics");
+        dashboardVm.NavigateToModuleAsync = NavigateByKeyAsync;
 
         // Section 4 Organizational Tree Navigation — Exact 27 distinct modules (0 duplicates, 0 removed)
         var overviewNode = new NavigationNode("dashboard", "Nav.Dashboard", "\uE80F", _localization, dashboardVm);

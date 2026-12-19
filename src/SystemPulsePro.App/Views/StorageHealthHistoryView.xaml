@@ -51,7 +51,7 @@
                         <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="90"/>
                         <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="135"/>
                         <DataGridTextColumn Header="Component" Binding="{Binding ComponentName}" Width="170"/>
-                        <DataGridTextColumn Header="Explanation" Binding="{Binding Explanation}" Width="*"/>
+                        <DataGridTextColumn Header="Explanation" Binding="{Binding WhatHappened}" Width="*"/>
                         <DataGridTextColumn Header="Action" Binding="{Binding RecommendedAction}" Width="240"/>
                     </DataGrid.Columns>
                 </DataGrid>

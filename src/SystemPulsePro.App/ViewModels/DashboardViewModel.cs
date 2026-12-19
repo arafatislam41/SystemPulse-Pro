@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using SystemPulsePro.App.Controls;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.Core.Models;
@@ -10,9 +11,13 @@ namespace SystemPulsePro.App.ViewModels;
 public sealed partial class DashboardViewModel : ModuleViewModelBase
 {
     private readonly LocalizationService _localization;
+    private readonly TelemetryCoordinator? _coordinator;
 
     /// <summary>Single source of truth for current Hardware Access Mode and permission status.</summary>
     public AdvancedHardwareAccessViewModel AccessStatus { get; }
+
+    /// <summary>Navigation delegate wired by MainWindowViewModel for compact Dashboard Quick Actions.</summary>
+    public Func<string, Task>? NavigateToModuleAsync { get; set; }
 
     public override string ModuleKey => "dashboard";
     public override string Title => _localization.Get("Dashboard.Title");
@@ -20,16 +25,26 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
 
     public DashboardViewModel(
         LocalizationService localization,
-        AdvancedHardwareAccessViewModel accessStatus)
+        AdvancedHardwareAccessViewModel accessStatus,
+        TelemetryCoordinator? coordinator = null)
     {
         _localization = localization;
         AccessStatus = accessStatus;
+        _coordinator = coordinator;
         _localization.LanguageChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(Title));
             OnPropertyChanged(nameof(Subtitle));
         };
     }
+
+    [ObservableProperty] private string _earlyWarningSummaryText = "Early Warning: No active hardware degradation signals detected.";
+    [ObservableProperty] private bool _hasEarlyWarnings;
+
+    [RelayCommand] private Task OpenPcInspectionAsync() => NavigateToModuleAsync?.Invoke("pc-inspection") ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenStorageHistoryAsync() => NavigateToModuleAsync?.Invoke("storage-history") ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenCrashAnalyzerAsync() => NavigateToModuleAsync?.Invoke("crash-analyzer") ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenExportReportsAsync() => NavigateToModuleAsync?.Invoke("export") ?? Task.CompletedTask;
 
     [ObservableProperty] private double? _healthScore;
     [ObservableProperty] private bool _hasHealthScore;
@@ -308,5 +323,21 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
         HasUnavailableSensorNotices = UnavailableSensorNotices.Count > 0;
 
         SyncCollection(DriveOverview, s.StorageDrives);
+
+        // v1.3.0 Hardware Failure Early Warning summary
+        if (_coordinator is not null)
+        {
+            var warnings = _coordinator.LatestEarlyWarnings;
+            HasEarlyWarnings = warnings.Count > 0;
+            if (warnings.Count == 0)
+            {
+                EarlyWarningSummaryText = "Early Warning: No active hardware degradation signals detected.";
+            }
+            else
+            {
+                var top = warnings[0];
+                EarlyWarningSummaryText = $"[{top.Severity}] {top.WhatHappened} ({top.ComponentName}) — {warnings.Count} active finding(s).";
+            }
+        }
     }
 }
