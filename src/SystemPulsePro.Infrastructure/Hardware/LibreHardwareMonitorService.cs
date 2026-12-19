@@ -1092,6 +1092,7 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
         var coreActualVolts = new Dictionary<int, double>();
         var coreVids = new Dictionary<int, double>();
         var ccdTemps = new List<NamedSensorStat>();
+        var coreThreadLoads = new Dictionary<int, List<double>>();
         var advancedSensors = new List<NamedSensorStat>();
 
         foreach (var s in sensors)
@@ -1110,23 +1111,34 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
                 else if (n.Contains("EDC", StringComparison.OrdinalIgnoreCase))
                     edcPct = Math.Round(v, 1);
                 else if (TryParseCoreNumber(n, out var cIdx))
-                    coreLoads[cIdx] = Math.Round(v, 1);
+                {
+                    // Aggregate SMT/HT sibling threads per physical core (AUD-012) rather than overwriting Thread #1 with Thread #2
+                    if (!coreThreadLoads.TryGetValue(cIdx, out var threadList))
+                    {
+                        threadList = [];
+                        coreThreadLoads[cIdx] = threadList;
+                    }
+                    threadList.Add(Math.Round(v, 1));
+                    coreLoads[cIdx] = threadList.Max();
+                }
             }
             else if (s.SensorType == SensorType.Temperature)
             {
-                if (v <= 0.5)
+                // Evaluate Distance to TjMax BEFORE the ghost-zero filter (AUD-011): 0.0 °C distance means active hardware PROCHOT
+                if ((n.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase) ||
+                     n.Contains("Thermal Limit", StringComparison.OrdinalIgnoreCase)) &&
+                    v >= 0 && v < 140)
+                {
+                    thermalLimitDist = Math.Round(v, 1);
+                    if (v <= 0.5) isThermalThrottling = true;
+                }
+                else if (v <= 0.5)
                 {
                     cpuGhostZeroDetected = true;
                 }
                 else if (v < 140)
                 {
-                    if (n.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase) ||
-                        n.Contains("Thermal Limit", StringComparison.OrdinalIgnoreCase))
-                    {
-                        thermalLimitDist = Math.Round(v, 1);
-                        if (v <= 0.5) isThermalThrottling = true;
-                    }
-                    else if (n.Contains("CCD", StringComparison.OrdinalIgnoreCase))
+                    if (n.Contains("CCD", StringComparison.OrdinalIgnoreCase))
                     {
                         var st = _statsTracker.Record($"cpu/ccd/{n}", v, now);
                         ccdTemps.Add(new NamedSensorStat(n, "CCD Thermal", Math.Round(v, 1), st.Min, st.Max, st.Average, "°C", $"LHM {_lhmVersion} (AMD SMU)", "Direct SMU Diode", now));
@@ -1267,8 +1279,9 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
         if (!pkgTemp.HasValue && coreTemps.Count > 0)
             pkgTemp = Math.Round(coreTemps.Values.Max(), 1);
 
-        if (pkgTemp.HasValue && !isThermalThrottling.HasValue)
-            isThermalThrottling = pkgTemp.Value >= 95.0;
+        // Do NOT synthesize hardware IsThermalThrottling from pkgTemp >= 95.0 (AUD-011):
+        // ThermalThrottlingDetectorService distinguishes confirmed hardware PROCHOT/Distance-to-TjMax
+        // from telemetry-inferred SuspectedTelemetry separately.
 
         // Compute PPT/TDC/EDC percentages when both current and limit exist
         if (!pptPct.HasValue && pptWatts.HasValue && pptLimit is > 0)

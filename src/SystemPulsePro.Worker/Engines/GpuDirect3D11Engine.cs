@@ -325,7 +325,8 @@ internal static class GpuDirect3D11Engine
         {
             if (device.DeviceRemovedReason.Failure)
                 throw new GpuDeviceLostException($"GPU device removed/reset: 0x{device.DeviceRemovedReason.Code:X8}");
-            if (++spins > 100) Thread.Sleep(1);
+            // Never call Thread.Sleep(1) which quantizes timing to Windows' 15.625 ms timer tick (AUD-015)
+            if (++spins > 256) Thread.Yield();
             else Thread.SpinWait(64);
         }
     }
@@ -358,15 +359,24 @@ internal static class GpuDirect3D11Engine
                 {
                     ct.ThrowIfCancellationRequested();
                     Report(10, "Direct3D 11 Graphics Shader & Texture Render", $"Rendering procedural 3D shader & texture pipeline at {width}×{height} on {gpu.Name}...");
-                    (avgFps, onePctLowFps, avgFrameMs, p50FrameMs, p95FrameMs, p99FrameMs, int framesRendered) = RunDirect3DRenderStage(device, ctx, width, height, stageDurationSec, ct);
+                    var frameStats = RunDirect3DRenderStage(device, ctx, width, height, stageDurationSec, ct);
+                    avgFps = frameStats.AverageFps;
+                    onePctLowFps = frameStats.OnePercentLowFps;
+                    avgFrameMs = frameStats.AverageFrameMs;
+                    p50FrameMs = frameStats.P50FrameMs;
+                    p95FrameMs = frameStats.P95FrameMs;
+                    p99FrameMs = frameStats.P99FrameMs;
                     metrics.Add(new DiagnosticMetricItem($"Direct3D 11 Render Average FPS ({width}×{height})", $"{avgFps:F1}", "FPS", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("1% Low FPS", $"{onePctLowFps:F1}", "FPS", "Graphics Rendering"));
-                    metrics.Add(new DiagnosticMetricItem("Average Frame Time", $"{avgFrameMs:F2}", "ms", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("0.1% Low FPS", $"{frameStats.PointOnePercentLowFps:F1}", "FPS", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("Average GPU Frame Time", $"{avgFrameMs:F2}", "ms", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("Average CPU Submission Time", $"{frameStats.AverageCpuSubmissionMs:F3}", "ms", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("Median (P50) Frame Time", $"{p50FrameMs:F2}", "ms", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("P95 Frame Time", $"{p95FrameMs:F2}", "ms", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("P99 Frame Time", $"{p99FrameMs:F2}", "ms", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("P99.9 Frame Time", $"{frameStats.P999FrameMs:F2}", "ms", "Graphics Rendering"));
                     metrics.Add(new DiagnosticMetricItem("Shader Pixel Fill Rate", $"{(avgFps * width * height / 1_000_000.0):F1}", "MPixels/s", "Graphics Rendering"));
-                    metrics.Add(new DiagnosticMetricItem("Frames Rendered", $"{framesRendered}", "frames", "Graphics Rendering"));
+                    metrics.Add(new DiagnosticMetricItem("Frames Rendered", $"{frameStats.SampleCount}", "frames", "Graphics Rendering"));
                 }
 
                 if (request.RunDirectCompute)
@@ -421,7 +431,7 @@ internal static class GpuDirect3D11Engine
         }
     }
 
-    private static (double AvgFps, double OnePctLowFps, double AvgMs, double P50Ms, double P95Ms, double P99Ms, int Frames) RunDirect3DRenderStage(
+    private static FrameTimingStatistics RunDirect3DRenderStage(
         ID3D11Device device, ID3D11DeviceContext ctx, int width, int height, int durationSec, CancellationToken ct)
     {
         var vsBytecode = CompileHlsl(RenderVertexShaderHlsl, "VSMain", "vs_5_0");
@@ -475,34 +485,102 @@ internal static class GpuDirect3D11Engine
         }
         WaitForGpuIdle(device, ctx);
 
-        var frameTimesMs = new List<double>(512);
-        var swWall = Stopwatch.StartNew();
-        uint frame = 0;
-
-        while (swWall.Elapsed.TotalSeconds < durationSec && !ct.IsCancellationRequested)
+        // Ring-buffered D3D11 GPU timestamp queries separate pure GPU execution time from CPU submission
+        // without per-frame pipeline drains or Thread.Sleep(1) quantization (AUD-015)
+        const int queryRingSize = 4;
+        var disjointQueries = new ID3D11Query[queryRingSize];
+        var startQueries = new ID3D11Query[queryRingSize];
+        var endQueries = new ID3D11Query[queryRingSize];
+        for (int i = 0; i < queryRingSize; i++)
         {
-            var swFrame = Stopwatch.StartNew();
-            UpdateConstantBuffer(ctx, cb, new FrameParams { Time = (float)swWall.Elapsed.TotalSeconds, Aspect = width / (float)height, FrameIndex = frame++, Intensity = 1.0f });
-            ctx.Draw(3, 0);
-            WaitForGpuIdle(device, ctx);
-            swFrame.Stop();
-            frameTimesMs.Add(swFrame.Elapsed.TotalMilliseconds);
+            disjointQueries[i] = device.CreateQuery(new QueryDescription(QueryType.TimestampDisjoint));
+            startQueries[i] = device.CreateQuery(new QueryDescription(QueryType.Timestamp));
+            endQueries[i] = device.CreateQuery(new QueryDescription(QueryType.Timestamp));
         }
 
-        if (frameTimesMs.Count == 0)
-            return (0, 0, 0, 0, 0, 0, 0);
+        var gpuFrameTimesMs = new List<double>(512);
+        var cpuSubmitTimesMs = new List<double>(512);
+        var swWall = Stopwatch.StartNew();
+        var swCpu = new Stopwatch();
+        uint frame = 0;
 
-        frameTimesMs.Sort();
-        double avgMs = frameTimesMs.Average();
-        int p50Idx = Math.Clamp((int)Math.Floor(frameTimesMs.Count * 0.50), 0, frameTimesMs.Count - 1);
-        int p95Idx = Math.Clamp((int)Math.Floor(frameTimesMs.Count * 0.95), 0, frameTimesMs.Count - 1);
-        int p99Idx = Math.Clamp((int)Math.Floor(frameTimesMs.Count * 0.99), 0, frameTimesMs.Count - 1);
-        double p50Ms = frameTimesMs[p50Idx];
-        double p95Ms = frameTimesMs[p95Idx];
-        double p99Ms = frameTimesMs[p99Idx];
-        double avgFps = avgMs > 0 ? 1000.0 / avgMs : 0;
-        double onePctLowFps = p99Ms > 0 ? 1000.0 / p99Ms : 0;
-        return (avgFps, onePctLowFps, avgMs, p50Ms, p95Ms, p99Ms, frameTimesMs.Count);
+        try
+        {
+            while (swWall.Elapsed.TotalSeconds < durationSec && !ct.IsCancellationRequested)
+            {
+                int slot = (int)(frame % queryRingSize);
+
+                if (frame >= queryRingSize)
+                {
+                    if (TryReadGpuElapsedMs(device, ctx, disjointQueries[slot], startQueries[slot], endQueries[slot], out double gpuMs))
+                        gpuFrameTimesMs.Add(gpuMs);
+                }
+
+                swCpu.Restart();
+                ctx.Begin(disjointQueries[slot]);
+                ctx.End(startQueries[slot]);
+                UpdateConstantBuffer(ctx, cb, new FrameParams { Time = (float)swWall.Elapsed.TotalSeconds, Aspect = width / (float)height, FrameIndex = frame, Intensity = 1.0f });
+                ctx.Draw(3, 0);
+                ctx.End(endQueries[slot]);
+                ctx.End(disjointQueries[slot]);
+                swCpu.Stop();
+                cpuSubmitTimesMs.Add(swCpu.Elapsed.TotalMilliseconds);
+                frame++;
+            }
+
+            ctx.Flush();
+            uint drainCount = Math.Min(frame, (uint)queryRingSize);
+            for (uint d = 0; d < drainCount; d++)
+            {
+                int slot = (int)((frame - drainCount + d) % queryRingSize);
+                if (TryReadGpuElapsedMs(device, ctx, disjointQueries[slot], startQueries[slot], endQueries[slot], out double gpuMs))
+                    gpuFrameTimesMs.Add(gpuMs);
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < queryRingSize; i++)
+            {
+                disjointQueries[i].Dispose();
+                startQueries[i].Dispose();
+                endQueries[i].Dispose();
+            }
+        }
+
+        return BenchmarkStatisticsMath.ComputeFrameTimingStatistics(gpuFrameTimesMs, cpuSubmitTimesMs);
+    }
+
+    private static bool TryReadGpuElapsedMs(
+        ID3D11Device device,
+        ID3D11DeviceContext ctx,
+        ID3D11Query disjointQ,
+        ID3D11Query startQ,
+        ID3D11Query endQ,
+        out double gpuMs)
+    {
+        gpuMs = 0;
+        int spins = 0;
+        QueryDataTimestampDisjoint disjoint;
+        while (!ctx.GetData(disjointQ, out disjoint))
+        {
+            if (device.DeviceRemovedReason.Failure)
+                throw new GpuDeviceLostException($"GPU device removed/reset: 0x{device.DeviceRemovedReason.Code:X8}");
+            if (++spins > 256) Thread.Yield();
+            else Thread.SpinWait(64);
+        }
+
+        if (disjoint.Disjoint || disjoint.Frequency == 0)
+            return false;
+
+        ulong tStart = 0, tEnd = 0;
+        while (!ctx.GetData(startQ, out tStart)) Thread.SpinWait(32);
+        while (!ctx.GetData(endQ, out tEnd)) Thread.SpinWait(32);
+
+        if (tEnd <= tStart)
+            return false;
+
+        gpuMs = (tEnd - tStart) * 1000.0 / disjoint.Frequency;
+        return gpuMs > 0 && !double.IsNaN(gpuMs) && !double.IsInfinity(gpuMs);
     }
 
     private static double RunDirectComputeFp32Stage(ID3D11Device device, ID3D11DeviceContext ctx, int durationSec, CancellationToken ct)
@@ -528,7 +606,8 @@ internal static class GpuDirect3D11Engine
         WaitForGpuIdle(device, ctx);
 
         double bestGflops = 0;
-        double flopsPerDispatch = (double)elemCount * itersPerDispatch * 64.0;
+        // ComputeFp32Hlsl executes 76 FP32 FLOPs per iteration (AUD-015: previously undercounted at 64)
+        double flopsPerDispatch = (double)elemCount * itersPerDispatch * 76.0;
         var swWall = Stopwatch.StartNew();
         int pass = 0;
 

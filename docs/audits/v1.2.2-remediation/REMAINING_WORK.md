@@ -1,24 +1,21 @@
-# REMAINING_WORK — Outstanding Critical, High & Medium Findings (Phase 3+)
+# REMAINING_WORK — After Phase 3 (Ready for Phase 4)
 
 ## 1. Outstanding Critical Findings
-- **0 OPEN Critical findings** (`AUD-001` and `AUD-002` are `VERIFIED` via simulated hardware regression tests; safe physical validation on healthy hardware remains scheduled for Phase 3).
+- **0 OPEN Critical findings** (`AUD-001`, `AUD-002` verified via simulated hardware tests; safe physical validation on healthy hardware only in Phase 4).
 
-## 2. Outstanding High Findings (`OPEN` — Scheduled for Phase 3)
-| Finding ID | Summary |
-|---|---|
-| **`AUD-011`** | Unreachable `Distance to TjMax <= 0.5` + 95 °C heuristic mislabeled `ConfirmedHardware` PROCHOT |
-| **`AUD-012`** | SMT Thread #2 overwrites Thread #1 in per-core CPU load reporting |
-| **`AUD-015`** | GPU benchmark `WaitForGpuIdle` + `Thread.Sleep(1)` `16.01 ms` P99 frame-time quantization spike |
-| **`AUD-016`** | Memory benchmark `Barrier(ct)` L1 throttle, `41.3%` PhysicalHardware variance failure, `2.2×` RAM cap overrun |
-| **`AUD-017`** | `RingSeries<T>` unlocked race, cross-thread `ObservableCollection` mutations, shutdown sync-over-async, SQLite read `busy_timeout`, `JsonSettingsService.SaveAsync` lock |
-| **`AUD-020`** | WCAG AA contrast failures (`2.14:1` / `2.56:1`) & 506 unlocalized XAML strings |
+## 2. Outstanding High Findings (`OPEN`)
+- **`AUD-020`** — WCAG AA contrast failures (`2.14:1` / `2.56:1`) & 506 unlocalized XAML strings (Phase 4 UI/Localization).
 
-## 3. High Findings Marked `FIXED_UNVERIFIED` (Pending Phase 3 Live / Subprocess / Physical Validation)
-- **`AUD-003`** (live elevated `%ProgramData%` ACL test), **`AUD-004`** (live installer custom-folder test), **`AUD-008`** (live hung-worker kill timing test), **`AUD-009`** (>64 KiB stderr subprocess test), **`AUD-013`** (physical NVMe PCIe PIDs), **`AUD-014`** (HDD endurance null across exports/alerts), **`AUD-018`** (physical CPU load % measurement), **`AUD-019`** (live D3D11 Combined stress run).
+## 3. Findings Marked `FIXED_UNVERIFIED` (Require Hardware, Elevation, or Interactive Runtime)
+- **`AUD-003`** — Live elevated `%ProgramData%` ACL pre-creation test (requires Administrator + PawnIO flow; no driver install performed).
+- **`AUD-004` & `AUD-022`** — Live interactive custom-folder install/upgrade/uninstall verification.
+- **`AUD-012`** — Live SMT/hybrid physical CPU per-core load verification.
+- **`AUD-018`** — Live CPU stress duty-cycle load % verification (requires physical stress run).
+- **`AUD-019`** — Live D3D11 `Combined` GPU stress run (requires physical GPU stress run).
+- **`AUD-025`** — Multi-monitor & 100–200% DPI window placement interactive check.
 
-## 4. Other Deferred Work (Phase 3 & Packaging)
-- Medium/Low audit findings (`AUD-021`, `AUD-026`–`AUD-040`), including SBOM completeness (`AUD-033`) and third-party license texts.
-- Uninterrupted 30-minute passive monitoring soak test on healthy `C:` NVMe SSD.
-- Multi-monitor / high-DPI window placement and installer Finish + Launch checkbox interactive validation.
-- Building `v1.2.2` Installer, Portable ZIP, and `SHA256SUMS-1.2.2.txt` (do NOT begin packaging until Phase 3 validation completes).
-- Code signing remains honestly `Pending Developer Certificate`.
+## 4. Pending Validation & Release Items
+- **Uninterrupted 30-minute passive monitoring soak** on the `v1.2.2` build (`SystemPulsePro.exe --passive-soak-minutes 30`, healthy `C:` NVMe only; prior baseline reached 26/30 min).
+- **Consolidating uncommitted `dev/v1.2.2` feature files** so `HEAD` builds standalone in a clean worktree (currently `a97e3fb` + Phase 3 commits depend on uncommitted `UpdateModels.cs`, `WindowPlacementService.cs`, `SystemPulsePro.Updater`, etc.).
+- **Medium/Low findings** (`AUD-021`, `AUD-026`–`AUD-040`), SBOM v1.2.2 regeneration, and third-party license texts.
+- **External Certificate:** Authenticode code signing remains **`Pending Developer Certificate`**.

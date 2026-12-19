@@ -354,6 +354,8 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                     {
                         lock (stderrLock)
                         {
+                            if (errLine.Length > MaxStderrTailChars)
+                                errLine = errLine[^MaxStderrTailChars..];
                             if (stderrRing.Length + errLine.Length + 1 > MaxStderrTailChars)
                             {
                                 int trim = Math.Min(stderrRing.Length, (stderrRing.Length + errLine.Length + 1) - MaxStderrTailChars);
@@ -628,7 +630,11 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             },
             MemoryBenchmark = cmd.MemoryBenchmark is null ? null : cmd.MemoryBenchmark with
             {
-                WorkingSetMb = (int)Math.Clamp(cmd.MemoryBenchmark.WorkingSetMb, 32, Math.Max(64, Math.Min(1024, preCheck.SafeRamAllocationLimitMb)))
+                // Account for ALL simultaneous worker buffers: src + dst + pointer-chasing latency overhead (AUD-016)
+                WorkingSetMb = BenchmarkStatisticsMath.ComputeSafeMemoryWorkingSetMb(
+                    cmd.MemoryBenchmark.WorkingSetMb,
+                    preCheck.SafeRamAllocationLimitMb,
+                    cmd.MemoryBenchmark.RunRandomLatency)
             }
         };
     }

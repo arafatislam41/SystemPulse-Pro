@@ -63,22 +63,40 @@ public sealed class JsonSettingsService : ISettingsService
         return Current;
     }
 
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
+
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
         settings.PollingIntervalMs = Math.Clamp(settings.PollingIntervalMs, 1000, 10000);
         settings.SmartRefreshIntervalSeconds = Math.Clamp(settings.SmartRefreshIntervalSeconds, 60, 3600);
         settings.HistoryRetentionDays = Math.Clamp(settings.HistoryRetentionDays, 1, 365);
 
-        var dir = Path.GetDirectoryName(SettingsFilePath);
-        if (!string.IsNullOrWhiteSpace(dir))
-            Directory.CreateDirectory(dir);
+        await _saveLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        string? tempPath = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(SettingsFilePath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
 
-        var tempPath = SettingsFilePath + ".tmp";
-        var json = JsonSerializer.Serialize(settings, JsonOptions);
-        await File.WriteAllTextAsync(tempPath, json, cancellationToken);
-        File.Move(tempPath, SettingsFilePath, overwrite: true);
+            // Unique temp file per atomic save prevents concurrent .tmp collisions (AUD-017)
+            tempPath = $"{SettingsFilePath}.{Guid.NewGuid():N}.tmp";
+            var json = JsonSerializer.Serialize(settings, JsonOptions);
+            await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+            File.Move(tempPath, SettingsFilePath, overwrite: true);
+            tempPath = null;
 
-        Current = settings;
+            Current = settings;
+        }
+        finally
+        {
+            if (tempPath is not null)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+            _saveLock.Release();
+        }
+
         SettingsChanged?.Invoke(this, settings);
     }
 }

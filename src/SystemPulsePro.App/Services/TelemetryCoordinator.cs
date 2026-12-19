@@ -10,6 +10,7 @@ namespace SystemPulsePro.App.Services;
 
 public sealed class RingSeries<T>
 {
+    private readonly object _sync = new();
     private readonly T[] _buffer;
     private int _start;
     private int _count;
@@ -20,40 +21,49 @@ public sealed class RingSeries<T>
         _buffer = new T[Math.Max(1, capacity)];
     }
 
-    public int Count => _count;
+    public int Count
+    {
+        get { lock (_sync) return _count; }
+    }
 
     public void Add(T item)
     {
-        if (_count < _buffer.Length)
+        lock (_sync)
         {
-            _buffer[(_start + _count) % _buffer.Length] = item;
-            _count++;
-        }
-        else
-        {
-            _buffer[_start] = item;
-            _start = (_start + 1) % _buffer.Length;
-        }
+            if (_count < _buffer.Length)
+            {
+                _buffer[(_start + _count) % _buffer.Length] = item;
+                _count++;
+            }
+            else
+            {
+                _buffer[_start] = item;
+                _start = (_start + 1) % _buffer.Length;
+            }
 
-        _cachedSnapshot = null;
+            _cachedSnapshot = null;
+        }
     }
 
     public IReadOnlyList<T> Snapshot()
     {
-        if (_cachedSnapshot is not null)
-            return _cachedSnapshot;
+        lock (_sync)
+        {
+            if (_cachedSnapshot is not null)
+                return _cachedSnapshot;
 
-        if (_count == 0)
-            return Array.Empty<T>();
+            if (_count == 0)
+                return Array.Empty<T>();
 
-        var arr = new T[_count];
-        int firstLen = Math.Min(_count, _buffer.Length - _start);
-        Array.Copy(_buffer, _start, arr, 0, firstLen);
-        if (_count > firstLen)
-            Array.Copy(_buffer, 0, arr, firstLen, _count - firstLen);
+            var arr = new T[_count];
+            int firstLen = Math.Min(_count, _buffer.Length - _start);
+            Array.Copy(_buffer, _start, arr, 0, firstLen);
+            if (_count > firstLen)
+                Array.Copy(_buffer, 0, arr, firstLen, _count - firstLen);
 
-        _cachedSnapshot = arr;
-        return arr;
+            _cachedSnapshot = arr;
+            return arr;
+        }
     }
 }
 
@@ -466,7 +476,7 @@ public sealed class TelemetryCoordinator : IDisposable
 
         try
         {
-            await _historyRepo.RecordEnergyDeltaAsync(DateTime.Now, m, e, w, p, ct);
+            await _historyRepo.RecordEnergyDeltaAsync(DateTime.Now, m, e, w, p, ct).ConfigureAwait(false);
         }
         catch { }
     }
@@ -491,7 +501,8 @@ public sealed class TelemetryCoordinator : IDisposable
         }
         try { _cts?.Cancel(); } catch { }
         try { _loopTask?.Wait(1500); } catch { }
-        try { FlushPendingEnergyDeltasAsync(CancellationToken.None).GetAwaiter().GetResult(); } catch { }
+        // Run off UI SynchronizationContext with bounded timeout to prevent shutdown deadlock (AUD-017)
+        try { Task.Run(() => FlushPendingEnergyDeltasAsync(CancellationToken.None)).Wait(1000); } catch { }
         _cts?.Dispose();
         _pollSerialize.Dispose();
         _monitor.Dispose();

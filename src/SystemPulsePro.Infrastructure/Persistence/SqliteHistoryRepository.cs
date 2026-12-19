@@ -12,6 +12,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private SqliteConnection? _sharedConnection;
+    private int _samplesSinceCheckpoint;
     private bool _disposed;
 
     public string DatabasePath { get; }
@@ -39,6 +40,7 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
             DataSource = DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Cache = SqliteCacheMode.Shared,
+            DefaultTimeout = 5,
             Pooling = true
         }.ToString();
     }
@@ -188,6 +190,19 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
             cmd.Parameters.AddWithValue("$health", DbVal(sample.HealthScore));
 
             await cmd.ExecuteNonQueryAsync(cancellationToken);
+
+            // Periodic passive WAL checkpoint (~every 5 minutes) keeps history.db-wal bounded during long passive runs
+            if (++_samplesSinceCheckpoint >= 60)
+            {
+                _samplesSinceCheckpoint = 0;
+                try
+                {
+                    await using var cp = conn.CreateCommand();
+                    cp.CommandText = "PRAGMA wal_checkpoint(PASSIVE);";
+                    await cp.ExecuteNonQueryAsync(cancellationToken);
+                }
+                catch { }
+            }
         }
         finally
         {

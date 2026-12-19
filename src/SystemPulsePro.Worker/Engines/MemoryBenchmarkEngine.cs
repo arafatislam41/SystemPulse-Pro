@@ -50,26 +50,29 @@ internal static unsafe class MemoryBenchmarkEngine
             // 1. Multi-thread Sequential Read Bandwidth (Main RAM)
             ct.ThrowIfCancellationRequested();
             Report(18, "Sequential Read (Multi-Thread)", $"Measuring {threads}T sequential read bandwidth ({workingSetMb} MiB)...");
-            double mtReadGb = MeasureSequentialReadGbPerSec(src, (long)workingBytes, threads, ct);
-            metrics.Add(new DiagnosticMetricItem($"Sequential Read ({threads}T, {workingSetMb} MiB)", $"{mtReadGb:F2}", "GB/s", "Main RAM Bandwidth"));
+            var mtReadStats = MeasureSequentialReadStats(src, (long)workingBytes, threads, ct);
+            double mtReadGb = mtReadStats.MedianGbPerSec;
+            metrics.Add(new DiagnosticMetricItem($"Sequential Read ({threads}T, {workingSetMb} MiB)", $"{mtReadGb:F2}", "GB/s", "Main RAM Bandwidth", $"CV {mtReadStats.CoefficientOfVariationPercent:F1}% (n={mtReadStats.SampleCount})"));
 
             // 2. Multi-thread Sequential Write Bandwidth (Main RAM)
             ct.ThrowIfCancellationRequested();
             Report(32, "Sequential Write (Multi-Thread)", $"Measuring {threads}T sequential write bandwidth ({workingSetMb} MiB)...", mtReadGb, "GB/s");
-            double mtWriteGb = MeasureSequentialWriteGbPerSec(dst, (long)workingBytes, threads, ct);
-            metrics.Add(new DiagnosticMetricItem($"Sequential Write ({threads}T, {workingSetMb} MiB)", $"{mtWriteGb:F2}", "GB/s", "Main RAM Bandwidth"));
+            var mtWriteStats = MeasureSequentialWriteStats(dst, (long)workingBytes, threads, ct);
+            double mtWriteGb = mtWriteStats.MedianGbPerSec;
+            metrics.Add(new DiagnosticMetricItem($"Sequential Write ({threads}T, {workingSetMb} MiB)", $"{mtWriteGb:F2}", "GB/s", "Main RAM Bandwidth", $"CV {mtWriteStats.CoefficientOfVariationPercent:F1}% (n={mtWriteStats.SampleCount})"));
 
             // 3. Multi-thread Memory Copy Bandwidth (Main RAM, total read+write bus traffic)
             ct.ThrowIfCancellationRequested();
             Report(46, "Memory Copy (Multi-Thread)", $"Measuring {threads}T memory copy bandwidth ({workingSetMb} MiB)...", mtWriteGb, "GB/s");
-            double mtCopyGb = MeasureMemoryCopyGbPerSec(src, dst, (long)workingBytes, threads, ct);
-            metrics.Add(new DiagnosticMetricItem($"Memory Copy ({threads}T, {workingSetMb} MiB)", $"{mtCopyGb:F2}", "GB/s", "Main RAM Bandwidth"));
+            var mtCopyStats = MeasureMemoryCopyStats(src, dst, (long)workingBytes, threads, ct);
+            double mtCopyGb = mtCopyStats.MedianGbPerSec;
+            metrics.Add(new DiagnosticMetricItem($"Memory Copy ({threads}T, {workingSetMb} MiB)", $"{mtCopyGb:F2}", "GB/s", "Main RAM Bandwidth", $"CV {mtCopyStats.CoefficientOfVariationPercent:F1}% (n={mtCopyStats.SampleCount})"));
 
             // 4. Single-thread Sequential Read & Copy (for multi-thread scaling comparison)
             ct.ThrowIfCancellationRequested();
             Report(58, "Single-Thread Scaling", "Measuring 1T baseline sequential read & copy bandwidth...", mtCopyGb, "GB/s");
-            double stReadGb = MeasureSequentialReadGbPerSec(src, (long)workingBytes, 1, ct);
-            double stCopyGb = MeasureMemoryCopyGbPerSec(src, dst, (long)workingBytes, 1, ct);
+            double stReadGb = MeasureSequentialReadStats(src, (long)workingBytes, 1, ct).MedianGbPerSec;
+            double stCopyGb = MeasureMemoryCopyStats(src, dst, (long)workingBytes, 1, ct).MedianGbPerSec;
             metrics.Add(new DiagnosticMetricItem($"Sequential Read (1T, {workingSetMb} MiB)", $"{stReadGb:F2}", "GB/s", "Multi-Thread Scaling"));
             metrics.Add(new DiagnosticMetricItem($"Memory Copy (1T, {workingSetMb} MiB)", $"{stCopyGb:F2}", "GB/s", "Multi-Thread Scaling"));
             if (stReadGb > 0.1)
@@ -97,7 +100,7 @@ internal static unsafe class MemoryBenchmarkEngine
 
                     if (request.RunCacheSweep)
                     {
-                        double bwGb = MeasureSequentialReadGbPerSec(src, Math.Min(szBytes, (long)workingBytes), 1, ct, targetMs: 250);
+                        double bwGb = MeasureSequentialReadStats(src, Math.Min(szBytes, (long)workingBytes), 1, ct, targetMs: 250).MedianGbPerSec;
                         metrics.Add(new DiagnosticMetricItem($"Read Bandwidth @ {label}", $"{bwGb:F2}", "GB/s", "Cache Hierarchy Bandwidth"));
                     }
 
@@ -163,7 +166,7 @@ internal static unsafe class MemoryBenchmarkEngine
         });
     }
 
-    private static double MeasureSequentialReadGbPerSec(byte* buf, long bytes, int threads, CancellationToken ct, int targetMs = 900)
+    private static BandwidthSampleStatistics MeasureSequentialReadStats(byte* buf, long bytes, int threads, CancellationToken ct, int targetMs = 900)
     {
         return MeasureSynchronizedBandwidth(
             bytes,
@@ -174,7 +177,7 @@ internal static unsafe class MemoryBenchmarkEngine
             (start, len, passIdx) => ReadStreamSimd(buf + start, len));
     }
 
-    private static double MeasureSequentialWriteGbPerSec(byte* buf, long bytes, int threads, CancellationToken ct, int targetMs = 900)
+    private static BandwidthSampleStatistics MeasureSequentialWriteStats(byte* buf, long bytes, int threads, CancellationToken ct, int targetMs = 900)
     {
         return MeasureSynchronizedBandwidth(
             bytes,
@@ -189,7 +192,7 @@ internal static unsafe class MemoryBenchmarkEngine
             });
     }
 
-    private static double MeasureMemoryCopyGbPerSec(byte* src, byte* dst, long bytes, int threads, CancellationToken ct, int targetMs = 900)
+    private static BandwidthSampleStatistics MeasureMemoryCopyStats(byte* src, byte* dst, long bytes, int threads, CancellationToken ct, int targetMs = 900)
     {
         // Total memory traffic = Read(bytes) + Write(bytes) = 2 * bytes (standard STREAM Copy definition)
         return MeasureSynchronizedBandwidth(
@@ -206,11 +209,11 @@ internal static unsafe class MemoryBenchmarkEngine
     }
 
     /// <summary>
-    /// Executes barrier-synchronized, persistent-thread memory passes (eliminating per-pass
-    /// ThreadPool scheduling jitter) across 5 timed windows after warmup, returning the median GB/s
-    /// for tight run-to-run repeatability.
+    /// Executes dedicated OS-thread memory passes across 7 timed windows after warmup,
+    /// batching inner iterations for small cache sizes (avoiding per-pass Barrier(ct) L1 distortion)
+    /// and returning full median / CV% / sample-count statistics (AUD-016).
     /// </summary>
-    private static double MeasureSynchronizedBandwidth(
+    private static BandwidthSampleStatistics MeasureSynchronizedBandwidth(
         long totalBytes,
         int threads,
         long bytesPerPass,
@@ -225,74 +228,97 @@ internal static unsafe class MemoryBenchmarkEngine
             chunk = totalBytes & ~255L;
         }
 
-        const int sampleWindows = 5;
-        int windowTargetMs = Math.Max(80, targetMs / sampleWindows);
-        var samplesGbSec = new double[sampleWindows];
-        int validSamples = 0;
+        const int sampleWindows = 7;
+        int windowTargetMs = Math.Max(70, targetMs / sampleWindows);
+        // Batch small working sets (e.g. 32 KiB L1) so inner loop runs >= 16 MiB before checking timer/barrier
+        int innerBatchPasses = (int)Math.Clamp((16L * 1024 * 1024) / Math.Max(1, totalBytes), 1, 2048);
+
+        var samplesGbSec = new List<double>(sampleWindows);
         long sink = 0;
 
         using var barrier = new Barrier(threads);
         var sw = new Stopwatch();
-        int passesInWindow = 0;
+        long totalWindowBatches = 0;
         int stopWindow = 0;
 
-        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
+        var workerThreads = new Thread[threads];
+        Exception? workerException = null;
+
+        for (int idx = 0; idx < threads; idx++)
         {
-            long start = t * chunk;
-            long len = (t == threads - 1) ? (totalBytes - start) & ~255L : chunk;
-            ulong localSink = 0;
-
-            // 2 synchronized warmup passes to stabilize JIT, TLB, boost clocks & OS core placement
-            for (int w = 0; w < 2 && !ct.IsCancellationRequested; w++)
-                localSink ^= kernel(start, len, w);
-            barrier.SignalAndWait(ct);
-
-            for (int win = 0; win < sampleWindows && !ct.IsCancellationRequested; win++)
+            int t = idx;
+            workerThreads[t] = new Thread(() =>
             {
-                if (t == 0)
+                try
                 {
-                    Volatile.Write(ref passesInWindow, 0);
-                    Volatile.Write(ref stopWindow, 0);
-                    sw.Restart();
-                }
-                barrier.SignalAndWait(ct);
+                    long start = t * chunk;
+                    long len = (t == threads - 1) ? (totalBytes - start) & ~255L : chunk;
+                    ulong localSink = 0;
 
-                int localPass = 0;
-                while (Volatile.Read(ref stopWindow) == 0 && !ct.IsCancellationRequested)
-                {
-                    localSink ^= kernel(start, len, win * 1000 + localPass);
-                    localPass++;
+                    // 2 synchronized warmup passes to stabilize JIT, TLB & boost clocks
+                    for (int w = 0; w < 2 && !ct.IsCancellationRequested; w++)
+                        localSink ^= kernel(start, len, w);
                     barrier.SignalAndWait(ct);
-                    if (t == 0)
-                    {
-                        Volatile.Write(ref passesInWindow, localPass);
-                        if (sw.ElapsedMilliseconds >= windowTargetMs || localPass >= 512)
-                            Volatile.Write(ref stopWindow, 1);
-                    }
-                    barrier.SignalAndWait(ct);
-                }
 
-                if (t == 0)
-                {
-                    sw.Stop();
-                    int donePasses = Volatile.Read(ref passesInWindow);
-                    if (donePasses > 0 && sw.Elapsed.TotalSeconds > 1e-6)
+                    for (int win = 0; win < sampleWindows && !ct.IsCancellationRequested; win++)
                     {
-                        double totalTransferred = (double)bytesPerPass * donePasses;
-                        samplesGbSec[validSamples++] = (totalTransferred / 1e9) / sw.Elapsed.TotalSeconds;
-                    }
-                }
-                barrier.SignalAndWait(ct);
-            }
+                        if (t == 0)
+                        {
+                            Interlocked.Exchange(ref totalWindowBatches, 0);
+                            Volatile.Write(ref stopWindow, 0);
+                            sw.Restart();
+                        }
+                        barrier.SignalAndWait(ct);
 
-            Interlocked.Add(ref sink, (long)localSink);
-        });
+                        long localBatches = 0;
+                        while (Volatile.Read(ref stopWindow) == 0 && !ct.IsCancellationRequested)
+                        {
+                            for (int b = 0; b < innerBatchPasses; b++)
+                                localSink ^= kernel(start, len, win * 10000 + (int)localBatches * innerBatchPasses + b);
+                            localBatches++;
+
+                            if (t == 0 && sw.ElapsedMilliseconds >= windowTargetMs)
+                                Volatile.Write(ref stopWindow, 1);
+                        }
+
+                        Interlocked.Add(ref totalWindowBatches, localBatches);
+                        barrier.SignalAndWait(ct);
+
+                        if (t == 0)
+                        {
+                            sw.Stop();
+                            long doneBatchesAllThreads = Interlocked.Read(ref totalWindowBatches);
+                            if (doneBatchesAllThreads > 0 && sw.Elapsed.TotalSeconds > 1e-6)
+                            {
+                                // Each thread processed 1/threads of bytesPerPass per pass
+                                double bytesPerThreadBatch = ((double)bytesPerPass / threads) * innerBatchPasses;
+                                double totalTransferred = bytesPerThreadBatch * doneBatchesAllThreads;
+                                samplesGbSec.Add((totalTransferred / 1e9) / sw.Elapsed.TotalSeconds);
+                            }
+                        }
+                        barrier.SignalAndWait(ct);
+                    }
+
+                    Interlocked.Add(ref sink, (long)localSink);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { workerException ??= ex; }
+            })
+            {
+                IsBackground = true,
+                Name = $"MemBench-{t}"
+            };
+            workerThreads[t].Start();
+        }
+
+        foreach (var wt in workerThreads)
+            wt.Join();
+
+        if (workerException is not null)
+            throw new InvalidOperationException("Memory benchmark worker failed.", workerException);
 
         if (sink == long.MinValue) Console.Error.Write(sink);
-        if (validSamples == 0) return 0;
-
-        Array.Sort(samplesGbSec, 0, validSamples);
-        return samplesGbSec[validSamples / 2];
+        return BenchmarkStatisticsMath.ComputeBandwidthStatistics(samplesGbSec);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

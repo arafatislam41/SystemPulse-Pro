@@ -57,10 +57,19 @@ public sealed class CrystalDiskStorageProbeService
     private const uint CR_SUCCESS = 0;
 
     private static readonly Guid PciDevicePropFmtId = new("3AB22E31-8264-4B4E-9AF5-A8D2D8E33E62");
-    private static readonly DEVPROPKEY DEVPKEY_PciDevice_MaxLinkSpeed = new(PciDevicePropFmtId, 9);
-    private static readonly DEVPROPKEY DEVPKEY_PciDevice_MaxLinkWidth = new(PciDevicePropFmtId, 10);
-    private static readonly DEVPROPKEY DEVPKEY_PciDevice_CurrentLinkSpeed = new(PciDevicePropFmtId, 11);
-    private static readonly DEVPROPKEY DEVPKEY_PciDevice_CurrentLinkWidth = new(PciDevicePropFmtId, 12);
+    private static readonly DEVPROPKEY DEVPKEY_PciDevice_CurrentLinkSpeed = new(PciDevicePropFmtId, 9);
+    private static readonly DEVPROPKEY DEVPKEY_PciDevice_CurrentLinkWidth = new(PciDevicePropFmtId, 10);
+    private static readonly DEVPROPKEY DEVPKEY_PciDevice_MaxLinkSpeed = new(PciDevicePropFmtId, 11);
+    private static readonly DEVPROPKEY DEVPKEY_PciDevice_MaxLinkWidth = new(PciDevicePropFmtId, 12);
+
+    /// <summary>
+    /// Exposes the canonical WDK pciprop.h DEVPROPKEY PIDs (Current=9/10, Max=11/12) for unit verification (AUD-013).
+    /// </summary>
+    public static (uint CurrentSpeedPid, uint CurrentWidthPid, uint MaxSpeedPid, uint MaxWidthPid) GetPcieDevPropKeyPids() =>
+        (DEVPKEY_PciDevice_CurrentLinkSpeed.pid,
+         DEVPKEY_PciDevice_CurrentLinkWidth.pid,
+         DEVPKEY_PciDevice_MaxLinkSpeed.pid,
+         DEVPKEY_PciDevice_MaxLinkWidth.pid);
 
     private readonly object _cacheLock = new();
     private readonly Dictionary<int, PcieSlotSpeedInfo> _pcieCache = new();

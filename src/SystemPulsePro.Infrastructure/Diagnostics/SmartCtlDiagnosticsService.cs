@@ -681,6 +681,8 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
                             resolvedLetters = fromParts;
                     }
 
+                    var resolvedMediaKind = mediaKind != StorageMediaKind.Unknown ? mediaKind : existing.MediaKind;
+                    bool resolvedIsHdd = resolvedMediaKind == StorageMediaKind.Hdd;
                     drives[idx] = existing with
                     {
                         Manufacturer = resolvedMan,
@@ -688,14 +690,15 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
                         SerialNumber = WmiHardwareInventoryService.Clean(pd["SerialNumber"]) ?? existing.SerialNumber,
                         FirmwareVersion = WmiHardwareInventoryService.Clean(pd["FirmwareVersion"]) ?? existing.FirmwareVersion,
                         InterfaceBus = bus != "Unknown" ? bus : existing.InterfaceBus,
-                        MediaKind = mediaKind != StorageMediaKind.Unknown ? mediaKind : existing.MediaKind,
+                        MediaKind = resolvedMediaKind,
                         CapacityBytes = WmiHardwareInventoryService.TryGetLong(pd, "Size") ?? existing.CapacityBytes,
                         RotationRateRpm = spindle is > 0 ? spindle : null,
                         DriveLetters = resolvedLetters,
                         Volumes = resolvedVolumes,
                         TemperatureC = tempC ?? existing.TemperatureC,
-                        WearLevelUsedPercent = wear ?? existing.WearLevelUsedPercent,
-                        HealthRemainingPercent = wear.HasValue ? Math.Clamp(100.0 - wear.Value, 0.0, 100.0) : existing.HealthRemainingPercent,
+                        // Never assign WMI ReliabilityCounter Wear=0 -> 100% endurance to mechanical HDDs (AUD-014)
+                        WearLevelUsedPercent = resolvedIsHdd ? null : (wear ?? existing.WearLevelUsedPercent),
+                        HealthRemainingPercent = resolvedIsHdd ? null : (wear.HasValue ? Math.Clamp(100.0 - wear.Value, 0.0, 100.0) : existing.HealthRemainingPercent),
                         PowerOnHours = powerOnHours ?? existing.PowerOnHours,
                         StartStopCount = startStopCount ?? existing.StartStopCount,
                         LoadUnloadCycleCount = loadUnloadCount ?? existing.LoadUnloadCycleCount,
