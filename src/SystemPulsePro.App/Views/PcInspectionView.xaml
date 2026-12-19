@@ -1,0 +1,72 @@
+<UserControl x:Class="SystemPulsePro.App.Views.PcInspectionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <!-- Level 1: Primary Controls, Mode & Overall Verdict -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Page.pc-inspection.Title}" Style="{StaticResource SectionTitleText}"/>
+                        <TextBlock Text="{Binding OverallVerdictText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <TextBlock Text="{Binding CoverageSummaryText}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
+                        <ComboBox ItemsSource="{Binding ModeOptions}" SelectedItem="{Binding SelectedMode}" MinWidth="175" Margin="0,0,8,0"/>
+                        <Button Content="Start Inspection" Command="{Binding StartInspectionCommand}" Style="{StaticResource PrimaryButton}"/>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="Safe read-only inspection for used PCs and laptops. Never automatically runs stress tests or disk write benchmarks. Critical storage health warnings always block a healthy overall verdict."
+                           FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                <!-- Privacy Redaction & Export Bar -->
+                <WrapPanel VerticalAlignment="Center">
+                    <CheckBox Content="Hide Serials" IsChecked="{Binding HideSerialNumbers}" Margin="0,0,12,4" FontSize="12"/>
+                    <CheckBox Content="Hide PC Name" IsChecked="{Binding HideComputerName}" Margin="0,0,12,4" FontSize="12"/>
+                    <CheckBox Content="Hide User/Paths" IsChecked="{Binding HideUsernamesAndPaths}" Margin="0,0,16,4" FontSize="12"/>
+                    <Button Content="Export PDF" Command="{Binding ExportPdfCommand}" Style="{StaticResource SubtleButton}" Margin="0,0,6,4"/>
+                    <Button Content="Export HTML" Command="{Binding ExportHtmlCommand}" Style="{StaticResource SubtleButton}" Margin="0,0,6,4"/>
+                    <Button Content="Export JSON" Command="{Binding ExportJsonCommand}" Style="{StaticResource SubtleButton}" Margin="0,0,10,4"/>
+                    <TextBlock Text="{Binding ExportStatusText}" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Level 1/2: Component Inspection Checklist -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="14,12">
+            <StackPanel>
+                <TextBlock Text="Component Inspection Results" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                <DataGrid ItemsSource="{Binding Components}" MaxHeight="340" IsReadOnly="True" AutoGenerateColumns="False">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Component" Binding="{Binding ComponentName}" Width="145"/>
+                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110"/>
+                        <DataGridTextColumn Header="Verification" Binding="{Binding VerificationMode}" Width="105"/>
+                        <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="1.2*"/>
+                        <DataGridTextColumn Header="Details / Notes" Binding="{Binding Details}" Width="1.4*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+        </Border>
+
+        <!-- Level 2: Interactive User-Confirmed Peripheral Checks -->
+        <Border Style="{StaticResource PulseCard}" Padding="14,12">
+            <Expander Header="Interactive Peripheral Checks (User-Confirmed, Opt-In Only)" IsExpanded="True" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold">
+                <StackPanel Margin="0,10,0,0">
+                    <TextBlock Text="All peripheral tests require explicit user action. No global keyboard hooks, no text logging, and no background camera/microphone activation."
+                               FontSize="11.5" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                    <WrapPanel>
+                        <Button Content="Display Pixel Test" Click="OnDisplayPixelTestClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                        <Button Content="Keyboard Test (Window Focus)" Click="OnKeyboardTestClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                        <Button Content="Mouse Click/Scroll Check" Click="OnMouseCheckClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                        <Button Content="Audio Beep Check" Click="OnAudioCheckClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                        <Button Content="Mark Mic Checked" Click="OnMicCheckClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                        <Button Content="Mark Webcam Checked" Click="OnWebcamCheckClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                        <Button Content="Mark USB Ports Checked" Click="OnUsbCheckClick" Style="{StaticResource SubtleButton}" Margin="0,0,8,8"/>
+                    </WrapPanel>
+                </StackPanel>
+            </Expander>
+        </Border>
+    </StackPanel>
+</UserControl>

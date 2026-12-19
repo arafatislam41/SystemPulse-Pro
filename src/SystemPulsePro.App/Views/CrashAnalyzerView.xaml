@@ -1,0 +1,117 @@
+<UserControl x:Class="SystemPulsePro.App.Views.CrashAnalyzerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <!-- Level 1: Black Box Controls & Status -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Page.crash-analyzer.Title}" Style="{StaticResource SectionTitleText}"/>
+                        <TextBlock Text="{Binding RecorderStatusText}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
+                        <TextBlock Text="{Binding IncidentStatusText}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="Window (min):" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <ComboBox ItemsSource="{Binding WindowOptionsMinutes}" SelectedItem="{Binding BlackBoxWindowMinutes}" MinWidth="68" Margin="0,0,8,0"/>
+                        <Button Content="Scan Event Logs" Command="{Binding ScanEventLogsCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"/>
+                        <Button Content="Clear Black Box" Command="{Binding ClearBlackBoxCommand}" Style="{StaticResource SubtleButton}"/>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="Read-only correlation of Windows System Event Log entries (Kernel-Power, BugCheck, WHEA-Logger, Disk/NVMe, Display TDR) with pre-incident Black Box telemetry. Kernel-Power 41 alone never proves a specific hardware fault."
+                           FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Level 1/2: Chronological Incidents -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="14,12">
+            <StackPanel>
+                <TextBlock Text="Correlated Windows Incidents (Last 14 Days)" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                <DataGrid ItemsSource="{Binding Incidents}" SelectedItem="{Binding SelectedIncident}" MaxHeight="200" IsReadOnly="True" AutoGenerateColumns="False">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Time (UTC)" Binding="{Binding OccurredUtc, StringFormat='yyyy-MM-dd HH:mm'}" Width="135"/>
+                        <DataGridTextColumn Header="Type" Binding="{Binding IncidentType}" Width="150"/>
+                        <DataGridTextColumn Header="Provider" Binding="{Binding SourceProvider}" Width="165"/>
+                        <DataGridTextColumn Header="Event ID" Binding="{Binding EventId}" Width="75"/>
+                        <DataGridTextColumn Header="Confidence" Binding="{Binding Confidence}" Width="125"/>
+                        <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+        </Border>
+
+        <!-- Level 2: Selected Incident Evidence & Guidance -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13"
+                Visibility="{Binding SelectedIncident, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+                <TextBlock Text="Incident Evidence &amp; Root-Cause Assessment" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
+                <UniformGrid Columns="3" Margin="-4,0,0,8">
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="CONFIDENCE" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding SelectedIncident.Confidence}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="BUGCHECK CODE" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding SelectedIncident.BugCheckCode, TargetNullValue='N/A'}" Style="{StaticResource MonoDataText}" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SubTileCard}" Margin="4">
+                        <StackPanel>
+                            <TextBlock Text="MINIDUMP" Style="{StaticResource KpiLabelText}"/>
+                            <TextBlock Text="{Binding SelectedIncident.MinidumpFileName, TargetNullValue='None detected'}" Style="{StaticResource MonoDataText}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <TextBlock Text="Confirmed Evidence" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,2"/>
+                <ItemsControl ItemsSource="{Binding SelectedIncident.ConfirmedEvidence}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="Possible Contributing Factors" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,2"/>
+                <ItemsControl ItemsSource="{Binding SelectedIncident.PossibleFactors}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="Recommended Next Steps" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,2"/>
+                <ItemsControl ItemsSource="{Binding SelectedIncident.RecommendedSteps}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <!-- Level 3: Pre-Incident Black Box Telemetry Frames -->
+        <Border Style="{StaticResource PulseCard}" Padding="14,12">
+            <Expander Header="Pre-Incident Black Box Telemetry Frames" IsExpanded="False" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold">
+                <DataGrid ItemsSource="{Binding SelectedPreIncidentFrames}" Margin="0,10,0,0" MaxHeight="220" IsReadOnly="True" AutoGenerateColumns="False">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="UTC" Binding="{Binding CapturedUtc, StringFormat='HH:mm:ss'}" Width="85"/>
+                        <DataGridTextColumn Header="CPU %" Binding="{Binding CpuUsagePercent, StringFormat='F1'}" Width="70"/>
+                        <DataGridTextColumn Header="CPU °C" Binding="{Binding CpuTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="75"/>
+                        <DataGridTextColumn Header="GPU °C" Binding="{Binding GpuTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="75"/>
+                        <DataGridTextColumn Header="RAM %" Binding="{Binding RamUsagePercent, StringFormat='F1'}" Width="70"/>
+                        <DataGridTextColumn Header="Max Disk °C" Binding="{Binding MaxStorageTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="90"/>
+                        <DataGridTextColumn Header="Throttle" Binding="{Binding CpuThermalThrottling}" Width="75"/>
+                        <DataGridTextColumn Header="WHEA" Binding="{Binding WheaErrorCount}" Width="65"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Expander>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -105,6 +105,17 @@
             <DataTemplate DataType="{x:Type vmSuite:HardwareTopologyViewModel}">
                 <viewsSuite:HardwareTopologyView/>
             </DataTemplate>
+
+            <!-- v1.3.0 Intelligent Diagnostics Modules -->
+            <DataTemplate DataType="{x:Type vm:StorageHealthHistoryViewModel}">
+                <views:StorageHealthHistoryView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:CrashAnalyzerViewModel}">
+                <views:CrashAnalyzerView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:PcInspectionViewModel}">
+                <views:PcInspectionView/>
+            </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

@@ -183,6 +183,12 @@ public partial class App : Application
             services.AddSingleton<BottleneckAnalyzerViewModel>();
             services.AddSingleton<HardwareTopologyViewModel>();
 
+            // v1.3.0 Intelligent Diagnostics Modules
+            services.AddSingleton<WindowsCrashEventCorrelator>();
+            services.AddSingleton<StorageHealthHistoryViewModel>();
+            services.AddSingleton<CrashAnalyzerViewModel>();
+            services.AddSingleton<PcInspectionViewModel>();
+
             services.AddSingleton<MainWindowViewModel>();
             services.AddSingleton<MainWindow>();
 

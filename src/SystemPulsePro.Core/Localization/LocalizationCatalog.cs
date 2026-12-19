@@ -592,7 +592,27 @@ public static class LocalizationCatalog
         ["Settings.Tray.BackgroundInterval"] = "Background refresh interval (hidden in tray)",
         ["Settings.Tray.IconMode"] = "Tray icon display mode",
         ["Settings.Tray.RestorePreviousPage"] = "Restore previously opened page on startup",
-        ["Tray.Flyout.OpenDashboard"] = "Open Dashboard"
+        ["Tray.Flyout.OpenDashboard"] = "Open Dashboard",
+
+        // v1.3.0 Intelligent Diagnostics & Inspection (English)
+        ["Nav.StorageHistory"] = "Health History",
+        ["Nav.PcInspection"] = "PC Inspection",
+        ["Nav.CrashAnalyzer"] = "Crash Analyzer",
+        ["Page.storage-history.Title"] = "Storage Health History",
+        ["Page.storage-history.Subtitle"] = "Per-drive SMART trend tracking and historical snapshot comparison",
+        ["Page.crash-analyzer.Title"] = "PC Black Box & Crash Analyzer",
+        ["Page.crash-analyzer.Subtitle"] = "Rolling hardware flight recorder and read-only Windows Event Log incident correlation",
+        ["Page.pc-inspection.Title"] = "Used PC & Laptop Inspection",
+        ["Page.pc-inspection.Subtitle"] = "Read-only hardware verification, optional interactive peripheral checks, and A4 PDF report",
+        ["Insp.StartBtn"] = "Start Inspection",
+        ["Insp.ExportPdfBtn"] = "Export PDF Report",
+        ["Insp.ExportHtmlBtn"] = "Export HTML",
+        ["Insp.ExportJsonBtn"] = "Export JSON",
+        ["Insp.PixelTestBtn"] = "Display Pixel Test",
+        ["Insp.KeyboardTestBtn"] = "Keyboard Test",
+        ["Crash.RefreshBtn"] = "Scan Event Logs",
+        ["Crash.DeleteHistoryBtn"] = "Clear Black Box",
+        ["History.RefreshBtn"] = "Refresh History"
     };
 
     private static Dictionary<string, string> BuildBengali() => new(StringComparer.Ordinal)
@@ -1127,6 +1147,26 @@ public static class LocalizationCatalog
         ["Settings.Tray.BackgroundInterval"] = "ব্যাকগ্রাউন্ড রিফ্রেশ ব্যবধান (ট্রেতে লুকানো অবস্থায়)",
         ["Settings.Tray.IconMode"] = "ট্রে আইকন প্রদর্শন মোড",
         ["Settings.Tray.RestorePreviousPage"] = "চালুর সময় পূর্বে খোলা পেজ পুনরুদ্ধার করুন",
-        ["Tray.Flyout.OpenDashboard"] = "ড্যাশবোর্ড খুলুন"
+        ["Tray.Flyout.OpenDashboard"] = "ড্যাশবোর্ড খুলুন",
+
+        // v1.3.0 Intelligent Diagnostics & Inspection (Bengali)
+        ["Nav.StorageHistory"] = "হেলথ ইতিহাস",
+        ["Nav.PcInspection"] = "পিসি ইনস্পেকশন",
+        ["Nav.CrashAnalyzer"] = "ক্র্যাশ অ্যানালাইজার",
+        ["Page.storage-history.Title"] = "স্টোরেজ হেলথ ইতিহাস",
+        ["Page.storage-history.Subtitle"] = "প্রতিটি ড্রাইভের SMART প্রবণতা ও ঐতিহাসিক তুলনামূলক বিশ্লেষণ",
+        ["Page.crash-analyzer.Title"] = "পিসি ব্ল্যাক বক্স ও ক্র্যাশ অ্যানালাইজার",
+        ["Page.crash-analyzer.Subtitle"] = "রোলিং হার্ডওয়্যার ফ্লাইট রেকর্ডার এবং রিড-অনলি Windows Event Log বিশ্লেষণ",
+        ["Page.pc-inspection.Title"] = "ব্যবহৃত পিসি ও ল্যাপটপ ইনস্পেকশন",
+        ["Page.pc-inspection.Subtitle"] = "রিড-অনলি হার্ডওয়্যার যাচাই, ঐচ্ছিক পেরিফেরাল পরীক্ষা এবং A4 PDF রিপোর্ট",
+        ["Insp.StartBtn"] = "ইনস্পেকশন শুরু করুন",
+        ["Insp.ExportPdfBtn"] = "PDF রিপোর্ট এক্সপোর্ট",
+        ["Insp.ExportHtmlBtn"] = "HTML এক্সপোর্ট",
+        ["Insp.ExportJsonBtn"] = "JSON এক্সপোর্ট",
+        ["Insp.PixelTestBtn"] = "ডিসপ্লে পিক্সেল টেস্ট",
+        ["Insp.KeyboardTestBtn"] = "কিবোর্ড টেস্ট",
+        ["Crash.RefreshBtn"] = "ইভেন্ট লগ স্ক্যান করুন",
+        ["Crash.DeleteHistoryBtn"] = "ব্ল্যাক বক্স মুছুন",
+        ["History.RefreshBtn"] = "ইতিহাস রিফ্রেশ করুন"
     };
 }

@@ -136,7 +136,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         ThermalThrottlingViewModel throttlingVm,
         BottleneckAnalyzerViewModel bottleneckVm,
         HardwareTopologyViewModel topologyVm,
-        SoftwareUpdateViewModel? softwareUpdateVm = null)
+        SoftwareUpdateViewModel? softwareUpdateVm = null,
+        StorageHealthHistoryViewModel? storageHistoryVm = null,
+        CrashAnalyzerViewModel? crashAnalyzerVm = null,
+        PcInspectionViewModel? pcInspectionVm = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -165,6 +168,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var storageCat = new NavigationNode("storage", "Nav.Cat.Storage", "\uEDA2", _localization, isExpanded: true);
         storageCat.AddChild("ssd", "Nav.Ssd", "\uEDA2", ssdVm, _localization);
         storageCat.AddChild("hdd", "Nav.Hdd", "\uE7F1", hddVm, _localization);
+        if (storageHistoryVm is not null)
+            storageCat.AddChild("storage-history", "Nav.StorageHistory", "\uE81C", storageHistoryVm, _localization);
         storageCat.AddChild("benchmark", "Nav.Benchmark", "\uE9D9", benchmarkVm, _localization);
         NavigationTree.Add(storageCat);
 
@@ -181,6 +186,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         diagnosticsCat.AddChild("ram-test", "Nav.RamTest", "\uE964", ramTestVm, _localization);
         diagnosticsCat.AddChild("vram-test", "Nav.VramTest", "\uE7F4", vramTestVm, _localization);
         diagnosticsCat.AddChild("throttling", "Nav.Throttling", "\uE9CA", throttlingVm, _localization);
+        if (pcInspectionVm is not null)
+            diagnosticsCat.AddChild("pc-inspection", "Nav.PcInspection", "\uE9D5", pcInspectionVm, _localization);
+        if (crashAnalyzerVm is not null)
+            diagnosticsCat.AddChild("crash-analyzer", "Nav.CrashAnalyzer", "\uE7BA", crashAnalyzerVm, _localization);
         diagnosticsCat.AddChild("diagnostics", "Nav.Diagnostics", "\uE9D5", diagnosticsVm, _localization);
         NavigationTree.Add(diagnosticsCat);
 
