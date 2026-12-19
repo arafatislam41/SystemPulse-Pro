@@ -7,7 +7,7 @@
             <StackPanel>
                 <Grid Margin="0,0,0,10">
                     <StackPanel>
-                        <TextBlock Text="{DynamicResource Loc.Page.crash-analyzer.Title}" Style="{StaticResource SectionTitleText}"/>
+                        <TextBlock Text="Black Box Recorder" Style="{StaticResource SectionTitleText}"/>
                         <TextBlock Text="{Binding RecorderStatusText}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
                         <TextBlock Text="{Binding IncidentStatusText}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
                     </StackPanel>

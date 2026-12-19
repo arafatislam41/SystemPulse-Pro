@@ -498,7 +498,7 @@ public static class HardwareAccessWorkflow
     }
 
     /// <summary>
-    /// Executes the seamless integrated PawnIO setup workflow strictly AFTER explicit informed user approval:
+    /// Executes the integrated PawnIO setup workflow strictly AFTER explicit informed user approval:
     /// 1) Verifies platform architecture compatibility dynamically (no hardcoded host specs),
     /// 2) Obtains & verifies official signed PawnIO package (exact SHA-256 + Windows Authenticode),
     /// 3) Either hands off cleanly via a single UAC elevation (--install-pawnio) when currently Standard User,
@@ -547,7 +547,7 @@ public static class HardwareAccessWorkflow
 
         if (!isCurrentlyElevated)
         {
-            // Single-UAC seamless handoff: elevate SystemPulse Pro once and let the elevated instance finish
+            // Single-UAC elevation handoff: elevate SystemPulse Pro once and let the elevated instance finish
             // the silent verified background driver installation with in-app progress and activate Advanced Mode.
             progress?.Report(new(PawnIoSetupStage.InstallingDriver, 68, "Requesting Windows UAC approval to install verified driver and activate Advanced Mode..."));
             var relaunch = await RequestAdministratorElevationAsync(

@@ -30,8 +30,10 @@ data/
 AUDIT_REPORT.md
 DEVELOPMENT_PROGRESS.md
 docs/screenshots/
+scratch/
 validation_summary.txt
 reference_crosscheck.txt
+*passive_soak*.csv
 
 # Secrets, signing keys & credentials
 .env

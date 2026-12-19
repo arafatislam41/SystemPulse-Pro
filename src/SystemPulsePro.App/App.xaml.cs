@@ -111,7 +111,7 @@ public partial class App : Application
             if (!isAutomatedRun)
             {
                 MessageBox.Show(
-                    $"An unexpected error occurred in SystemPulse Pro:\n\n{args.Exception.Message}",
+                    $"SystemPulse Pro encountered a runtime error ({args.Exception.GetType().Name}):\n\n{args.Exception.Message}\n\nDiagnostic details were written to the local application log.",
                     "SystemPulse Pro",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);

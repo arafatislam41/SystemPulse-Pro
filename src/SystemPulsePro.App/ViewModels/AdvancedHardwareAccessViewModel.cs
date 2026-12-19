@@ -283,8 +283,8 @@ public sealed partial class AdvancedHardwareAccessViewModel : ObservableObject
             return;
         }
 
-        // Case 1: PawnIO driver is missing — automatically initiate the seamless integrated driver setup workflow
-        // inside SystemPulse Pro (check platform compatibility, clearly inform user, obtain explicit in-app approval).
+        // Case 1: PawnIO driver is missing — initiate the integrated driver setup workflow
+        // inside SystemPulse Pro (check platform compatibility, inform user, obtain explicit in-app approval).
         if (_latestEvaluation.PawnIoState == PawnIoDriverState.NotInstalled)
         {
             var compat = _privilegeService.CheckPawnIoPlatformCompatibility();

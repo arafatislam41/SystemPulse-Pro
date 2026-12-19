@@ -7,7 +7,7 @@
             <StackPanel>
                 <Grid Margin="0,0,0,10">
                     <StackPanel>
-                        <TextBlock Text="{DynamicResource Loc.Page.pc-inspection.Title}" Style="{StaticResource SectionTitleText}"/>
+                        <TextBlock Text="Inspection Summary" Style="{StaticResource SectionTitleText}"/>
                         <TextBlock Text="{Binding OverallVerdictText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         <TextBlock Text="{Binding CoverageSummaryText}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0"/>
                     </StackPanel>

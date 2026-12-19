@@ -336,7 +336,7 @@ public static class LocalizationCatalog
 
         // Right-Side Advanced Hardware Access Panel
         ["AccessPanel.Title"] = "Advanced Hardware Access",
-        ["AccessPanel.Intro"] = "SystemPulse Pro works in Standard Mode out of the box. Granting Administrator permission may unlock additional low-level hardware sensors when the required signed drivers and board firmware support them.",
+        ["AccessPanel.Intro"] = "SystemPulse Pro runs in Standard Mode by default. Granting Administrator permission may provide access to additional low-level hardware sensors when supported by signed drivers and board firmware.",
         ["AccessPanel.CurrentStateLabel"] = "DETECTED ON THIS MACHINE",
         ["AccessPanel.PrivilegeLabel"] = "Privilege:",
         ["AccessPanel.DriverLabel"] = "PawnIO Driver:",
@@ -526,7 +526,7 @@ public static class LocalizationCatalog
         ["Page.vram-test.Subtitle"] = "DirectCompute GPU memory integrity testing with Walking Bits, Alternating, PRNG, Address-Rotated & byte-offset error reporting",
         ["Page.throttling.Title"] = "Thermal Throttling Detector",
         ["Page.throttling.Subtitle"] = "Confirmed hardware vs inferred thermal, power & current throttling diagnostics with idle protection",
-        ["Page.bottleneck.Title"] = "Intelligent Bottleneck Analyzer",
+        ["Page.bottleneck.Title"] = "Bottleneck Analyzer",
         ["Page.bottleneck.Subtitle"] = "Evidence-based live workload bottleneck classification — zero fabricated bottleneck percentages",
         ["Page.topology.Title"] = "Hardware Topology Explorer",
         ["Page.topology.Subtitle"] = "Read-only CPU cores, caches, NUMA, ISA, memory DIMMs, PCIe link widths & USB controller tree",
