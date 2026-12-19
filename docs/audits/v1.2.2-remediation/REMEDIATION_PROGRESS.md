@@ -22,3 +22,19 @@
 - **`IN_PROGRESS`:** `2` (`AUD-031`, `AUD-032`)
 - **`OPEN`:** `14` (all Medium/Low: `AUD-021`, `026`–`030`, `033`–`040` — **0 OPEN Critical, 0 OPEN High!**)
 - **`BLOCKED`:** `0`
+
+
+---
+
+## Phase 5 — Secure Updater, Installer, Async Shutdown Lifecycle & Distribution Readiness (2026-12-19)
+
+- **Git Reconciliation & CI Fix (5A):** Preserved `actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1` across both `.github/workflows/ci-windows.yml` and `.github/workflows/release-sign.yml`. Local `dev/v1.2.2` reconciled without force-push, branch deletion, or auto-merge.
+- **Shutdown Deadlock Root Cause & Permanent Fix (Addendum §1):** Live soak testing uncovered a real WPF UI-thread sync-over-async deadlock in `WindowPlacementService.OnWindowClosing` (`_settingsService.SaveAsync(...).GetAwaiter().GetResult()`). Replaced with an idempotent, thread-safe asynchronous shutdown state machine (`WindowShutdownCoordinator` in `SystemPulsePro.Core`), wired into `WindowPlacementService` and `App.xaml.cs`, plus `.ConfigureAwait(false)` in `JsonSettingsService.LoadAsync`. Verified with 5 targeted regression tests (single-threaded `SynchronizationContext` deadlock test, duplicate close suppression, bounded timeout safety, exception safety, and programmatic `FlushOnceAsync`) and live `93 ms` graceful exit (`EXIT=0`, `WAL=0`, `ORPHANS=0`).
+- **Updater, Installer & Window Regression Suite (5B–5E, 5G):** Added 11 targeted tests in `V122Phase5UpdaterInstallerWindowTests.cs` (`145 -> 156` CI-safe tests, `0` failed, `0` skipped). All 7 projects (`SystemPulsePro.sln` + `SystemPulsePro.Setup.csproj`) build cleanly in Debug and Release with `0` warnings and `0` errors.
+- **Localization & Visual Validation (5F):** Captured 46 live `v1.2.2` screenshots across all 27 modules (Dark, Light, Bengali, small-screen); inspected `dashboard` Dark/Light/Bengali cleanly. Audited all 31 `.xaml` views under `src/SystemPulsePro.App/Views/`: `233` `{DynamicResource Loc.*}` localized bindings vs `498` remaining static English `Text`/`Content`/`Header`/`ToolTip` attributes (`AUD-020` remains `FIXED_UNVERIFIED`).
+- **Passive Soak & Performance Regression Review (5F, Addendum §2–§3):**
+  - Confirmed earlier `0.50%` CPU / `142.7 MB` Private / `998` Handles during `task-3011` was caused by the `WindowPlacementService.OnWindowClosing` UI-thread deadlock, NOT a steady-state performance regression.
+  - On the fixed final candidate Release build (`passive_soak_2min_verify.txt` + `passive_soak_30min_v122_verified.txt`): Minute 1 warm-up `0.55%–0.58%` CPU -> Minute 2 steady-state **`0.12%–0.13%` CPU** (matching `v1.2.1`'s `0.12%`), `PrivateMemMB = 121.3 -> 121.3 (Delta 0.0 MB)`, `ManagedHeapMB = 7.9 -> 7.9 MB`, `Handles = 898 -> 873`, `Threads = 37 -> 26`, `UiPingAvg = 0.07 ms`, `AvgPollMs = 77.3 ms`, `UnhandledErrors = 0`, `ORPHANS = 0`, `WAL = 0`.
+  - **Honest Soak Limitation:** Two uninterrupted 30-minute desktop soak attempts exited cleanly (`EXIT=0`, `WAL=0`, `ORPHANS=0`) at `2m1s` and `2m28s` when the visible desktop soak window received a close event; a full uninterrupted 30-minute soak recording all 30 per-minute rows + minimized window delta (`HiddenMinimizedChartFramesDelta=0`) remains an explicit pre-release blocker.
+- **40-Finding Tracker Totals:** **`19` VERIFIED | `5` FIXED_UNVERIFIED | `4` IN_PROGRESS | `12` OPEN | `0` BLOCKED** (`0` OPEN Critical, `0` OPEN High).
+- **Code-Signing Status:** **`Pending Developer Certificate`** (workflow & signing script ready; no private keys in repo; no misleading signed claims).

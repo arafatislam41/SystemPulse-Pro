@@ -126,7 +126,8 @@ public partial class App : Application
                 {
                     try
                     {
-                        sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.");
+                        await sp.GetRequiredService<WindowPlacementService>().FlushPlacementAsync();
+                        sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.", immediateKill: true);
                         sp.GetRequiredService<TelemetryCoordinator>().Dispose();
                     }
                     catch { }
@@ -240,6 +241,7 @@ public partial class App : Application
                     {
                         await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, soakPolls, errors);
                     }
+                    await placementService.FlushPlacementAsync();
                     Shutdown(errors.Count == 0 ? 0 : 1);
                 }
             }
