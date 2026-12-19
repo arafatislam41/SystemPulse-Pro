@@ -5,8 +5,8 @@
   <p><strong>100% Offline Windows Hardware Monitoring, Diagnostics &amp; Performance Analysis</strong></p>
 
   <p>
-    <a href="../../releases/tag/v1.1.2-beta"><img src="https://img.shields.io/badge/public%20beta-v1.1.2--beta-0284C7?style=flat-square" alt="Public Beta v1.1.2-beta" /></a>
-    <img src="https://img.shields.io/badge/dev%20branch-v1.2.1-0EA5E9?style=flat-square" alt="Dev v1.2.1" />
+    <a href="../../releases/tag/v1.2.2-beta"><img src="https://img.shields.io/badge/public%20beta-v1.2.2--beta-0284C7?style=flat-square" alt="Public Beta v1.2.2-beta" /></a>
+    <img src="https://img.shields.io/badge/branch-dev%2Fv1.2.2-0EA5E9?style=flat-square" alt="Dev v1.2.2" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0EA5E9?style=flat-square" alt="Platform Windows x64" />
     <img src="https://img.shields.io/badge/.NET-10%20LTS%20%2F%20WPF-512BD4?style=flat-square" alt=".NET 10 LTS WPF" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/code%20license-MIT-22C55E?style=flat-square" alt="Project Source License MIT" /></a>
@@ -31,7 +31,7 @@
 
 It launches in **Standard Mode** with normal user privileges by default—never triggering automatic UAC prompts—and adheres to strict engineering principles: **real hardware readings only** (never fabricated or randomized), **read-only sensor monitoring**, **intact Windows security protections**, and **zero telemetry**.
 
-> **Public Beta Notice (`v1.1.2-beta`)**: This is the initial public beta release. While core functionality has been verified on live Windows 11 x64 hardware and covered by automated unit and simulated-hardware tests, physical validation does not yet cover every Windows PC configuration, CPU vendor, motherboard SuperIO chip, or laptop platform. See [Supported Hardware & Operating Systems](#supported-hardware--operating-systems) and [Known Limitations](#known-limitations).
+> **Public Beta Notice (`v1.2.2-beta`)**: This is a Public Beta pre-release. Core functionality has been verified on live Windows 11 x64 hardware, a 30-minute passive monitoring soak, and 166 CI-safe automated tests, but physical validation does not yet cover every Windows PC configuration, CPU vendor, motherboard SuperIO chip, or laptop platform. Binaries are currently **unsigned (`Pending Developer Certificate`)**, so Windows SmartScreen may show an unknown-publisher prompt and the automatic in-app updater blocks installation of unsigned packages. See [Supported Hardware & Operating Systems](#supported-hardware--operating-systems) and [Known Limitations](#known-limitations).
 
 ---
 
@@ -71,7 +71,7 @@ All screenshots below are privacy-audited and contain no private hostnames, driv
 |---|---|
 | ![SystemPulse Pro Dashboard Dark Mode](docs/images/dashboard-dark.png) | ![SystemPulse Pro Dashboard Light Mode](docs/images/dashboard-light.png) |
 
-### Full Bengali (`বাংলা`) Localization & First-Run Access Panel
+### Bengali (`বাংলা`) Runtime Localization (Primary Shell & Core Views) & First-Run Access Panel
 | Bengali (`বাংলা`) Runtime Localization | Non-Blocking Right-Side Access Panel (Dark) |
 |---|---|
 | ![SystemPulse Pro Bengali UI](docs/images/dashboard-bengali.png) | ![Advanced Hardware Access Panel Dark](docs/images/access-panel-dark.png) |
@@ -132,21 +132,21 @@ SystemPulse Pro always starts safely in **Standard Mode** and displays a persist
 
 ## Download & Installation
 
-Download official prebuilt packages from [**GitHub Releases (`v1.1.2-beta`)**](../../releases/tag/v1.1.2-beta):
+Download official prebuilt packages from [**GitHub Releases (`v1.2.2-beta`)**](../../releases/tag/v1.2.2-beta):
 
 ### Option 1 — Windows Per-User Installer (Recommended)
-1. Download `SystemPulsePro-Setup-1.1.2-win-x64.exe` and `SHA256SUMS-1.1.2.txt` from [GitHub Releases](../../releases/tag/v1.1.2-beta).
+1. Download `SystemPulsePro-Setup-1.2.2-beta-win-x64.exe` and `SHA256SUMS-1.2.2-beta.txt` from [GitHub Releases](../../releases/tag/v1.2.2-beta).
 2. Verify file integrity in PowerShell:
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\SystemPulsePro-Setup-1.1.2-win-x64.exe
+   Get-FileHash -Algorithm SHA256 .\SystemPulsePro-Setup-1.2.2-beta-win-x64.exe
    ```
-3. Run `SystemPulsePro-Setup-1.1.2-win-x64.exe` (installs per-user under `%LOCALAPPDATA%\Programs\SystemPulsePro` with full Upgrade, atomic rollback, Repair, and Uninstall support—no admin required for installation).
+3. Run `SystemPulsePro-Setup-1.2.2-beta-win-x64.exe` (installs per-user under `%LOCALAPPDATA%\Programs\SystemPulsePro` with Upgrade, atomic rollback, Repair, manifest-bounded Uninstall, and Finish-only launch — no admin required for installation).
 
 ### Option 2 — Portable Edition (ZIP)
-1. Download `SystemPulsePro-1.1.2-win-x64-portable.zip` and verify its SHA-256 hash against `SHA256SUMS-1.1.2.txt`.
+1. Download `SystemPulsePro-1.2.2-beta-win-x64-portable.zip` and verify its SHA-256 hash against `SHA256SUMS-1.2.2-beta.txt`.
 2. Extract to any writable folder and run `SystemPulsePro.exe`. Portable mode (`portable.mode`) stores settings and SQLite history locally inside `.\data\`.
 
-> **SmartScreen Notice**: Public Beta binaries are **not yet EV Authenticode code-signed**, so Windows SmartScreen may show an unrecognized-app prompt. Always verify checksums against `SHA256SUMS-1.1.2.txt`.
+> **SmartScreen & Code-Signing Notice**: Public Beta binaries are currently **unsigned (`Pending Developer Certificate`)**, so Windows SmartScreen may show an unrecognized-app prompt, and automatic in-app installation of unsigned update packages remains blocked by design. Always verify checksums against `SHA256SUMS-1.2.2-beta.txt`.
 
 ---
 
