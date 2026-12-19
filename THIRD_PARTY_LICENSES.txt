@@ -67,7 +67,15 @@ All components operate 100% offline during normal monitoring with zero telemetry
    License: MIT License
    Source: https://github.com/mono/mono
 
-10. xUnit (v2.9.3, Development & CI Test Suite Only — NOT distributed in release binaries)
+10. Vortice.Windows (v3.8.3) & SharpGen.Runtime (v2.4.2-beta) — Amer Koleci / SharpGenTools
+    Packages: Vortice.Direct3D11 (3.8.3), Vortice.DXGI (3.8.3),
+              Vortice.D3DCompiler (3.8.3), Vortice.DirectX (3.8.3),
+              Vortice.Mathematics (2.1.0),
+              SharpGen.Runtime (2.4.2-beta), SharpGen.Runtime.COM (2.4.2-beta)
+    License: MIT License
+    Source: https://github.com/amerkoleci/Vortice.Windows | https://github.com/SharpGenTools/SharpGenTools
+
+11. xUnit (v2.9.3, Development & CI Test Suite Only — NOT distributed in release binaries)
     License: Apache License 2.0
     Source: https://github.com/xunit/xunit
 

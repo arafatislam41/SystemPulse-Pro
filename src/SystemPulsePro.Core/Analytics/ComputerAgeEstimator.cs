@@ -83,13 +83,14 @@ public static class ComputerAgeEstimator
                     : "Derived from current OS installation window (not an independent hardware age signal)."));
         }
 
-        // 5. Storage cumulative Power-On Hours (physical runtime lower bound)
-        long? maxDrivePowerOnHours = drives?
-            .Where(d => d.PowerOnHours is > 0)
-            .Select(d => d.PowerOnHours!.Value)
-            .DefaultIfEmpty()
-            .Max();
-        bool hasDriveHours = drives?.Any(d => d.PowerOnHours is > 0) == true;
+        // 5. Storage cumulative Power-On Hours (physical runtime lower bound — exclude removable/USB drives per AUD-027)
+        var internalDrives = drives?
+            .Where(d => d.PowerOnHours is > 0 && !IsExternalOrRemovableDrive(d))
+            .ToList() ?? [];
+        long? maxDrivePowerOnHours = internalDrives.Count > 0
+            ? internalDrives.Max(d => d.PowerOnHours!.Value)
+            : null;
+        bool hasDriveHours = maxDrivePowerOnHours is > 0;
 
         if (hasDriveHours && maxDrivePowerOnHours is > 0)
         {
@@ -273,5 +274,21 @@ public static class ComputerAgeEstimator
         }
 
         return "N/A";
+    }
+
+    public static bool IsExternalOrRemovableDrive(StorageDriveInfo drive)
+    {
+        if (drive is null) return false;
+        if (drive.MediaKind == StorageMediaKind.Removable)
+            return true;
+
+        string bus = drive.InterfaceBus ?? string.Empty;
+        string model = drive.Model ?? string.Empty;
+
+        return bus.Contains("USB", StringComparison.OrdinalIgnoreCase)
+            || bus.Contains("Removable", StringComparison.OrdinalIgnoreCase)
+            || bus.Contains("SD", StringComparison.OrdinalIgnoreCase)
+            || bus.Contains("MMC", StringComparison.OrdinalIgnoreCase)
+            || model.Contains("USB", StringComparison.OrdinalIgnoreCase);
     }
 }

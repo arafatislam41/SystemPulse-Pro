@@ -9,8 +9,13 @@ namespace SystemPulsePro.Infrastructure.System;
 
 public sealed class ComputerAgeAndUsageService
 {
-    private const string BootShutdownXPath =
-        "*[System[(EventID=12 or EventID=13 or EventID=41 or EventID=1074 or EventID=6005 or EventID=6006 or EventID=6008)]]";
+    public const string BootShutdownXPath =
+        "*[System[" +
+        "(Provider[@Name='Microsoft-Windows-Kernel-General'] and (EventID=12 or EventID=13)) or " +
+        "(Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=41) or " +
+        "(Provider[@Name='User32'] and EventID=1074) or " +
+        "(Provider[@Name='EventLog'] and (EventID=6005 or EventID=6006 or EventID=6008))" +
+        "]]";
 
     private DateTime? _cachedBiosDateUtc;
     private DateTime? _cachedWindowsInstallDateUtc;

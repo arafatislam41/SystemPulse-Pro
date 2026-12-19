@@ -303,6 +303,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
         string? workerFailure = null;
         bool safetyAborted = false;
         string? safetyAbortReason = null;
+        string? capturedEmergencyReason = null;
 
         using var job = new Win32JobObject();
         Process? proc = null;
@@ -527,6 +528,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             try { proc?.Dispose(); } catch { }
             lock (_stateLock)
             {
+                capturedEmergencyReason = _emergencyAbortReason;
                 _activeJob = null;
                 _activeTool = null;
                 _activeEmergencyCts = null;
@@ -545,10 +547,10 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             finalState = DiagnosticRunState.AbortedBySafety;
             reason = safetyAbortReason ?? "Aborted by Unified Safety Supervisor.";
         }
-        else if (cancellationToken.IsCancellationRequested || _emergencyAbortReason is not null)
+        else if (cancellationToken.IsCancellationRequested || capturedEmergencyReason is not null)
         {
             finalState = DiagnosticRunState.Cancelled;
-            reason = _emergencyAbortReason ?? "Cancelled by user.";
+            reason = capturedEmergencyReason ?? "Cancelled by user.";
         }
         else if (!string.IsNullOrWhiteSpace(workerFailure))
         {

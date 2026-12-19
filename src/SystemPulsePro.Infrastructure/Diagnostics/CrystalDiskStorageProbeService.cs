@@ -319,11 +319,8 @@ public sealed class CrystalDiskStorageProbeService
             // Version(4), Size(4), STORAGE_PROTOCOL_SPECIFIC_DATA(40), then payload at (8 + ProtocolDataOffset)
             int outOffset = BitConverter.ToInt32(rawBuf, 8 + 16);
             int outLen = BitConverter.ToInt32(rawBuf, 8 + 20);
-            int payloadStart = 8 + (outOffset > 0 ? outOffset : protoSize);
-            if (outLen <= 0 || payloadStart + Math.Min(outLen, 512) > rawBuf.Length)
+            if (!TryComputeSafeNvmePayloadBounds(outOffset, outLen, protoSize, rawBuf.Length, out int payloadStart, out int copyLen))
                 return null;
-
-            int copyLen = Math.Min(outLen, rawBuf.Length - payloadStart);
             bool anyNonZero = false;
             for (int i = 0; i < Math.Min(copyLen, 512); i++)
             {
@@ -344,6 +341,39 @@ public sealed class CrystalDiskStorageProbeService
         {
             pin.Free();
         }
+    }
+
+    public static bool TryComputeSafeNvmePayloadBounds(
+        int outOffset,
+        int outLen,
+        int protoSize,
+        int bufferLength,
+        out int payloadStart,
+        out int copyLen)
+    {
+        payloadStart = 0;
+        copyLen = 0;
+
+        if (outLen <= 0 || bufferLength <= 0 || protoSize < 0)
+            return false;
+
+        long effectiveOffset = outOffset > 0 ? outOffset : protoSize;
+        long start64 = 8L + effectiveOffset;
+        if (start64 < 8L || start64 >= bufferLength)
+            return false;
+
+        long requiredMin = Math.Min((long)outLen, 512L);
+        if (start64 + requiredMin > bufferLength)
+            return false;
+
+        long available = bufferLength - start64;
+        long copy64 = Math.Min((long)outLen, available);
+        if (copy64 <= 0 || copy64 > int.MaxValue)
+            return false;
+
+        payloadStart = (int)start64;
+        copyLen = (int)copy64;
+        return true;
     }
 
     private static PcieSlotSpeedInfo QueryPcieSlotSpeed(int physicalDriveId)

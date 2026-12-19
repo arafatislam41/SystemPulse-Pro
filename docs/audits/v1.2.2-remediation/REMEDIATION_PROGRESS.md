@@ -38,3 +38,23 @@
   - **Honest Soak Limitation:** Two uninterrupted 30-minute desktop soak attempts exited cleanly (`EXIT=0`, `WAL=0`, `ORPHANS=0`) at `2m1s` and `2m28s` when the visible desktop soak window received a close event; a full uninterrupted 30-minute soak recording all 30 per-minute rows + minimized window delta (`HiddenMinimizedChartFramesDelta=0`) remains an explicit pre-release blocker.
 - **40-Finding Tracker Totals:** **`19` VERIFIED | `5` FIXED_UNVERIFIED | `4` IN_PROGRESS | `12` OPEN | `0` BLOCKED** (`0` OPEN Critical, `0` OPEN High).
 - **Code-Signing Status:** **`Pending Developer Certificate`** (workflow & signing script ready; no private keys in repo; no misleading signed claims).
+
+
+---
+
+## Phase 6 — Final Engineering Audit, Remediation & Release Candidate Validation (2026-12-19)
+
+- **Repository Integrity & Privacy Hygiene (6A):** Verified Git ancestry (`dev/v1.2.2` preserves `actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1` in both workflows); tracked secret/private-path scan returned **`0` hits**.
+- **Targeted Finding Remediations (6B):**
+  - `AUD-027`: Scoped `ComputerAgeAndUsageService.BootShutdownXPath` to official Windows boot/shutdown Providers and excluded external/USB/Removable drives from Primary Storage PC-age anchoring.
+  - `AUD-028`: Excluded D3D Shared Memory from dedicated GPU VRAM parsing in `LibreHardwareMonitorService` and fixed SMBIOS MemoryType `29 → LPDDR3`, `30 → LPDDR4`.
+  - `AUD-030`: Fixed `WheaEventMonitorService` to use `CultureInfo.InvariantCulture` (tested across `fi-FI`, `it-IT`, `th-TH`, `bn-BD`) and snapshotted `_emergencyAbortReason` inside `_stateLock` in `SafetySupervisorService`.
+  - `AUD-032`: Locked `_lock` around `PdhCloseQuery` in `BottleneckAnalyzerService.Dispose()`.
+  - `AUD-036`: Replaced prefix URL check in `SystemPrivilegeService.TryOpenOfficialUrl` with exact `https` + `Uri.Host` validation (`IsAllowedOfficialUrl`).
+  - `AUD-037`: Added 64-bit `TryComputeSafeNvmePayloadBounds` overflow guard in `CrystalDiskStorageProbeService` and 256 KiB rotating redacted `error.log` in `App.xaml.cs`.
+- **Localization Audit (6C):** Classified all 31 `.xaml` views: `233` `{DynamicResource Loc.*}` bindings, `25` technical invariants, `491` remaining translatable static English attributes (`32.2%` XAML coverage; `100%` catalog EN/BN parity). Documented honestly in `LOCALIZATION_COVERAGE.md`.
+- **Uninterrupted 30-Minute Passive Soak (6D):** **COMPLETED & PASSED** (`StartedUtc=17:15:13Z` → `CompletedUtc=17:45:15Z`, all 30 per-minute CSV rows + `# SUMMARY`): `ActiveAvgCpuPct=0.10%`, `MinimizedAvgCpuPct=0.07%`, `PrivateMemMB=120.0->124.1 (+4.2)`, `ManagedHeapMB=7.8->8.2 (+0.3)`, `Handles=901->899 (-2)`, `Threads=38->26`, `OrganicPolls=871`, `AvgPollMs=68.6`, `MaxPollMs=857`, `UiPingAvg=0.09 ms`, `DB +40.0 KB`, `WAL=0`, `Shutdown=115 ms`, `EXIT=0`, `ORPHANS=0`, `Errors=0`.
+- **SBOM & Third-Party Licensing (6E–6F):** Generated machine-readable CycloneDX 1.5 SBOM (`docs/compliance/SBOM_v1.2.2.cdx.json`, 27 shipped components + exact SHA-512/SHA-256 hashes), added Vortice.Windows & SharpGen.Runtime to `THIRD_PARTY_LICENSES.txt` (`AUD-033` → `VERIFIED`). Code signing remains honestly `BLOCKED` (`Pending Developer Certificate`).
+- **Tests & Deliverables (6G–6I):** **`166/166` CI-safe tests PASS** (`0` warnings, `0` errors across all 7 projects Debug + Release). All 10 required Phase 6 deliverables written.
+- **Final Tracker Totals:** **`20` VERIFIED | `5` FIXED_UNVERIFIED | `8` IN_PROGRESS | `6` OPEN | `1` BLOCKED (`AUD-035`)** (`0` OPEN Critical, `0` OPEN High).
+- **Release Verdict:** **CONDITIONAL GO** (Public Beta / Pre-Signing Release Candidate).
