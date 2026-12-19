@@ -12,7 +12,13 @@
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <ComboBox ItemsSource="{Binding TrackedDrives}" SelectedItem="{Binding SelectedDrive}"
-                                  DisplayMemberPath="DisplayModel" MinWidth="220" Margin="0,0,8,0"/>
+                                  MinWidth="240" Margin="0,0,8,0">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DisplayModel}" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
                         <ComboBox ItemsSource="{Binding TimeRangeOptions}" SelectedItem="{Binding SelectedTimeRange}"
                                   MinWidth="108" Margin="0,0,8,0"/>
                         <Button Content="Refresh" Command="{Binding RefreshHistoryCommand}" Style="{StaticResource SubtleButton}"/>
@@ -63,11 +69,12 @@
             <Expander Header="Previous vs. Current SMART Comparison" IsExpanded="True" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold">
                 <DataGrid ItemsSource="{Binding ComparisonRows}" Margin="0,10,0,0" MaxHeight="260" IsReadOnly="True" AutoGenerateColumns="False">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Metric" Binding="{Binding MetricName}" Width="1.4*"/>
+                        <DataGridTextColumn Header="Metric" Binding="{Binding AttributeName}" Width="1.4*"/>
                         <DataGridTextColumn Header="Previous" Binding="{Binding PreviousValue}" Width="120"/>
                         <DataGridTextColumn Header="Current" Binding="{Binding CurrentValue}" Width="120"/>
-                        <DataGridTextColumn Header="Delta" Binding="{Binding DeltaText}" Width="100"/>
-                        <DataGridTextColumn Header="Status" Binding="{Binding StatusLabel}" Width="120"/>
+                        <DataGridTextColumn Header="Delta" Binding="{Binding DeltaDisplay}" Width="100"/>
+                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="105"/>
+                        <DataGridTextColumn Header="Last Changed" Binding="{Binding LastChangedDisplay}" Width="120"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </Expander>
@@ -84,11 +91,11 @@
                         <DataGridTextColumn Header="Realloc" Binding="{Binding ReallocatedSectors}" Width="75"/>
                         <DataGridTextColumn Header="Pending" Binding="{Binding PendingSectors}" Width="75"/>
                         <DataGridTextColumn Header="Uncorr" Binding="{Binding UncorrectableSectors}" Width="75"/>
-                        <DataGridTextColumn Header="CRC" Binding="{Binding CrcErrors}" Width="70"/>
-                        <DataGridTextColumn Header="NVMe Media" Binding="{Binding NvmeMediaErrors}" Width="90"/>
-                        <DataGridTextColumn Header="Wear (%)" Binding="{Binding PercentageUsed}" Width="75"/>
+                        <DataGridTextColumn Header="CRC" Binding="{Binding InterfaceCrcErrors}" Width="70"/>
+                        <DataGridTextColumn Header="Media Err" Binding="{Binding MediaErrors}" Width="85"/>
+                        <DataGridTextColumn Header="Wear (%)" Binding="{Binding WearLevelUsedPercent}" Width="75"/>
                         <DataGridTextColumn Header="POH" Binding="{Binding PowerOnHours}" Width="75"/>
-                        <DataGridTextColumn Header="Reason" Binding="{Binding RecordingReason}" Width="*"/>
+                        <DataGridTextColumn Header="Source" Binding="{Binding SmartSource}" Width="*"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </Expander>

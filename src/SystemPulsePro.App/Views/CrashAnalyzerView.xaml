@@ -31,8 +31,8 @@
                 <DataGrid ItemsSource="{Binding Incidents}" SelectedItem="{Binding SelectedIncident}" MaxHeight="200" IsReadOnly="True" AutoGenerateColumns="False">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Time (UTC)" Binding="{Binding OccurredUtc, StringFormat='yyyy-MM-dd HH:mm'}" Width="135"/>
-                        <DataGridTextColumn Header="Type" Binding="{Binding IncidentType}" Width="150"/>
-                        <DataGridTextColumn Header="Provider" Binding="{Binding SourceProvider}" Width="165"/>
+                        <DataGridTextColumn Header="Type" Binding="{Binding IncidentKind}" Width="165"/>
+                        <DataGridTextColumn Header="Provider" Binding="{Binding ProviderName}" Width="175"/>
                         <DataGridTextColumn Header="Event ID" Binding="{Binding EventId}" Width="75"/>
                         <DataGridTextColumn Header="Confidence" Binding="{Binding Confidence}" Width="125"/>
                         <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="*"/>
@@ -62,37 +62,19 @@
                     <Border Style="{StaticResource SubTileCard}" Margin="4">
                         <StackPanel>
                             <TextBlock Text="MINIDUMP" Style="{StaticResource KpiLabelText}"/>
-                            <TextBlock Text="{Binding SelectedIncident.MinidumpFileName, TargetNullValue='None detected'}" Style="{StaticResource MonoDataText}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
+                            <TextBlock Text="{Binding SelectedIncident.MinidumpMetadata, TargetNullValue='None detected'}" Style="{StaticResource MonoDataText}" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                 </UniformGrid>
 
                 <TextBlock Text="Confirmed Evidence" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,2"/>
-                <ItemsControl ItemsSource="{Binding SelectedIncident.ConfirmedEvidence}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <TextBlock Text="{Binding SelectedIncident.ConfirmedEvidence}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
 
                 <TextBlock Text="Possible Contributing Factors" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,2"/>
-                <ItemsControl ItemsSource="{Binding SelectedIncident.PossibleFactors}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <TextBlock Text="{Binding SelectedIncident.PossibleContributingFactors}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
 
                 <TextBlock Text="Recommended Next Steps" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,8,0,2"/>
-                <ItemsControl ItemsSource="{Binding SelectedIncident.RecommendedSteps}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding StringFormat='• {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <TextBlock Text="{Binding SelectedIncident.RecommendedSteps}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,1"/>
             </StackPanel>
         </Border>
 
@@ -101,14 +83,14 @@
             <Expander Header="Pre-Incident Black Box Telemetry Frames" IsExpanded="False" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold">
                 <DataGrid ItemsSource="{Binding SelectedPreIncidentFrames}" Margin="0,10,0,0" MaxHeight="220" IsReadOnly="True" AutoGenerateColumns="False">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="UTC" Binding="{Binding CapturedUtc, StringFormat='HH:mm:ss'}" Width="85"/>
-                        <DataGridTextColumn Header="CPU %" Binding="{Binding CpuUsagePercent, StringFormat='F1'}" Width="70"/>
+                        <DataGridTextColumn Header="UTC" Binding="{Binding TimestampUtc, StringFormat='HH:mm:ss'}" Width="85"/>
+                        <DataGridTextColumn Header="CPU %" Binding="{Binding CpuLoadPct, StringFormat='F1', TargetNullValue='N/A'}" Width="70"/>
                         <DataGridTextColumn Header="CPU °C" Binding="{Binding CpuTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="75"/>
                         <DataGridTextColumn Header="GPU °C" Binding="{Binding GpuTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="75"/>
-                        <DataGridTextColumn Header="RAM %" Binding="{Binding RamUsagePercent, StringFormat='F1'}" Width="70"/>
-                        <DataGridTextColumn Header="Max Disk °C" Binding="{Binding MaxStorageTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="90"/>
-                        <DataGridTextColumn Header="Throttle" Binding="{Binding CpuThermalThrottling}" Width="75"/>
-                        <DataGridTextColumn Header="WHEA" Binding="{Binding WheaErrorCount}" Width="65"/>
+                        <DataGridTextColumn Header="RAM %" Binding="{Binding RamUsedPct, StringFormat='F1', TargetNullValue='N/A'}" Width="70"/>
+                        <DataGridTextColumn Header="Max Disk °C" Binding="{Binding MaxDriveTempC, StringFormat='F1', TargetNullValue='N/A'}" Width="90"/>
+                        <DataGridTextColumn Header="Throttle" Binding="{Binding ThermalThrottling}" Width="75"/>
+                        <DataGridTextColumn Header="Workload" Binding="{Binding ActiveWorkload, TargetNullValue='Idle'}" Width="*"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </Expander>

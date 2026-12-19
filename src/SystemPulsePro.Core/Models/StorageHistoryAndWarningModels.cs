@@ -38,7 +38,10 @@ public sealed record TrackedStorageDriveSummary(
     DateTime FirstSeenUtc,
     DateTime LastSeenUtc,
     int SnapshotCount,
-    HealthState LatestHealthState);
+    HealthState LatestHealthState)
+{
+    public override string ToString() => DisplayModel;
+}
 
 public sealed record StorageAttributeComparisonRow(
     string AttributeName,

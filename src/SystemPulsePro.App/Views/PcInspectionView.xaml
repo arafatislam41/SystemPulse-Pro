@@ -39,11 +39,11 @@
                 <TextBlock Text="Component Inspection Results" Style="{StaticResource SectionTitleText}" Margin="0,0,0,8"/>
                 <DataGrid ItemsSource="{Binding Components}" MaxHeight="340" IsReadOnly="True" AutoGenerateColumns="False">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Component" Binding="{Binding ComponentName}" Width="145"/>
-                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110"/>
-                        <DataGridTextColumn Header="Verification" Binding="{Binding VerificationMode}" Width="105"/>
+                        <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="125"/>
+                        <DataGridTextColumn Header="Component" Binding="{Binding ComponentName}" Width="170"/>
+                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="105"/>
                         <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="1.2*"/>
-                        <DataGridTextColumn Header="Details / Notes" Binding="{Binding Details}" Width="1.4*"/>
+                        <DataGridTextColumn Header="Recommendation" Binding="{Binding Recommendation}" Width="1.2*"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </StackPanel>

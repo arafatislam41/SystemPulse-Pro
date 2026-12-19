@@ -1,17 +1,7 @@
-FeatureId,Feature,SubArea,SourceImplemented,AutomatedTests,SimulatedValidation,LiveValidation,PhysicalHardware,Status
-F1-01,System Tray Live Monitor,Close to Tray & Single-Instance Restore,Yes,Yes,Yes,Pending,N/A,IMPLEMENTED
-F1-02,System Tray Live Monitor,Native Tray Icon & Explorer Recovery,Yes,Yes,Yes,Pending,N/A,IMPLEMENTED
-F1-03,System Tray Live Monitor,Tray Icon Display Modes (Logo/CPU/GPU/RAM),No,No,No,No,N/A,NOT_STARTED
-F1-04,System Tray Live Monitor,Quick Hardware Overview Flyout,No,No,No,No,N/A,NOT_STARTED
-F1-05,System Tray Live Monitor,Background Optimization & 5s Default,Partial,Yes,Yes,Pending,N/A,IN_PROGRESS
-F2-01,Storage Health History,Physical Drive Identity & SQLite Schema v2,No,No,No,No,N/A,NOT_STARTED
-F2-02,Storage Health History,Storage History UI & Comparison Table,No,No,No,No,N/A,NOT_STARTED
-F3-01,Hardware Failure Early Warning,Explainable Rule Engine & Delta Detection,No,No,No,No,N/A,NOT_STARTED
-F3-02,Hardware Failure Early Warning,Acknowledge/Snooze/Cooldown & Dashboard,No,No,No,No,N/A,NOT_STARTED
-F4-01,PC Black Box & Crash Analyzer,Rolling RAM Buffer & Safe SQLite Checkpoints,No,No,No,No,N/A,NOT_STARTED
-F4-02,PC Black Box & Crash Analyzer,Read-Only Windows Event Log Correlator & UI,No,No,No,No,N/A,NOT_STARTED
-F5-01,Used PC & Laptop Inspection Mode,Quick & Detailed Read-Only Engine,No,No,No,No,N/A,NOT_STARTED
-F5-02,Used PC & Laptop Inspection Mode,Interactive Display/Keyboard/Mouse/Audio/Cam/USB,No,No,No,No,N/A,NOT_STARTED
-F5-03,Used PC & Laptop Inspection Mode,Native A4 PDF/HTML/JSON/CSV Privacy-Safe Report,No,No,No,No,N/A,NOT_STARTED
-F6-01,Dashboard & UI Refinement,Compact Health Summary & Quick Actions,No,No,No,No,N/A,NOT_STARTED
-F7-01,Localization & QA,EN/BN Parity & Live Validation,Partial,Yes,Yes,Pending,Pending,IN_PROGRESS
+FeatureId,FeatureName,ImplementationStatus,AutomatedTests,LiveValidation,Notes
+V130-F1,System Tray Live Monitor,COMPLETE,V123NativeSystemTrayTests (13 PASS),Settings & Tray UI verified; Explorer restart simulated/Win32 wired,Close-to-tray default ON; TrayOverviewFlyoutWindow; 5 icon modes with N/A fallback
+V130-F2,Storage Health History,COMPLETE,V130StorageHistoryAndWarningTests (4 PASS),Live SMART history captured for 2 physical drives (NVMe + HDD),SQLite schema v2; stable physical-drive identity; Previous vs Current comparison
+V130-F3,Hardware Failure Early Warning,COMPLETE,V130StorageHistoryAndWarningTests (4 PASS),Live early warnings surfaced on Dashboard & Storage History,Delta-based media degradation vs cable CRC vs unchanged historical errors
+V130-F4,PC Black Box & Crash Analyzer,COMPLETE,V130BlackBoxAndCrashTests (2 PASS),Live Windows Event Log correlated 4 real events (Kernel-Power 41 + Disk 7),Native wevtapi.dll reader; bounded RAM ring buffer + safe checkpoint fallback
+V130-F5,Used PC & Laptop Inspection Mode,COMPLETE,V130PcInspectionAndPdfTests (2 PASS),UI verified & privacy-safe sample A4 PDF generated (7789 bytes),Read-only default; interactive Display/Keyboard/Audio checks; pure native MIT PDF 1.4
+V130-F6,Dashboard Summary & Quick Actions,COMPLETE,Included in 187 CI-safe suite,Live Dark/Light/Bengali screenshot verified,Compact Early Warning strip + 4 Quick Action buttons; 9 navigation roots preserved
