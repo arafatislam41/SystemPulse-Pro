@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Text.Json;
 using Microsoft.Win32;
 
 namespace SystemPulsePro.Setup;
@@ -19,7 +20,8 @@ public sealed record ExistingInstallInfo(bool IsInstalled, string? InstalledPath
 public static class InstallerEngine
 {
     public const string AppName = "SystemPulse Pro";
-    public const string AppVersion = "1.2.1";
+    public const string AppVersion = "1.2.2";
+    public const string InstallManifestFileName = ".systempulsepro-install-manifest.json";
     public const string Publisher = "Md. Arafat Islam";
     public const string DeveloperEmail = "iamarafatislam41@gmail.com";
     public const string DeveloperCountry = "Bangladesh";
@@ -83,8 +85,7 @@ public static class InstallerEngine
             throw new ArgumentException("Installation directory cannot be empty.");
 
         string fullInstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir));
-        if (string.IsNullOrWhiteSpace(Path.GetDirectoryName(fullInstallDir)))
-            throw new ArgumentException("Installation directory cannot be a drive root.");
+        ValidateSafeTargetDirectory(fullInstallDir, isUninstall: false);
 
         string verb = mode switch
         {
@@ -183,9 +184,18 @@ public static class InstallerEngine
             throw new ArgumentException("Installation directory cannot be empty.", nameof(installDir));
 
         string fullInstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir));
-        string? parentDir = Path.GetDirectoryName(fullInstallDir);
-        if (string.IsNullOrWhiteSpace(parentDir))
-            throw new ArgumentException("Installation directory cannot be a drive root.", nameof(installDir));
+        ValidateSafeTargetDirectory(fullInstallDir, isUninstall: false);
+        string parentDir = Path.GetDirectoryName(fullInstallDir)!;
+
+        // Protect user data: refuse to overwrite or wipe a non-empty folder that does not belong to SystemPulse Pro.
+        if (Directory.Exists(fullInstallDir) &&
+            Directory.EnumerateFileSystemEntries(fullInstallDir).Any() &&
+            !IsRecognizedSystemPulseDirectory(fullInstallDir))
+        {
+            throw new InvalidOperationException(
+                $"Refusing to install into non-empty folder '{fullInstallDir}' because it contains existing unrelated files. " +
+                $"Choose an empty folder or a dedicated subfolder such as '{Path.Combine(fullInstallDir, "SystemPulsePro")}'.");
+        }
 
         Directory.CreateDirectory(parentDir);
 
@@ -210,6 +220,9 @@ public static class InstallerEngine
             var stagedPortableMarker = Path.Combine(stagingDir, "portable.mode");
             if (File.Exists(stagedPortableMarker))
                 File.Delete(stagedPortableMarker);
+
+            // Record exact installed file manifest so uninstall never touches unrelated user files or follows junctions
+            WriteInstallManifest(stagingDir);
 
             // 3. Determine whether current setup executable runs from inside installDir (in-place Repair via Uninstall-SystemPulsePro.exe)
             string fullInstallPrefix = fullInstallDir + Path.DirectorySeparatorChar;
@@ -391,6 +404,61 @@ public static class InstallerEngine
         }
     }
 
+    public static void ValidateSafeTargetDirectory(string fullInstallDir, bool isUninstall)
+    {
+        if (string.IsNullOrWhiteSpace(Path.GetDirectoryName(fullInstallDir)))
+            throw new ArgumentException(isUninstall ? "Refusing to uninstall from a drive root." : "Installation directory cannot be a drive root.");
+
+        var blockedRoots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+        };
+
+        foreach (string root in blockedRoots)
+        {
+            if (!string.IsNullOrWhiteSpace(root) &&
+                fullInstallDir.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"Refusing to {(isUninstall ? "uninstall from" : "install directly into")} protected system/user root '{fullInstallDir}'.");
+            }
+        }
+    }
+
+    public static bool IsRecognizedSystemPulseDirectory(string dir) =>
+        File.Exists(Path.Combine(dir, InstallManifestFileName)) ||
+        File.Exists(Path.Combine(dir, "SystemPulsePro.exe")) ||
+        File.Exists(Path.Combine(dir, "Uninstall-SystemPulsePro.exe"));
+
+    private static void WriteInstallManifest(string stagingDir)
+    {
+        var files = Directory.EnumerateFiles(stagingDir, "*", new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        })
+        .Select(f => Path.GetRelativePath(stagingDir, f))
+        .Append("Uninstall-SystemPulsePro.exe")
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+        var payload = new InstallManifestRecord(AppName, AppVersion, DateTime.UtcNow, files);
+        File.WriteAllText(
+            Path.Combine(stagingDir, InstallManifestFileName),
+            JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private sealed record InstallManifestRecord(string AppName, string Version, DateTime InstalledAtUtc, List<string> Files);
+
     public static async Task UninstallAsync(
         string installDir,
         bool removeUserData,
@@ -401,8 +469,13 @@ public static class InstallerEngine
             throw new ArgumentException("Installation directory cannot be empty.", nameof(installDir));
 
         string fullInstallDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installDir));
-        if (string.IsNullOrWhiteSpace(Path.GetDirectoryName(fullInstallDir)))
-            throw new ArgumentException("Refusing to uninstall from a drive root.", nameof(installDir));
+        ValidateSafeTargetDirectory(fullInstallDir, isUninstall: true);
+
+        if (Directory.Exists(fullInstallDir) && !IsRecognizedSystemPulseDirectory(fullInstallDir))
+        {
+            throw new InvalidOperationException(
+                $"Refusing to uninstall from '{fullInstallDir}' because no SystemPulse Pro installation marker or executable was found.");
+        }
 
         progress?.Report((15, "Stopping any running SystemPulse Pro instances..."));
         StopRunningAppInstances();
@@ -437,32 +510,79 @@ public static class InstallerEngine
         await Task.Run(() =>
         {
             if (!Directory.Exists(fullInstallDir)) return;
-            foreach (var file in Directory.GetFiles(fullInstallDir, "*", SearchOption.AllDirectories))
+
+            // Check if a file manifest exists: if so, delete strictly manifest-owned files (never unrelated user files)
+            // and always skip reparse points / NTFS junctions.
+            string manifestPath = Path.Combine(fullInstallDir, InstallManifestFileName);
+            List<string>? manifestFiles = null;
+            if (File.Exists(manifestPath))
             {
-                if (selfInsideInstallDir &&
-                    !string.IsNullOrWhiteSpace(selfExe) &&
-                    Path.GetFullPath(file).Equals(Path.GetFullPath(selfExe), StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    continue;
+                    var manifest = JsonSerializer.Deserialize<InstallManifestRecord>(File.ReadAllText(manifestPath));
+                    manifestFiles = manifest?.Files;
                 }
-                TryDeleteFile(file);
+                catch { }
+            }
+
+            string fullSelfNorm = !string.IsNullOrWhiteSpace(selfExe) ? Path.GetFullPath(selfExe) : string.Empty;
+
+            if (manifestFiles is { Count: > 0 })
+            {
+                string canonicalRoot = fullInstallDir + Path.DirectorySeparatorChar;
+                foreach (string rel in manifestFiles)
+                {
+                    if (string.IsNullOrWhiteSpace(rel) || Path.IsPathRooted(rel)) continue;
+                    string candidate = Path.GetFullPath(Path.Combine(fullInstallDir, rel));
+                    if (!candidate.StartsWith(canonicalRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (selfInsideInstallDir && candidate.Equals(fullSelfNorm, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (File.Exists(candidate) && (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) == 0)
+                        TryDeleteFile(candidate);
+                }
+                TryDeleteFile(manifestPath);
+                PruneEmptySubdirectoriesSkippingReparsePoints(fullInstallDir);
+            }
+            else
+            {
+                foreach (var file in Directory.EnumerateFiles(fullInstallDir, "*", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                }))
+                {
+                    if (selfInsideInstallDir &&
+                        Path.GetFullPath(file).Equals(fullSelfNorm, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    TryDeleteFile(file);
+                }
+                PruneEmptySubdirectoriesSkippingReparsePoints(fullInstallDir);
             }
 
             if (!selfInsideInstallDir)
             {
-                TryDeleteDirectory(fullInstallDir);
+                TryDeleteDirectoryIfEmpty(fullInstallDir);
             }
-            else
+            else if (!string.IsNullOrWhiteSpace(selfExe) && File.Exists(selfExe))
             {
+                // Avoid unqualified cmd.exe /C string interpolation: spawn a temporary copy of this Setup binary
+                // using ProcessStartInfo.ArgumentList to safely remove only the leftover uninstaller exe and empty folder.
                 try
                 {
-                    Process.Start(new ProcessStartInfo
+                    string tempCleaner = Path.Combine(Path.GetTempPath(), $"spp_clean_{Guid.NewGuid():N}.exe");
+                    File.Copy(selfExe, tempCleaner, overwrite: true);
+                    var psi = new ProcessStartInfo
                     {
-                        FileName = "cmd.exe",
-                        Arguments = $"/C timeout /t 2 /nobreak >nul & rmdir /s /q \"{fullInstallDir}\"",
+                        FileName = tempCleaner,
                         CreateNoWindow = true,
                         UseShellExecute = false
-                    });
+                    };
+                    psi.ArgumentList.Add("--cleanup-self");
+                    psi.ArgumentList.Add(Environment.ProcessId.ToString());
+                    psi.ArgumentList.Add(fullSelfNorm);
+                    psi.ArgumentList.Add(fullInstallDir);
+                    Process.Start(psi);
                 }
                 catch { }
             }
@@ -491,21 +611,95 @@ public static class InstallerEngine
         catch { return null; }
     }
 
+    public static void RunDeferredSelfCleanup(int parentPid, string uninstallerExePath, string installDir)
+    {
+        try
+        {
+            if (parentPid > 0)
+            {
+                try
+                {
+                    using var p = Process.GetProcessById(parentPid);
+                    if (!p.HasExited) p.WaitForExit(10000);
+                }
+                catch { }
+            }
+            Thread.Sleep(350);
+            if (!string.IsNullOrWhiteSpace(uninstallerExePath) && File.Exists(uninstallerExePath) &&
+                (File.GetAttributes(uninstallerExePath) & FileAttributes.ReparsePoint) == 0)
+            {
+                TryDeleteFile(uninstallerExePath);
+            }
+            if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
+            {
+                PruneEmptySubdirectoriesSkippingReparsePoints(installDir);
+                TryDeleteDirectoryIfEmpty(installDir);
+            }
+        }
+        catch { }
+    }
+
+    public static void WaitForProcessExitSafe(int pid, int timeoutMs = 15000)
+    {
+        if (pid <= 0) return;
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            if (!p.HasExited) p.WaitForExit(timeoutMs);
+        }
+        catch { }
+    }
+
+    private static void PruneEmptySubdirectoriesSkippingReparsePoints(string rootDir)
+    {
+        if (!Directory.Exists(rootDir)) return;
+        try
+        {
+            foreach (string sub in Directory.EnumerateDirectories(rootDir, "*", new EnumerationOptions
+            {
+                RecurseSubdirectories = false,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            }))
+            {
+                PruneEmptySubdirectoriesSkippingReparsePoints(sub);
+                TryDeleteDirectoryIfEmpty(sub);
+            }
+        }
+        catch { }
+    }
+
+    private static void TryDeleteDirectoryIfEmpty(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir) &&
+                (File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0 &&
+                !Directory.EnumerateFileSystemEntries(dir).Any())
+            {
+                Directory.Delete(dir, recursive: false);
+            }
+        }
+        catch { }
+    }
+
     private static void StopRunningAppInstances()
     {
-        foreach (var proc in Process.GetProcessesByName("SystemPulsePro"))
+        foreach (string procName in new[] { "SystemPulsePro", "SystemPulsePro.Worker" })
         {
-            try
+            foreach (var proc in Process.GetProcessesByName(procName))
             {
-                if (!proc.HasExited)
+                try
                 {
-                    proc.CloseMainWindow();
-                    if (!proc.WaitForExit(1500))
-                        proc.Kill();
+                    if (!proc.HasExited)
+                    {
+                        proc.CloseMainWindow();
+                        if (!proc.WaitForExit(1500))
+                            proc.Kill();
+                    }
                 }
+                catch { }
+                finally { proc.Dispose(); }
             }
-            catch { }
-            finally { proc.Dispose(); }
         }
     }
 

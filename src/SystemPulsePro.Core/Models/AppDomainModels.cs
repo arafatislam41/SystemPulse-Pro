@@ -1,3 +1,5 @@
+using SystemPulsePro.Core.Updates;
+
 namespace SystemPulsePro.Core.Models;
 
 public sealed record HardwareInfoEntry(string Category, string Property, string Value);
@@ -216,6 +218,13 @@ public sealed class AppSettings
     public string? DiskSpdExecutablePath { get; set; }
     public string DefaultExportDirectory { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SystemPulseProReports");
+    public bool AutomaticUpdateChecksEnabled { get; set; } = true;
+    public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;
+    public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
+    public bool AutomaticDownloadEnabled { get; set; }
+    public DateTime? LastUpdateCheckUtc { get; set; }
+    public string? SkippedUpdateVersion { get; set; }
+    public SavedWindowPlacement? MainWindowPlacement { get; set; }
     public List<AlertRule> AlertRules { get; set; } = CreateDefaultAlertRules();
 
     public DeveloperProfile GetDeveloperProfile() => new(

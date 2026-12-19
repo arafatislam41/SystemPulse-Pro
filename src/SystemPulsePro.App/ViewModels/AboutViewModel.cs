@@ -25,6 +25,7 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
     private readonly ISystemPrivilegeService _privilegeService;
     private readonly IReportExportService _exportService;
     private readonly LocalizationService _localization;
+    public SoftwareUpdateViewModel? SoftwareUpdate { get; }
 
     private SystemCompatibilityReport? _latestReport;
 
@@ -63,8 +64,10 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         new(".NET 10 LTS & WPF", "10.0 LTS", "MIT", "Microsoft / .NET Foundation", "Runtime & Windows desktop UI"),
         new("LibreHardwareMonitorLib", "0.9.6", "MPL-2.0", "LibreHardwareMonitor Contributors", "Hardware sensor telemetry (PawnIO-based)"),
         new("Smartmontools (smartctl)", "7.5 (r5714)", "GPLv2", "Smartmontools Project", "Bundled unmodified out-of-process CLI (with COPYING & SOURCE_OFFER)"),
-        new("Microsoft.Data.Sqlite / SQLite", "10.0 / Public Domain", "MIT / Public Domain", "Microsoft & SQLite Authors", "Local WAL telemetry & energy history"),
+        new("Microsoft.Data.Sqlite / SQLitePCLRaw / SQLite", "10.0.16 / 2.1.14 / Public Domain", "MIT / Apache-2.0 / Public Domain", "Microsoft, Eric Sink & SQLite Authors", "Local WAL telemetry, energy history & native e_sqlite3.dll"),
         new("CommunityToolkit.Mvvm", "8.4.2", "MIT", ".NET Foundation", "Source-generated MVVM framework"),
+        new("SharpGen.Runtime & SharpGen.Runtime.COM", "2.4.2-beta", "MIT", "Alexandre Mutel / SharpGenTools", "Transitive COM interop runtime used by Vortice.Windows in isolated worker"),
+        new("HidSharp / DiskInfoToolkit / BlackSharp.Core / RAMSPDToolkit-NDD", "2.6.4 / 1.1.2 / 1.0.7 / 1.4.2", "Apache-2.0 / MIT", "Transitive LibreHardwareMonitor Dependencies", "USB HID, storage & SMBus helper libraries consumed via LibreHardwareMonitorLib"),
         new("PawnIO Driver (Optional External)", "2.2.0", "Freeware binary / GPLv2 source", "namazso (pawnio.eu)", "NOT bundled; optional user-approved Microsoft-signed kernel driver"),
         new("Microsoft DiskSpd (Optional External)", "Official", "MIT source / MS EULA binary", "Microsoft", "NOT bundled (binary non-redistributable); optional external benchmark CLI"),
         new("CrystalDiskInfo (Upstream Reference)", "9.9.5", "MIT", "hiyohiyo / Noriyuki Miyazaki & Minkyu Kim", "Clean-room C# adaptation of NVMe IOCTL probe, PCIe link speed & CheckDiskStatus rules"),
@@ -84,13 +87,15 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         ISystemPrivilegeService privilegeService,
         IReportExportService exportService,
         LocalizationService localization,
-        UiStateService? uiState = null)
+        UiStateService? uiState = null,
+        SoftwareUpdateViewModel? softwareUpdate = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
         _privilegeService = privilegeService;
         _exportService = exportService;
         _localization = localization;
+        SoftwareUpdate = softwareUpdate;
         AttachUiState(uiState, defaultTab: 0);
 
         _localization.LanguageChanged += (_, _) =>

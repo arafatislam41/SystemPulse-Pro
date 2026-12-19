@@ -64,7 +64,7 @@
                 <TabItem Header="Live Correlation &amp; Event Timeline">
                     <StackPanel>
                         <TextBlock Text="Live Thermal, Power &amp; Clock Correlation" Style="{StaticResource SectionTitleText}" Margin="0,0,0,6"/>
-                        <DataGrid ItemsSource="{Binding CorrelationRows}" MaxHeight="240" Margin="0,0,0,12">
+                        <DataGrid ItemsSource="{Binding CorrelationRows}" MaxHeight="305" Margin="0,0,0,12">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Indicator" Binding="{Binding Property}" Width="210">
                                     <DataGridTextColumn.ElementStyle>

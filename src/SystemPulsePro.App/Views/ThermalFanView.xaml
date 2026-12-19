@@ -106,8 +106,15 @@
                                        Visibility="{Binding HasTemperatures, Converter={StaticResource InverseBoolToVis}}"/>
                             <DataGrid ItemsSource="{Binding Temperatures}" Visibility="{Binding HasTemperatures, Converter={StaticResource BoolToVis}}" MaxHeight="340">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Hardware" Binding="{Binding Hardware}" Width="1.25*"/>
-                                    <DataGridTextColumn Header="Role" Binding="{Binding Role}" Width="86"/>
+                                    <DataGridTextColumn Header="Hardware" Binding="{Binding Hardware}" Width="1.4*">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                <Setter Property="ToolTip" Value="{Binding Hardware}"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Role" Binding="{Binding Role}" Width="78"/>
                                     <DataGridTextColumn Header="Sensor" Binding="{Binding Sensor}" Width="1.45*">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock">
@@ -116,12 +123,19 @@
                                             </Style>
                                         </DataGridTextColumn.ElementStyle>
                                     </DataGridTextColumn>
-                                    <DataGridTextColumn Header="Current" Binding="{Binding Current}" Width="66"/>
-                                    <DataGridTextColumn Header="Min" Binding="{Binding Min}" Width="62"/>
-                                    <DataGridTextColumn Header="Avg" Binding="{Binding Avg}" Width="62"/>
-                                    <DataGridTextColumn Header="Max" Binding="{Binding Max}" Width="62"/>
-                                    <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="1.15*"/>
-                                    <DataGridTextColumn Header="Reliability" Binding="{Binding Reliability}" Width="130"/>
+                                    <DataGridTextColumn Header="Current" Binding="{Binding Current}" Width="64"/>
+                                    <DataGridTextColumn Header="Min" Binding="{Binding Min}" Width="60"/>
+                                    <DataGridTextColumn Header="Avg" Binding="{Binding Avg}" Width="60"/>
+                                    <DataGridTextColumn Header="Max" Binding="{Binding Max}" Width="60"/>
+                                    <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="1.05*"/>
+                                    <DataGridTextColumn Header="Reliability" Binding="{Binding Reliability}" Width="144">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                <Setter Property="ToolTip" Value="{Binding Reliability}"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </StackPanel>

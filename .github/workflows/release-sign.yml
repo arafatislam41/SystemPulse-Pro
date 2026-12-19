@@ -1,0 +1,103 @@
+name: Signed Release Build & Manifest Preparation (Protected)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semantic release version (e.g. 1.2.2)"
+        required: true
+        default: "1.2.2"
+      channel:
+        description: "Release channel (Stable or Beta)"
+        required: true
+        default: "Stable"
+        type: choice
+        options:
+          - Stable
+          - Beta
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-and-sign:
+    runs-on: windows-latest
+    # Require a protected GitHub Environment ("release-signing") with manual reviewer approval
+    environment: release-signing
+
+    steps:
+      - name: Checkout repository (SHA-pinned)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup .NET 10 SDK (SHA-pinned)
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ece # v4.3.1
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore and Run CI-Safe Tests
+        shell: pwsh
+        run: |
+          dotnet restore SystemPulsePro.sln
+          dotnet test SystemPulsePro.sln -c Release --no-restore --filter "Category!=PhysicalHardware"
+
+      - name: Publish Self-Contained First-Party Binaries (App + Worker + Updater)
+        shell: pwsh
+        run: |
+          $stage = "out/self-contained"
+          dotnet publish src/SystemPulsePro.App/SystemPulsePro.App.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $stage
+          dotnet publish src/SystemPulsePro.Worker/SystemPulsePro.Worker.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $stage
+          dotnet publish src/SystemPulsePro.Updater/SystemPulsePro.Updater.csproj -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $stage
+          Get-ChildItem $stage -Recurse -Filter "*.pdb" | Remove-Item -Force
+
+      - name: Sign First-Party Binaries BEFORE Packaging (Only When Credentials Are Configured)
+        shell: pwsh
+        env:
+          AZURE_CODESIGNING_DLIB: ${{ secrets.AZURE_CODESIGNING_DLIB }}
+          AZURE_CODESIGNING_METADATA: ${{ secrets.AZURE_CODESIGNING_METADATA }}
+          CODESIGN_CERT_THUMBPRINT: ${{ secrets.CODESIGN_CERT_THUMBPRINT }}
+        run: |
+          # Never ships private signing keys in repo; cleanly reports "Pending Developer Certificate" if secrets are unset.
+          ./scripts/sign-release.ps1 -TargetDirectory "out/self-contained" -Provider Auto
+
+      - name: Build Portable ZIP and Installer Payload
+        shell: pwsh
+        env:
+          REL_VER: ${{ inputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "out/dist","installer/SystemPulsePro.Setup/Payload" | Out-Null
+          Compress-Archive -Path "out/self-contained/*" -DestinationPath "installer/SystemPulsePro.Setup/Payload/SystemPulsePro-payload.zip" -Force
+          dotnet publish installer/SystemPulsePro.Setup/SystemPulsePro.Setup.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None -p:DebugSymbols=false -o "out/setup-publish"
+          Copy-Item "out/setup-publish/SystemPulsePro.Setup.exe" "out/dist/SystemPulsePro-Setup-$env:REL_VER-win-x64.exe" -Force
+
+          # Portable archive includes portable.mode
+          Copy-Item "out/self-contained" "out/portable-stage" -Recurse -Force
+          Set-Content -Path "out/portable-stage/portable.mode" -Value "Portable Mode enabled — settings and SQLite history stay in .\data\."
+          Compress-Archive -Path "out/portable-stage/*" -DestinationPath "out/dist/SystemPulsePro-$env:REL_VER-win-x64-portable.zip" -Force
+
+      - name: Sign Final Installer BEFORE Computing Checksums
+        shell: pwsh
+        env:
+          REL_VER: ${{ inputs.version }}
+          AZURE_CODESIGNING_DLIB: ${{ secrets.AZURE_CODESIGNING_DLIB }}
+          AZURE_CODESIGNING_METADATA: ${{ secrets.AZURE_CODESIGNING_METADATA }}
+          CODESIGN_CERT_THUMBPRINT: ${{ secrets.CODESIGN_CERT_THUMBPRINT }}
+        run: |
+          ./scripts/sign-release.ps1 -TargetDirectory "out/self-contained" -SetupExecutablePath "out/dist/SystemPulsePro-Setup-$env:REL_VER-win-x64.exe" -Provider Auto
+
+      - name: Generate Final SHA-256 Checksums
+        shell: pwsh
+        env:
+          REL_VER: ${{ inputs.version }}
+        run: |
+          $setup = "out/dist/SystemPulsePro-Setup-$env:REL_VER-win-x64.exe"
+          $zip = "out/dist/SystemPulsePro-$env:REL_VER-win-x64-portable.zip"
+          $h1 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          $h2 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$h1  $(Split-Path $setup -Leaf)",
+            "$h2  $(Split-Path $zip -Leaf)"
+          ) | Set-Content -Path "out/dist/SHA256SUMS-$env:REL_VER.txt" -Encoding ascii
+          Get-Content "out/dist/SHA256SUMS-$env:REL_VER.txt"

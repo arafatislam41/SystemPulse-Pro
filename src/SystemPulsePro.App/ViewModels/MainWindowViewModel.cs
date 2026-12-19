@@ -83,6 +83,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _disposed;
 
     public AdvancedHardwareAccessViewModel AccessPanel { get; }
+    public SoftwareUpdateViewModel? SoftwareUpdate { get; }
 
     [ObservableProperty] private ModuleViewModelBase _currentModule;
     [ObservableProperty] private string _currentPageTitle = "System Health Dashboard";
@@ -134,7 +135,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         VramTesterViewModel vramTestVm,
         ThermalThrottlingViewModel throttlingVm,
         BottleneckAnalyzerViewModel bottleneckVm,
-        HardwareTopologyViewModel topologyVm)
+        HardwareTopologyViewModel topologyVm,
+        SoftwareUpdateViewModel? softwareUpdateVm = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -143,6 +145,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _localization = localization;
         _alertsVm = alertsVm;
         AccessPanel = accessPanelVm;
+        SoftwareUpdate = softwareUpdateVm;
         AccessPanel.CurrentModuleKeyProvider = () => CurrentModule.ModuleKey;
         AccessPanel.NavigateToDiagnosticsAsync = () => NavigateByKeyAsync("diagnostics");
 
@@ -265,11 +268,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             // Display the non-blocking right-side Advanced Hardware Access panel ONLY AFTER Dashboard/initial view has loaded
             AccessPanel.EvaluateStartupVisibility();
             PrivilegeStatusText = AccessPanel.HeaderStatusText;
+
+            // Non-blocking automatic software update check after startup (respects user schedule & offline safety)
+            if (SoftwareUpdate is not null)
+            {
+                _ = StartDelayedNonBlockingUpdateCheckAsync(SoftwareUpdate);
+            }
         }
         finally
         {
             _isInitializing = false;
         }
+    }
+
+    private static async Task StartDelayedNonBlockingUpdateCheckAsync(SoftwareUpdateViewModel updateVm)
+    {
+        try
+        {
+            await Task.Delay(2500);
+            await updateVm.InitializeStartupAsync();
+        }
+        catch { }
     }
 
     public Task NavigateByKeyAsync(string moduleKey)

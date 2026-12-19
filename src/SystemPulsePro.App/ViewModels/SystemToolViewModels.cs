@@ -120,7 +120,16 @@ public sealed partial class BenchmarkViewModel : ModuleViewModelBase
 
     private bool _syncingPreset;
 
-    partial void OnSelectedDriveRootChanged(string value) => EvaluateTargetDriveSafety();
+    partial void OnSelectedDriveRootChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(ExistingReadOnlyFilePath))
+        {
+            string? fileRoot = Path.GetPathRoot(ExistingReadOnlyFilePath);
+            if (!string.Equals(fileRoot, value, StringComparison.OrdinalIgnoreCase))
+                ExistingReadOnlyFilePath = null;
+        }
+        EvaluateTargetDriveSafety();
+    }
     partial void OnIsRunningChanged(bool value) => UpdateCanStart();
     partial void OnExistingReadOnlyFilePathChanged(string? value) => UpdateCanStart();
     partial void OnAllowReadOnlyScratchConsentChanged(bool value) => UpdateCanStart();
@@ -1037,6 +1046,7 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
 
     /// <summary>Single source of truth for hardware access mode, privilege, and PawnIO status.</summary>
     public AdvancedHardwareAccessViewModel AccessStatus => _accessPanel;
+    public SoftwareUpdateViewModel? SoftwareUpdate { get; }
 
     public override string ModuleKey => "settings";
     public override string Title => _localization.Get("Settings.Title");
@@ -1084,13 +1094,15 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         ThemeService themeService,
         LocalizationService localization,
         AdvancedHardwareAccessViewModel accessPanel,
-        UiStateService? uiState = null)
+        UiStateService? uiState = null,
+        SoftwareUpdateViewModel? softwareUpdate = null)
     {
         _settingsService = settingsService;
         _privilegeService = privilegeService;
         _themeService = themeService;
         _localization = localization;
         _accessPanel = accessPanel;
+        SoftwareUpdate = softwareUpdate;
         AttachUiState(uiState, defaultTab: 0);
         _isAdvancedTelemetryExpanded = GetSavedSectionExpanded("settings.advancedTelemetry", defaultExpanded: false);
         _isToolsDiagnosticsExpanded = GetSavedSectionExpanded("settings.toolsDiagnostics", defaultExpanded: false);
@@ -1175,6 +1187,8 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
             ExportDirectory = s.DefaultExportDirectory;
             Diagnostics = _privilegeService.GetDiagnosticStatus(s);
             _accessPanel.RefreshFromCurrentState();
+            SoftwareUpdate?.LoadPreferencesFromSettings();
+            SoftwareUpdate?.RefreshSigningStatus();
         }
         finally
         {
@@ -1215,6 +1229,7 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         s.DiskSpdExecutablePath = string.IsNullOrWhiteSpace(DiskSpdPath) ? null : DiskSpdPath.Trim();
         if (!string.IsNullOrWhiteSpace(ExportDirectory))
             s.DefaultExportDirectory = ExportDirectory.Trim();
+        SoftwareUpdate?.ApplyPreferencesToSettings(s);
 
         await _settingsService.SaveAsync(s);
         _themeService.ApplyTheme(Theme);

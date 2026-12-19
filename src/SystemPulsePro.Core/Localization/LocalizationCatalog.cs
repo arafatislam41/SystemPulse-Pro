@@ -529,7 +529,35 @@ public static class LocalizationCatalog
         ["Page.bottleneck.Title"] = "Intelligent Bottleneck Analyzer",
         ["Page.bottleneck.Subtitle"] = "Evidence-based live workload bottleneck classification — zero fabricated bottleneck percentages",
         ["Page.topology.Title"] = "Hardware Topology Explorer",
-        ["Page.topology.Subtitle"] = "Read-only CPU cores, caches, NUMA, ISA, memory DIMMs, PCIe link widths & USB controller tree"
+        ["Page.topology.Subtitle"] = "Read-only CPU cores, caches, NUMA, ISA, memory DIMMs, PCIe link widths & USB controller tree",
+
+        // v1.2.2 Software Update & Code Signing Trust (English)
+        ["Update.SectionTitle"] = "Software Update",
+        ["Update.InstalledVersionLabel"] = "Installed Version",
+        ["Update.AvailableVersionLabel"] = "Available Version",
+        ["Update.StatusLabel"] = "Update Status",
+        ["Update.ChannelLabel"] = "Release Channel",
+        ["Update.FrequencyLabel"] = "Check Frequency",
+        ["Update.LastCheckedLabel"] = "Last Checked",
+        ["Update.SigningStatusLabel"] = "Binary Signing Status",
+        ["Update.VerificationLabel"] = "Package Verification",
+        ["Update.PackageSizeLabel"] = "Package Size",
+        ["Update.ReleaseNotesLabel"] = "Release Notes",
+        ["Update.AutoCheckToggle"] = "Check for updates automatically after startup",
+        ["Update.AutoDownloadToggle"] = "Automatically download verified update packages (installation always requires explicit approval)",
+        ["Update.RelaunchStandardToggle"] = "Relaunch SystemPulse Pro in Standard Mode after update completes",
+        ["Update.CheckBtn"] = "Check for Updates",
+        ["Update.DownloadBtn"] = "Download Update",
+        ["Update.PauseBtn"] = "Pause",
+        ["Update.ResumeBtn"] = "Resume",
+        ["Update.RetryBtn"] = "Retry",
+        ["Update.CancelBtn"] = "Cancel",
+        ["Update.InstallBtn"] = "Install Update",
+        ["Update.NetworkDisclosure"] = "Network disclosure: Update checks connect via HTTPS only to public GitHub Releases (github.com/arafatislam41/SystemPulse-Pro). No GitHub account, token, or hardware telemetry is sent. Kernel drivers are never installed silently.",
+        ["Update.Status.Idle"] = "Ready to check for updates.",
+        ["Update.Status.Checking"] = "Checking GitHub Releases for updates...",
+        ["Update.Status.UpToDate"] = "Up to date",
+        ["Update.Status.NeverChecked"] = "Never"
     };
 
     private static Dictionary<string, string> BuildBengali() => new(StringComparer.Ordinal)
@@ -1001,6 +1029,34 @@ public static class LocalizationCatalog
         ["Page.bottleneck.Title"] = "বটলনেক অ্যানালাইজার",
         ["Page.bottleneck.Subtitle"] = "প্রমাণভিত্তিক লাইভ ওয়ার্কলোড বটলনেক শ্রেণিবিন্যাস — কোনো কাল্পনিক শতাংশ ছাড়াই",
         ["Page.topology.Title"] = "হার্ডওয়্যার টপোলজি এক্সপ্লোরার",
-        ["Page.topology.Subtitle"] = "রিড-অনলি সিপিইউ কোর, ক্যাশ, NUMA, ISA, মেমরি DIMM, PCIe লিংক ও USB কন্ট্রোলার ট্রি"
+        ["Page.topology.Subtitle"] = "রিড-অনলি সিপিইউ কোর, ক্যাশ, NUMA, ISA, মেমরি DIMM, PCIe লিংক ও USB কন্ট্রোলার ট্রি",
+
+        // v1.2.2 Software Update & Code Signing Trust (Bengali)
+        ["Update.SectionTitle"] = "সফটওয়্যার আপডেট",
+        ["Update.InstalledVersionLabel"] = "ইনস্টলকৃত সংস্করণ",
+        ["Update.AvailableVersionLabel"] = "উপলব্ধ সংস্করণ",
+        ["Update.StatusLabel"] = "আপডেট অবস্থা",
+        ["Update.ChannelLabel"] = "রিলিজ চ্যানেল",
+        ["Update.FrequencyLabel"] = "যাচাইয়ের ব্যবধান",
+        ["Update.LastCheckedLabel"] = "সর্বশেষ যাচাই",
+        ["Update.SigningStatusLabel"] = "বাইনারি স্বাক্ষর অবস্থা",
+        ["Update.VerificationLabel"] = "প্যাকেজ যাচাইকরণ",
+        ["Update.PackageSizeLabel"] = "প্যাকেজের আকার",
+        ["Update.ReleaseNotesLabel"] = "রিলিজ নোট",
+        ["Update.AutoCheckToggle"] = "অ্যাপ চালুর পর স্বয়ংক্রিয়ভাবে আপডেট যাচাই করুন",
+        ["Update.AutoDownloadToggle"] = "যাচাইকৃত আপডেট প্যাকেজ স্বয়ংক্রিয়ভাবে ডাউনলোড করুন (ইনস্টলেশনের জন্য সর্বদা ব্যবহারকারীর অনুমোদন প্রয়োজন)",
+        ["Update.RelaunchStandardToggle"] = "আপডেট সম্পন্ন হলে স্ট্যান্ডার্ড মোডে SystemPulse Pro পুনরায় চালু করুন",
+        ["Update.CheckBtn"] = "আপডেট যাচাই করুন",
+        ["Update.DownloadBtn"] = "আপডেট ডাউনলোড",
+        ["Update.PauseBtn"] = "বিরতি",
+        ["Update.ResumeBtn"] = "পুনরায় শুরু",
+        ["Update.RetryBtn"] = "পুনরায় চেষ্টা",
+        ["Update.CancelBtn"] = "বাতিল",
+        ["Update.InstallBtn"] = "আপডেট ইনস্টল করুন",
+        ["Update.NetworkDisclosure"] = "নেটওয়ার্ক তথ্য: আপডেট যাচাই কেবল HTTPS-এর মাধ্যমে অফিসিয়াল GitHub Releases (github.com/arafatislam41/SystemPulse-Pro)-এ সংযুক্ত হয়। কোনো GitHub অ্যাকাউন্ট, টোকেন বা হার্ডওয়্যার টেলিমেট্রি পাঠানো হয় না। কার্নেল ড্রাইভার কখনোই নীরবে ইনস্টল করা হয় না।",
+        ["Update.Status.Idle"] = "আপডেট যাচাইয়ের জন্য প্রস্তুত।",
+        ["Update.Status.Checking"] = "GitHub Releases-এ আপডেট যাচাই করা হচ্ছে...",
+        ["Update.Status.UpToDate"] = "হালনাগাদ রয়েছে",
+        ["Update.Status.NeverChecked"] = "কখনো নয়"
     };
 }

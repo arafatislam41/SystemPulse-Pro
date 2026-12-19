@@ -14,7 +14,7 @@ public static partial class ReportPrivacyRedactor
     private const string RedactedMacToken = "[REDACTED-MAC]";
     private const string RedactedUserPathReplacement = @"$1:\Users\[REDACTED]";
 
-    [GeneratedRegex(@"([A-Za-z]):\\Users\\[^\\/\s""']+?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"([A-Za-z]):\\Users\\[^\\/""'\r\n<>|]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WindowsUserPathRegex();
 
     [GeneratedRegex(@"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", RegexOptions.CultureInvariant)]

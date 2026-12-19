@@ -496,13 +496,16 @@ public static class CrystalDiskInfoSmartEvaluator
         else if (eval.Status == CrystalDiskHealthStatus.Good && updatedHealth == HealthState.Unknown)
             updatedHealth = HealthState.Healthy;
 
+        bool isGeneralHdd = eval.VendorSchema == CrystalDiskSsdVendor.HddGeneral || drive.MediaKind == StorageMediaKind.Hdd;
+
         return drive with
         {
             CrystalHealthStatus = eval.Status,
             CrystalHealthLabel = eval.Label,
             VendorSchema = eval.VendorSchema,
-            HealthRemainingPercent = eval.CalibratedLifePercent ?? drive.HealthRemainingPercent,
-            WearLevelUsedPercent = eval.CalibratedWearPercent ?? drive.WearLevelUsedPercent,
+            // Never leak fabricated 100% endurance / 0% wear from WMI ReliabilityCounter on mechanical HDDs
+            HealthRemainingPercent = isGeneralHdd ? null : (eval.CalibratedLifePercent ?? drive.HealthRemainingPercent),
+            WearLevelUsedPercent = isGeneralHdd ? null : (eval.CalibratedWearPercent ?? drive.WearLevelUsedPercent),
             TotalBytesWritten = eval.CalibratedBytesWritten ?? drive.TotalBytesWritten,
             TotalBytesRead = eval.CalibratedBytesRead ?? drive.TotalBytesRead,
             HealthState = updatedHealth

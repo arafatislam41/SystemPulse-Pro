@@ -433,7 +433,7 @@ public sealed class FirstRunAccessAndProfileTests
             "Developed by Md. Arafat Islam, a Computer Science and Engineering student at United International University, Bangladesh.",
             AppIdentity.DeveloperDescription);
         Assert.Equal("© 2026 Md. Arafat Islam", AppIdentity.Copyright);
-        Assert.Equal("1.2.1", AppIdentity.Version);
+        Assert.Equal("1.2.2", AppIdentity.Version);
 
         // Installer metadata matches centralized branding exactly
         Assert.Equal(AppIdentity.ProductName, InstallerEngine.AppName);

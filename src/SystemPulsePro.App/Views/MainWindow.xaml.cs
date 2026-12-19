@@ -11,12 +11,28 @@ namespace SystemPulsePro.App.Views;
 
 public partial class MainWindow : Window
 {
+    private static readonly DropShadowEffect CompactOverlayShadow = CreateFrozenOverlayShadow();
+
+    private static DropShadowEffect CreateFrozenOverlayShadow()
+    {
+        var effect = new DropShadowEffect
+        {
+            BlurRadius = 22,
+            ShadowDepth = 0,
+            Opacity = 0.34,
+            Color = Colors.Black
+        };
+        effect.Freeze();
+        return effect;
+    }
+
     public MainWindow()
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
         SizeChanged += (_, _) => UpdateResponsiveAccessPanelLayout();
         Loaded += (_, _) => UpdateResponsiveAccessPanelLayout();
+        PreviewKeyDown += OnMainWindowPreviewKeyDown;
         StateChanged += (_, _) =>
         {
             if (DataContext is MainWindowViewModel vm)
@@ -27,6 +43,23 @@ public partial class MainWindow : Window
                     vm.OnWindowRestored();
             }
         };
+    }
+
+    private void OnMainWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm) return;
+
+        if (e.Key == Key.F5 || (e.Key == Key.R && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control))
+        {
+            if (vm.RefreshNowCommand.CanExecute(null))
+                _ = vm.RefreshNowCommand.ExecuteAsync(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && vm.AccessPanel.IsOpen)
+        {
+            vm.AccessPanel.ContinueInStandardModeCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 
     public void UpdateResponsiveAccessPanelLayout()
@@ -49,13 +82,7 @@ public partial class MainWindow : Window
             Grid.SetColumn(RightAccessPanel, 0);
             RightAccessPanel.HorizontalAlignment = HorizontalAlignment.Right;
             RightAccessPanel.Width = ActualWidth < 1020 ? 316 : (ActualWidth < 1180 ? 336 : 358);
-            RightAccessPanel.Effect = new DropShadowEffect
-            {
-                BlurRadius = 22,
-                ShadowDepth = 0,
-                Opacity = 0.34,
-                Color = Colors.Black
-            };
+            RightAccessPanel.Effect = CompactOverlayShadow;
         }
         else
         {

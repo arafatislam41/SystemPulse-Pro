@@ -79,13 +79,30 @@ internal sealed class NvmlNativeApi : IDisposable
 
         try
         {
-            if (!NativeLibrary.TryLoad("nvml.dll", out _libHandle))
+            bool loaded = NativeLibrary.TryLoad("nvml.dll", typeof(NvmlNativeApi).Assembly, DllImportSearchPath.System32, out _libHandle);
+            if (!loaded)
+            {
+                string nvsmiPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "NVIDIA Corporation", "NVSMI", "nvml.dll");
+                if (File.Exists(nvsmiPath))
+                    loaded = NativeLibrary.TryLoad(nvsmiPath, out _libHandle);
+            }
+
+            if (!loaded)
                 return false;
 
             if (nvmlInit_v2() == NvmlSuccess)
             {
                 _initialized = true;
                 return true;
+            }
+
+            // Free native handle cleanly if initialization returned a non-success status
+            if (_libHandle != IntPtr.Zero)
+            {
+                NativeLibrary.Free(_libHandle);
+                _libHandle = IntPtr.Zero;
             }
         }
         catch

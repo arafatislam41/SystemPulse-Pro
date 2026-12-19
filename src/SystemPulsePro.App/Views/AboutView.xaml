@@ -87,12 +87,36 @@
                            Foreground="{DynamicResource StatusHealthyBrush}" TextWrapping="Wrap" Margin="0,0,0,6"
                            Visibility="{Binding ContactActionNotice, Converter={StaticResource BoolToVis}}"/>
 
-                <Border Style="{StaticResource SubTileCard}" Padding="10,7">
+                <Border Style="{StaticResource SubTileCard}" Padding="10,7" Margin="0,0,0,8">
                     <TextBlock FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap">
                         <Run Text="{DynamicResource Loc.DevProfile.AffiliationNotice}"/>
                         <Run Text="  "/>
                         <Run Text="{DynamicResource Loc.DevProfile.PrivacyNote}" Foreground="{DynamicResource TextMutedBrush}"/>
                     </TextBlock>
+                </Border>
+
+                <!-- Compact Manual Check for Updates & Signing Status Row (Shared with Settings -> Software Update) -->
+                <Border Style="{StaticResource SubTileCard}" Padding="10,8"
+                        DataContext="{Binding SoftwareUpdate}"
+                        Visibility="{Binding ., Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{DynamicResource Loc.Update.SectionTitle}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text=" · " FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <TextBlock Text="{Binding SigningStatusLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}" ToolTip="{Binding SigningStatusDetail}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding StatusSummary}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{DynamicResource Loc.Update.CheckBtn}"
+                                Command="{Binding CheckForUpdatesCommand}"
+                                IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                                Style="{StaticResource SubtleButton}" Padding="11,6" FontSize="11.5" VerticalAlignment="Center"/>
+                    </Grid>
                 </Border>
             </StackPanel>
         </Border>
