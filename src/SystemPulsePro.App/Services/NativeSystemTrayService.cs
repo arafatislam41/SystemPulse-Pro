@@ -32,6 +32,7 @@ public sealed class NativeSystemTrayService : IDisposable
     private const uint NiifWarning = 0x00000002;
 
     private const int WmAppTrayCallback = 0x8000 + 0x42;
+    private const int WmLButtonUp = 0x0202;
     private const int WmLButtonDblClk = 0x0203;
     private const int WmRButtonUp = 0x0205;
     private const int WmContextMenu = 0x007B;
@@ -173,6 +174,11 @@ public sealed class NativeSystemTrayService : IDisposable
             if (mouseEvent == WmLButtonDblClk)
             {
                 OpenRequested?.Invoke();
+                handled = true;
+            }
+            else if (mouseEvent == WmLButtonUp)
+            {
+                QuickOverviewRequested?.Invoke();
                 handled = true;
             }
             else if (mouseEvent == WmRButtonUp || mouseEvent == WmContextMenu)

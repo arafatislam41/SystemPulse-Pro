@@ -190,7 +190,8 @@ public sealed class V123NativeSystemTrayTests : IDisposable
             StartMinimizedToTray = true,
             ShowBackgroundNotifications = false,
             HasShownBackgroundTrayNotice = true,
-            BackgroundRefreshIntervalMs = 999999, // must clamp to 30000
+            BackgroundRefreshIntervalMs = 999999, // must clamp to 60000
+            TrayIconDisplayMode = TrayIconDisplayMode.CpuTemperature,
             RestorePreviousPageOnStartup = true,
             LastSelectedModuleKey = "gpu"
         };
@@ -203,9 +204,36 @@ public sealed class V123NativeSystemTrayTests : IDisposable
         Assert.True(reloaded.StartMinimizedToTray);
         Assert.False(reloaded.ShowBackgroundNotifications);
         Assert.True(reloaded.HasShownBackgroundTrayNotice);
-        Assert.Equal(30000, reloaded.BackgroundRefreshIntervalMs);
+        Assert.Equal(60000, reloaded.BackgroundRefreshIntervalMs);
+        Assert.Equal(TrayIconDisplayMode.CpuTemperature, reloaded.TrayIconDisplayMode);
         Assert.True(reloaded.RestorePreviousPageOnStartup);
         Assert.Equal("gpu", reloaded.LastSelectedModuleKey);
+    }
+
+    [Fact]
+    public void TrayIconBadge_ReturnsNullForUnavailableSensors_NeverFabricatesZero()
+    {
+        var snap = new HardwareSnapshot
+        {
+            Cpu = new CpuMetrics { PackageTemperatureC = null, TotalLoadPercent = 42.3 },
+            Gpus = [new GpuMetrics { TemperatureC = 64.6 }],
+            Ram = new RamMetrics { TotalPhysicalGb = 32, UsedPhysicalGb = 16, UsagePercent = 50.0 }
+        };
+
+        var cpuTemp = SystemTrayTooltipFormatter.ResolveTrayIconBadge(snap, TrayIconDisplayMode.CpuTemperature);
+        Assert.Null(cpuTemp.Text); // Unavailable sensor -> falls back to app logo, NEVER "0"
+
+        var gpuTemp = SystemTrayTooltipFormatter.ResolveTrayIconBadge(snap, TrayIconDisplayMode.GpuTemperature);
+        Assert.Equal("65", gpuTemp.Text);
+
+        var cpuLoad = SystemTrayTooltipFormatter.ResolveTrayIconBadge(snap, TrayIconDisplayMode.CpuUtilization);
+        Assert.Equal("42", cpuLoad.Text);
+
+        var ramUse = SystemTrayTooltipFormatter.ResolveTrayIconBadge(snap, TrayIconDisplayMode.RamUtilization);
+        Assert.Equal("50", ramUse.Text);
+
+        var logo = SystemTrayTooltipFormatter.ResolveTrayIconBadge(snap, TrayIconDisplayMode.AppLogo);
+        Assert.Null(logo.Text);
     }
 
     [Fact]

@@ -336,16 +336,24 @@ public partial class App : Application
                     trayService.IsMonitoringPausedProvider = () => coordinator.IsPaused;
                     trayService.AreNotificationsEnabledProvider = () => settingsService.Current.ShowBackgroundNotifications;
                     trayService.IsActiveWorkloadRunningProvider = () => safetySupervisor.IsAnyIntensiveToolRunning;
-                    trayService.OpenRequested += () => Dispatcher.BeginInvoke(RestoreWindowFromTray);
+                    TrayOverviewFlyoutWindow? trayFlyout = null;
+                    trayService.OpenRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        try { trayFlyout?.Hide(); } catch { }
+                        RestoreWindowFromTray();
+                    });
                     trayService.QuickOverviewRequested += () => Dispatcher.BeginInvoke(() =>
                     {
-                        string overview = SystemTrayTooltipFormatter.FormatQuickHardwareOverview(
+                        trayFlyout ??= new TrayOverviewFlyoutWindow(RestoreWindowFromTray);
+                        var crit = coordinator.LatestSnapshot.StorageDrives.FirstOrDefault(d => d.HealthState == HealthState.Critical);
+                        string? alertMsg = crit is not null ? $"Critical storage warning: {crit.Model}" : null;
+                        trayFlyout.UpdateAndShowNearTray(
                             coordinator.LatestSnapshot,
                             settingsService.Current.TemperatureUnit,
                             coordinator.IsPaused,
                             safetySupervisor.IsAnyIntensiveToolRunning,
-                            safetySupervisor.ActiveIntensiveTool?.ToString());
-                        MessageBox.Show(overview, locService.Get("Tray.Overview.Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+                            safetySupervisor.ActiveIntensiveTool?.ToString(),
+                            alertMsg);
                     });
                     trayService.TogglePauseMonitoringRequested += () => Dispatcher.BeginInvoke(() =>
                     {

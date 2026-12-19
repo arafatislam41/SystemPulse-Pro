@@ -590,7 +590,9 @@ public static class LocalizationCatalog
         ["Settings.Tray.StartMinimized"] = "Start minimized to system tray",
         ["Settings.Tray.ShowNotifications"] = "Show background system tray notifications",
         ["Settings.Tray.BackgroundInterval"] = "Background refresh interval (hidden in tray)",
-        ["Settings.Tray.RestorePreviousPage"] = "Restore previously opened page on startup"
+        ["Settings.Tray.IconMode"] = "Tray icon display mode",
+        ["Settings.Tray.RestorePreviousPage"] = "Restore previously opened page on startup",
+        ["Tray.Flyout.OpenDashboard"] = "Open Dashboard"
     };
 
     private static Dictionary<string, string> BuildBengali() => new(StringComparer.Ordinal)
@@ -1123,6 +1125,8 @@ public static class LocalizationCatalog
         ["Settings.Tray.StartMinimized"] = "সিস্টেম ট্রেতে মিনিমাইজ অবস্থায় চালু করুন",
         ["Settings.Tray.ShowNotifications"] = "ব্যাকগ্রাউন্ড সিস্টেম ট্রে নোটিফিকেশন দেখান",
         ["Settings.Tray.BackgroundInterval"] = "ব্যাকগ্রাউন্ড রিফ্রেশ ব্যবধান (ট্রেতে লুকানো অবস্থায়)",
-        ["Settings.Tray.RestorePreviousPage"] = "চালুর সময় পূর্বে খোলা পেজ পুনরুদ্ধার করুন"
+        ["Settings.Tray.IconMode"] = "ট্রে আইকন প্রদর্শন মোড",
+        ["Settings.Tray.RestorePreviousPage"] = "চালুর সময় পূর্বে খোলা পেজ পুনরুদ্ধার করুন",
+        ["Tray.Flyout.OpenDashboard"] = "ড্যাশবোর্ড খুলুন"
     };
 }

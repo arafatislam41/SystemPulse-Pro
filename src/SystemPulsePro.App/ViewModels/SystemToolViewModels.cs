@@ -1076,10 +1076,12 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _startMinimizedToTray;
     [ObservableProperty] private bool _showBackgroundNotifications = true;
-    [ObservableProperty] private int _backgroundRefreshIntervalMs = 4000;
+    [ObservableProperty] private int _backgroundRefreshIntervalMs = 5000;
+    [ObservableProperty] private TrayIconDisplayMode _trayIconDisplayMode = TrayIconDisplayMode.AppLogo;
     [ObservableProperty] private bool _restorePreviousPageOnStartup = true;
 
-    public int[] BackgroundRefreshOptionsMs { get; } = [2000, 4000, 5000, 10000, 15000, 30000];
+    public int[] BackgroundRefreshOptionsMs { get; } = [2000, 5000, 10000, 30000, 60000];
+    public TrayIconDisplayMode[] TrayIconDisplayModes { get; } = Enum.GetValues<TrayIconDisplayMode>();
     [ObservableProperty] private string _selectedCurrencyPreset = "BDT (৳)";
     [ObservableProperty] private string _electricityCurrencyCode = "BDT";
     [ObservableProperty] private string _electricityCurrencySymbol = "৳";
@@ -1179,7 +1181,8 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
             StartWithWindows = s.StartWithWindows;
             StartMinimizedToTray = s.StartMinimizedToTray;
             ShowBackgroundNotifications = s.ShowBackgroundNotifications;
-            BackgroundRefreshIntervalMs = Math.Clamp(s.BackgroundRefreshIntervalMs, 2000, 30000);
+            BackgroundRefreshIntervalMs = Math.Clamp(s.BackgroundRefreshIntervalMs, 2000, 60000);
+            TrayIconDisplayMode = s.TrayIconDisplayMode;
             RestorePreviousPageOnStartup = s.RestorePreviousPageOnStartup;
             SmartRefreshSeconds = s.SmartRefreshIntervalSeconds;
             AvoidWakingIdleHdds = s.AvoidWakingIdleHdds;
@@ -1244,8 +1247,9 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         s.StartWithWindows = StartWithWindows;
         s.StartMinimizedToTray = StartMinimizedToTray;
         s.ShowBackgroundNotifications = ShowBackgroundNotifications;
-        s.BackgroundRefreshIntervalMs = Math.Clamp(BackgroundRefreshIntervalMs, 2000, 30000);
+        s.BackgroundRefreshIntervalMs = Math.Clamp(BackgroundRefreshIntervalMs, 2000, 60000);
         BackgroundRefreshIntervalMs = s.BackgroundRefreshIntervalMs;
+        s.TrayIconDisplayMode = TrayIconDisplayMode;
         s.RestorePreviousPageOnStartup = RestorePreviousPageOnStartup;
         _startupRegistration?.ApplyStartupPreference(s.StartWithWindows, s.StartMinimizedToTray);
         s.ElectricityCurrencyCode = string.IsNullOrWhiteSpace(ElectricityCurrencyCode) ? "BDT" : ElectricityCurrencyCode.Trim().ToUpperInvariant();

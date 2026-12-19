@@ -185,6 +185,15 @@ public sealed record TelemetryHistorySample(
     bool IsSystemPowerEstimated,
     int? HealthScore);
 
+public enum TrayIconDisplayMode
+{
+    AppLogo,
+    CpuTemperature,
+    GpuTemperature,
+    CpuUtilization,
+    RamUtilization
+}
+
 public sealed class AppSettings
 {
     public AppThemeMode Theme { get; set; } = AppThemeMode.Dark;
@@ -232,7 +241,8 @@ public sealed class AppSettings
     public bool StartMinimizedToTray { get; set; }
     public bool ShowBackgroundNotifications { get; set; } = true;
     public bool HasShownBackgroundTrayNotice { get; set; }
-    public int BackgroundRefreshIntervalMs { get; set; } = 4000;
+    public int BackgroundRefreshIntervalMs { get; set; } = 5000;
+    public TrayIconDisplayMode TrayIconDisplayMode { get; set; } = TrayIconDisplayMode.AppLogo;
     public bool RestorePreviousPageOnStartup { get; set; } = true;
     public List<AlertRule> AlertRules { get; set; } = CreateDefaultAlertRules();
 

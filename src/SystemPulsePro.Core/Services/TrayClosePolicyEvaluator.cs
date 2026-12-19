@@ -29,7 +29,7 @@ public sealed record TrayCloseDecision(
 public static class TrayClosePolicyEvaluator
 {
     public const int MinBackgroundRefreshMs = 2000;
-    public const int MaxBackgroundRefreshMs = 30000;
+    public const int MaxBackgroundRefreshMs = 60000;
 
     public static TrayCloseDecision EvaluateWindowClose(TrayCloseContext ctx)
     {

@@ -49,6 +49,52 @@ public static class SystemTrayTooltipFormatter
         return ClampWin32(sb.ToString());
     }
 
+    /// <summary>
+    /// Resolves compact numeric text for optional numeric tray icon modes.
+    /// Returns null when the selected sensor is unavailable so the tray falls back to the app logo (never fabricates 0).
+    /// </summary>
+    public static (string? Text, bool IsWarning, bool IsCritical) ResolveTrayIconBadge(
+        HardwareSnapshot? snapshot,
+        TrayIconDisplayMode mode,
+        TemperatureUnit unit = TemperatureUnit.Celsius)
+    {
+        if (snapshot is null || mode == TrayIconDisplayMode.AppLogo)
+            return (null, false, false);
+
+        switch (mode)
+        {
+            case TrayIconDisplayMode.CpuTemperature:
+                if (snapshot.Cpu.PackageTemperatureC is double ct && double.IsFinite(ct))
+                {
+                    double v = unit == TemperatureUnit.Fahrenheit ? (ct * 9.0 / 5.0) + 32.0 : ct;
+                    return (Math.Round(v).ToString("F0", CultureInfo.InvariantCulture), ct >= 80, ct >= 92);
+                }
+                return (null, false, false);
+
+            case TrayIconDisplayMode.GpuTemperature:
+                var gpu = SelectPrimaryGpu(snapshot.Gpus);
+                if (gpu?.TemperatureC is double gt && double.IsFinite(gt))
+                {
+                    double v = unit == TemperatureUnit.Fahrenheit ? (gt * 9.0 / 5.0) + 32.0 : gt;
+                    return (Math.Round(v).ToString("F0", CultureInfo.InvariantCulture), gt >= 80, gt >= 92);
+                }
+                return (null, false, false);
+
+            case TrayIconDisplayMode.CpuUtilization:
+                if (snapshot.Cpu.TotalLoadPercent is double cl && double.IsFinite(cl))
+                    return (Math.Clamp(Math.Round(cl), 0, 99).ToString("F0", CultureInfo.InvariantCulture), cl >= 85, cl >= 96);
+                return (null, false, false);
+
+            case TrayIconDisplayMode.RamUtilization:
+                if (snapshot.Ram.TotalPhysicalGb > 0 && double.IsFinite(snapshot.Ram.UsagePercent))
+                    return (Math.Clamp(Math.Round(snapshot.Ram.UsagePercent), 0, 99).ToString("F0", CultureInfo.InvariantCulture), snapshot.Ram.UsagePercent >= 85, snapshot.Ram.UsagePercent >= 95);
+                return (null, false, false);
+
+            default:
+                return (null, false, false);
+        }
+    }
+
     public static string FormatQuickHardwareOverview(
         HardwareSnapshot? snapshot,
         TemperatureUnit unit = TemperatureUnit.Celsius,
