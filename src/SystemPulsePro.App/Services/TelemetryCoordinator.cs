@@ -157,6 +157,7 @@ public sealed class TelemetryCoordinator : IDisposable
     private readonly IBottleneckAnalyzer _bottleneckAnalyzer;
     private readonly ISafetySupervisor? _safetySupervisor;
     private readonly HardwareFailureWarningEngine _earlyWarningEngine = new();
+    private readonly BlackBoxRecorderService _blackBox = new();
     private readonly Dictionary<string, StorageHealthSnapshotRecord> _lastRecordedStorageByUid = new(StringComparer.Ordinal);
 
     private CancellationTokenSource? _cts;
@@ -193,6 +194,7 @@ public sealed class TelemetryCoordinator : IDisposable
     public BottleneckAnalysisResult LatestBottleneck => _bottleneckAnalyzer.LatestAnalysis;
     public IReadOnlyList<HardwareEarlyWarning> LatestEarlyWarnings { get; private set; } = [];
     public HardwareFailureWarningEngine EarlyWarningEngine => _earlyWarningEngine;
+    public BlackBoxRecorderService BlackBox => _blackBox;
     public bool IsPaused { get; set; }
     public bool IsHiddenInTray { get; set; }
 
@@ -475,6 +477,7 @@ public sealed class TelemetryCoordinator : IDisposable
             // Evaluate explainable Hardware Failure Early Warnings & record change-based Storage Health History (zero extra smartctl calls)
             try
             {
+                _blackBox.RecordSnapshot(snapshot, _safetySupervisor?.ActiveIntensiveTool?.ToString());
                 LatestEarlyWarnings = _earlyWarningEngine.Evaluate(snapshot, _lastRecordedStorageByUid);
                 foreach (var drive in snapshot.StorageDrives)
                 {
