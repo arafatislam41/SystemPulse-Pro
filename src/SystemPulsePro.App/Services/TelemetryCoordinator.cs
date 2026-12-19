@@ -156,6 +156,8 @@ public sealed class TelemetryCoordinator : IDisposable
     private readonly IThermalThrottlingDetector _throttlingDetector;
     private readonly IBottleneckAnalyzer _bottleneckAnalyzer;
     private readonly ISafetySupervisor? _safetySupervisor;
+    private readonly HardwareFailureWarningEngine _earlyWarningEngine = new();
+    private readonly Dictionary<string, StorageHealthSnapshotRecord> _lastRecordedStorageByUid = new(StringComparer.Ordinal);
 
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
@@ -189,6 +191,8 @@ public sealed class TelemetryCoordinator : IDisposable
     public HardwareInventory LatestInventory { get; private set; } = new();
     public ThrottlingStatusSnapshot LatestThrottling => _throttlingDetector.LatestStatus;
     public BottleneckAnalysisResult LatestBottleneck => _bottleneckAnalyzer.LatestAnalysis;
+    public IReadOnlyList<HardwareEarlyWarning> LatestEarlyWarnings { get; private set; } = [];
+    public HardwareFailureWarningEngine EarlyWarningEngine => _earlyWarningEngine;
     public bool IsPaused { get; set; }
     public bool IsHiddenInTray { get; set; }
 
@@ -467,6 +471,26 @@ public sealed class TelemetryCoordinator : IDisposable
                     Dispatch(() => AlertsTriggered?.Invoke(this, saved));
                 }
             }
+
+            // Evaluate explainable Hardware Failure Early Warnings & record change-based Storage Health History (zero extra smartctl calls)
+            try
+            {
+                LatestEarlyWarnings = _earlyWarningEngine.Evaluate(snapshot, _lastRecordedStorageByUid);
+                foreach (var drive in snapshot.StorageDrives)
+                {
+                    var rec = DriveIdentityResolver.FromStorageDrive(drive, snapshot.TimestampUtc);
+                    _lastRecordedStorageByUid.TryGetValue(rec.DriveUid, out var prevRec);
+                    if (DriveIdentityResolver.ShouldRecordSnapshot(prevRec, rec, TimeSpan.FromHours(6)))
+                    {
+                        _lastRecordedStorageByUid[rec.DriveUid] = rec;
+                        if (settings.EnableHistoryLogging)
+                        {
+                            try { await _historyRepo.InsertStorageHealthSnapshotAsync(rec, ct).ConfigureAwait(false); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
 
             try { BackgroundSnapshotCaptured?.Invoke(snapshot); } catch { }
 

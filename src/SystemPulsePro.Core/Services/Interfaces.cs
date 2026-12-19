@@ -73,6 +73,20 @@ public interface IHistoryRepository
     Task InsertDiagnosticRunAsync(DiagnosticRunRecord record, CancellationToken cancellationToken = default) => Task.CompletedTask;
     Task<IReadOnlyList<DiagnosticRunRecord>> GetDiagnosticRunsAsync(DiagnosticToolKind? toolKind = null, int limit = 50, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<DiagnosticRunRecord>>([]);
+
+    // v1.3.0 Storage Health History & Schema Versioning
+    Task<int> GetSchemaVersionAsync(CancellationToken cancellationToken = default) => Task.FromResult(1);
+    Task InsertStorageHealthSnapshotAsync(StorageHealthSnapshotRecord snapshot, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    Task<IReadOnlyList<StorageHealthSnapshotRecord>> GetStorageHealthHistoryAsync(
+        string driveUid,
+        DateTime fromUtc,
+        DateTime toUtc,
+        int limit = 500,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<StorageHealthSnapshotRecord>>([]);
+    Task<IReadOnlyList<TrackedStorageDriveSummary>> GetTrackedStorageDrivesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<TrackedStorageDriveSummary>>([]);
+    Task PruneStorageHealthHistoryAsync(int retentionDays, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 public interface ISettingsService
