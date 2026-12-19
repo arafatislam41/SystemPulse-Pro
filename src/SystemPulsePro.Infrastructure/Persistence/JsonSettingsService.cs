@@ -43,6 +43,7 @@ public sealed class JsonSettingsService : ISettingsService
                 if (parsed is not null)
                 {
                     parsed.PollingIntervalMs = Math.Clamp(parsed.PollingIntervalMs, 1000, 10000);
+                    parsed.BackgroundRefreshIntervalMs = Math.Clamp(parsed.BackgroundRefreshIntervalMs, 2000, 30000);
                     parsed.SmartRefreshIntervalSeconds = Math.Clamp(parsed.SmartRefreshIntervalSeconds, 60, 3600);
                     parsed.HistoryRetentionDays = Math.Clamp(parsed.HistoryRetentionDays, 1, 365);
                     if (parsed.AlertRules is null || parsed.AlertRules.Count == 0)
@@ -68,6 +69,7 @@ public sealed class JsonSettingsService : ISettingsService
     public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
         settings.PollingIntervalMs = Math.Clamp(settings.PollingIntervalMs, 1000, 10000);
+        settings.BackgroundRefreshIntervalMs = Math.Clamp(settings.BackgroundRefreshIntervalMs, 2000, 30000);
         settings.SmartRefreshIntervalSeconds = Math.Clamp(settings.SmartRefreshIntervalSeconds, 60, 3600);
         settings.HistoryRetentionDays = Math.Clamp(settings.HistoryRetentionDays, 1, 365);
 

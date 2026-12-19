@@ -190,10 +190,19 @@ public sealed class TelemetryCoordinator : IDisposable
     public ThrottlingStatusSnapshot LatestThrottling => _throttlingDetector.LatestStatus;
     public BottleneckAnalysisResult LatestBottleneck => _bottleneckAnalyzer.LatestAnalysis;
     public bool IsPaused { get; set; }
+    public bool IsHiddenInTray { get; set; }
 
     public event EventHandler<HardwareSnapshot>? SnapshotUpdated;
+    public event Action<HardwareSnapshot>? BackgroundSnapshotCaptured;
     public event EventHandler<HardwareInventory>? InventoryUpdated;
     public event EventHandler<IReadOnlyList<AlertEvent>>? AlertsTriggered;
+
+    public void EmitLatestSnapshotToUi()
+    {
+        var snap = LatestSnapshot;
+        if (snap is not null)
+            Dispatch(() => SnapshotUpdated?.Invoke(this, snap));
+    }
 
     public TelemetryCoordinator(
         IHardwareMonitorService monitor,
@@ -325,7 +334,11 @@ public sealed class TelemetryCoordinator : IDisposable
         {
             try
             {
-                int delay = Math.Clamp(_settingsService.Current.PollingIntervalMs, 1000, 10000);
+                int delay = TrayClosePolicyEvaluator.ResolveEffectivePollingIntervalMs(
+                    _settingsService.Current.PollingIntervalMs,
+                    _settingsService.Current.BackgroundRefreshIntervalMs,
+                    IsHiddenInTray,
+                    _safetySupervisor?.IsAnyIntensiveToolRunning == true);
                 await Task.Delay(delay, ct);
 
                 if (IsPaused) continue;
@@ -455,7 +468,11 @@ public sealed class TelemetryCoordinator : IDisposable
                 }
             }
 
-            Dispatch(() => SnapshotUpdated?.Invoke(this, snapshot));
+            try { BackgroundSnapshotCaptured?.Invoke(snapshot); } catch { }
+
+            // Stop unnecessary WPF visual/chart refreshes while hidden in the system tray
+            if (!IsHiddenInTray)
+                Dispatch(() => SnapshotUpdated?.Invoke(this, snapshot));
         }
         finally
         {

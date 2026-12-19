@@ -566,7 +566,31 @@ public static class LocalizationCatalog
         ["Update.Status.Idle"] = "Ready to check for updates.",
         ["Update.Status.Checking"] = "Checking GitHub Releases for updates...",
         ["Update.Status.UpToDate"] = "Up to date",
-        ["Update.Status.NeverChecked"] = "Never"
+        ["Update.Status.NeverChecked"] = "Never",
+
+        // v1.2.3 Native System Tray & Startup (English)
+        ["Tray.Menu.Open"] = "Open SystemPulse Pro",
+        ["Tray.Menu.QuickOverview"] = "Quick Hardware Overview",
+        ["Tray.Menu.PauseMonitoring"] = "Pause Monitoring",
+        ["Tray.Menu.ResumeMonitoring"] = "Resume Monitoring",
+        ["Tray.Menu.DisableNotifications"] = "Disable Background Notifications",
+        ["Tray.Menu.EnableNotifications"] = "Enable Background Notifications",
+        ["Tray.Menu.Settings"] = "Settings",
+        ["Tray.Menu.EmergencyStop"] = "Emergency Stop Active Workload",
+        ["Tray.Menu.Exit"] = "Exit SystemPulse Pro",
+        ["Tray.Notice.Title"] = "SystemPulse Pro is running in the background",
+        ["Tray.Notice.Body"] = "Hardware monitoring continues in the system tray. Double-click the tray icon to restore, or right-click to exit.",
+        ["Tray.Notice.WorkloadTitle"] = "Active diagnostic workload running in background",
+        ["Tray.Notice.WorkloadBody"] = "Thermal safety monitoring remains at full speed. Right-click the tray icon for Emergency Stop or double-click to reopen.",
+        ["Tray.Overview.Title"] = "SystemPulse Pro — Quick Hardware Overview",
+        ["Settings.Tray.SectionTitle"] = "System Tray & Startup",
+        ["Settings.Tray.CloseToTray"] = "Close to system tray (keep monitoring in background when closing window)",
+        ["Settings.Tray.MinimizeToTray"] = "Minimize to system tray instead of taskbar",
+        ["Settings.Tray.StartWithWindows"] = "Start with Windows (Standard Mode, no automatic UAC prompt)",
+        ["Settings.Tray.StartMinimized"] = "Start minimized to system tray",
+        ["Settings.Tray.ShowNotifications"] = "Show background system tray notifications",
+        ["Settings.Tray.BackgroundInterval"] = "Background refresh interval (hidden in tray)",
+        ["Settings.Tray.RestorePreviousPage"] = "Restore previously opened page on startup"
     };
 
     private static Dictionary<string, string> BuildBengali() => new(StringComparer.Ordinal)
@@ -1075,6 +1099,30 @@ public static class LocalizationCatalog
         ["Update.Status.Idle"] = "আপডেট যাচাইয়ের জন্য প্রস্তুত।",
         ["Update.Status.Checking"] = "GitHub Releases-এ আপডেট যাচাই করা হচ্ছে...",
         ["Update.Status.UpToDate"] = "হালনাগাদ রয়েছে",
-        ["Update.Status.NeverChecked"] = "কখনো নয়"
+        ["Update.Status.NeverChecked"] = "কখনো নয়",
+
+        // v1.2.3 Native System Tray & Startup (Bengali)
+        ["Tray.Menu.Open"] = "SystemPulse Pro খুলুন",
+        ["Tray.Menu.QuickOverview"] = "দ্রুত হার্ডওয়্যার সারসংক্ষেপ",
+        ["Tray.Menu.PauseMonitoring"] = "মনিটরিং বিরতি দিন",
+        ["Tray.Menu.ResumeMonitoring"] = "মনিটরিং পুনরায় শুরু করুন",
+        ["Tray.Menu.DisableNotifications"] = "ব্যাকগ্রাউন্ড নোটিফিকেশন বন্ধ করুন",
+        ["Tray.Menu.EnableNotifications"] = "ব্যাকগ্রাউন্ড নোটিফিকেশন চালু করুন",
+        ["Tray.Menu.Settings"] = "সেটিংস",
+        ["Tray.Menu.EmergencyStop"] = "সক্রিয় ওয়ার্কলোড জরুরি বন্ধ করুন",
+        ["Tray.Menu.Exit"] = "SystemPulse Pro বন্ধ করুন",
+        ["Tray.Notice.Title"] = "SystemPulse Pro ব্যাকগ্রাউন্ডে চলছে",
+        ["Tray.Notice.Body"] = "সিস্টেম ট্রেতে হার্ডওয়্যার মনিটরিং চালু রয়েছে। পুনরায় খুলতে ট্রে আইকনে ডাবল-ক্লিক করুন বা বন্ধ করতে রাইট-ক্লিক করুন।",
+        ["Tray.Notice.WorkloadTitle"] = "ব্যাকগ্রাউন্ডে ডায়াগনস্টিক ওয়ার্কলোড চলছে",
+        ["Tray.Notice.WorkloadBody"] = "থার্মাল নিরাপত্তা মনিটরিং পূর্ণ গতিতে সক্রিয় আছে। জরুরি বন্ধ করতে ট্রে আইকনে রাইট-ক্লিক করুন।",
+        ["Tray.Overview.Title"] = "SystemPulse Pro — দ্রুত হার্ডওয়্যার সারসংক্ষেপ",
+        ["Settings.Tray.SectionTitle"] = "সিস্টেম ট্রে ও স্টার্টআপ",
+        ["Settings.Tray.CloseToTray"] = "বন্ধ করলে সিস্টেম ট্রেতে রাখুন (ব্যাকগ্রাউন্ড মনিটরিং চালু থাকবে)",
+        ["Settings.Tray.MinimizeToTray"] = "মিনিমাইজ করলে টাস্কবারের বদলে সিস্টেম ট্রেতে লুকান",
+        ["Settings.Tray.StartWithWindows"] = "Windows-এর সাথে চালু করুন (স্ট্যান্ডার্ড মোড, স্বয়ংক্রিয় UAC ছাড়া)",
+        ["Settings.Tray.StartMinimized"] = "সিস্টেম ট্রেতে মিনিমাইজ অবস্থায় চালু করুন",
+        ["Settings.Tray.ShowNotifications"] = "ব্যাকগ্রাউন্ড সিস্টেম ট্রে নোটিফিকেশন দেখান",
+        ["Settings.Tray.BackgroundInterval"] = "ব্যাকগ্রাউন্ড রিফ্রেশ ব্যবধান (ট্রেতে লুকানো অবস্থায়)",
+        ["Settings.Tray.RestorePreviousPage"] = "চালুর সময় পূর্বে খোলা পেজ পুনরুদ্ধার করুন"
     };
 }

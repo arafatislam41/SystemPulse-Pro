@@ -9,8 +9,10 @@ using SystemPulsePro.App.Services;
 using SystemPulsePro.App.ViewModels;
 using SystemPulsePro.App.ViewModels.Suite;
 using SystemPulsePro.App.Views;
+using SystemPulsePro.Core.Analytics;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
+using SystemPulsePro.Infrastructure.System;
 using SystemPulsePro.Infrastructure;
 
 namespace SystemPulsePro.App;
@@ -19,6 +21,10 @@ public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
     private Mutex? _singleInstanceMutex;
+    private bool _isExplicitExitRequested;
+    private bool _isSystemSessionEnding;
+    private bool _isUpdateOrInstallerExit;
+    private WindowState _stateBeforeHideToTray = WindowState.Normal;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -35,6 +41,7 @@ public partial class App : Application
         string? initialPageKey = ParseArgValue(e.Args, "--page");
         string? waitPidStr = ParseArgValue(e.Args, "--wait-for-pid");
         string? pendingPawnIoPath = ParseArgValue(e.Args, "--install-pawnio");
+        bool startMinimizedToTrayArg = e.Args.Any(a => a.Equals("--minimized-to-tray", StringComparison.OrdinalIgnoreCase));
         bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir) || soakPolls > 0 || passiveSoakMinutes > 0;
 
         // Wait gracefully for exiting parent instance during elevated restart handoff
@@ -64,11 +71,15 @@ public partial class App : Application
 
             if (!createdNew)
             {
-                MessageBox.Show(
-                    "SystemPulse Pro is already running.\n\nClose the existing window before opening a new instance.",
-                    "SystemPulse Pro",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                // Signal the running instance to restore and activate its window (even if hidden in the system tray)
+                if (!SingleInstanceActivationService.SignalExistingInstance())
+                {
+                    MessageBox.Show(
+                        "SystemPulse Pro is already running in the background.\n\nDouble-click the SystemPulse Pro icon in the system tray to restore it.",
+                        "SystemPulse Pro",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
                 Shutdown(0);
                 return;
             }
@@ -117,6 +128,9 @@ public partial class App : Application
             services.AddSingleton<LocalizationService>();
             services.AddSingleton<UiStateService>();
             services.AddSingleton<WindowPlacementService>();
+            services.AddSingleton<WindowsStartupRegistrationService>();
+            services.AddSingleton<NativeSystemTrayService>();
+            services.AddSingleton<SingleInstanceActivationService>();
             services.AddSingleton<TelemetryCoordinator>();
             services.AddSingleton<SoftwareUpdateViewModel>(sp => new SoftwareUpdateViewModel(
                 sp.GetRequiredService<IApplicationUpdateService>(),
@@ -124,8 +138,10 @@ public partial class App : Application
                 sp.GetRequiredService<LocalizationService>(),
                 prepareAppShutdownAsync: async () =>
                 {
+                    _isUpdateOrInstallerExit = true;
                     try
                     {
+                        sp.GetRequiredService<NativeSystemTrayService>().Dispose();
                         await sp.GetRequiredService<WindowPlacementService>().FlushPlacementAsync();
                         sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.", immediateKill: true);
                         sp.GetRequiredService<TelemetryCoordinator>().Dispose();
@@ -202,7 +218,174 @@ public partial class App : Application
                 mainWindow.DataContext = mainVm;
 
                 bool isScreenshotRun = !string.IsNullOrWhiteSpace(screenshotDir);
+                bool startHiddenInTray = !isAutomatedRun && (startMinimizedToTrayArg || settingsService.Current.StartMinimizedToTray);
                 placementService.Attach(mainWindow, allowRestoreSavedPlacement: !isScreenshotRun && passiveSoakMinutes <= 0);
+
+                var coordinator = _serviceProvider.GetRequiredService<TelemetryCoordinator>();
+                var safetySupervisor = _serviceProvider.GetRequiredService<ISafetySupervisor>();
+                var trayService = _serviceProvider.GetRequiredService<NativeSystemTrayService>();
+                var activationService = _serviceProvider.GetRequiredService<SingleInstanceActivationService>();
+
+                void HideWindowToTray()
+                {
+                    if (mainWindow.WindowState != WindowState.Minimized)
+                        _stateBeforeHideToTray = mainWindow.WindowState;
+
+                    coordinator.IsHiddenInTray = true;
+                    mainVm.IsWindowMinimized = true;
+                    mainWindow.ShowInTaskbar = false;
+                    mainWindow.Hide();
+                }
+
+                void RestoreWindowFromTray()
+                {
+                    coordinator.IsHiddenInTray = false;
+                    mainVm.IsWindowMinimized = false;
+                    mainWindow.ShowInTaskbar = true;
+                    if (!mainWindow.IsVisible)
+                        mainWindow.Show();
+
+                    mainWindow.WindowState = _stateBeforeHideToTray == WindowState.Maximized
+                        ? WindowState.Maximized
+                        : WindowState.Normal;
+                    placementService.RecoverWindowIfOffScreen();
+                    mainWindow.Activate();
+                    mainWindow.Topmost = true;
+                    mainWindow.Topmost = false;
+                    mainWindow.Focus();
+                    coordinator.EmitLatestSnapshotToUi();
+                }
+
+                async Task RequestExplicitExitAsync()
+                {
+                    if (_isExplicitExitRequested) return;
+                    _isExplicitExitRequested = true;
+                    try
+                    {
+                        safetySupervisor.RequestEmergencyStop("User exited SystemPulse Pro.", immediateKill: true);
+                        trayService.Dispose();
+                        activationService.Dispose();
+                        await placementService.FlushPlacementAsync();
+                    }
+                    catch { }
+                    Shutdown(0);
+                }
+
+                if (!isAutomatedRun)
+                {
+                    // Keep app alive when main window hides to system tray; never intercept Windows shutdown/logoff
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    SessionEnding += (_, _) =>
+                    {
+                        _isSystemSessionEnding = true;
+                        try
+                        {
+                            safetySupervisor.RequestEmergencyStop("Windows session ending.", immediateKill: true);
+                            trayService.Dispose();
+                        }
+                        catch { }
+                    };
+
+                    placementService.ShouldInterceptCloseToTray = () =>
+                    {
+                        var s = settingsService.Current;
+                        var decision = TrayClosePolicyEvaluator.EvaluateWindowClose(new TrayCloseContext(
+                            CloseToSystemTray: s.CloseToSystemTray,
+                            IsExplicitExitRequested: _isExplicitExitRequested,
+                            IsSystemSessionEnding: _isSystemSessionEnding,
+                            IsUpdateOrInstallerExit: _isUpdateOrInstallerExit,
+                            IsAutomatedRun: isAutomatedRun,
+                            IsActiveDiagnosticRunning: safetySupervisor.IsAnyIntensiveToolRunning,
+                            ShowBackgroundNotifications: s.ShowBackgroundNotifications,
+                            HasShownBackgroundTrayNotice: s.HasShownBackgroundTrayNotice));
+
+                        if (decision.Action != TrayWindowAction.HideToTray)
+                            return false;
+
+                        HideWindowToTray();
+
+                        if (decision.ShouldShowActiveWorkloadNotice)
+                        {
+                            trayService.ShowBalloonNotification(
+                                locService.Get("Tray.Notice.WorkloadTitle"),
+                                locService.Get("Tray.Notice.WorkloadBody"),
+                                isWarning: true);
+                        }
+                        else if (decision.ShouldShowOneTimeBackgroundNotice)
+                        {
+                            s.HasShownBackgroundTrayNotice = true;
+                            _ = settingsService.SaveAsync(s, CancellationToken.None);
+                            trayService.ShowBalloonNotification(
+                                locService.Get("Tray.Notice.Title"),
+                                locService.Get("Tray.Notice.Body"),
+                                isWarning: false);
+                        }
+
+                        return true;
+                    };
+
+                    mainWindow.StateChanged += (_, _) =>
+                    {
+                        if (mainWindow.WindowState == WindowState.Minimized &&
+                            TrayClosePolicyEvaluator.EvaluateWindowMinimize(settingsService.Current.MinimizeToSystemTray, isAutomatedRun) == TrayWindowAction.HideToTray)
+                        {
+                            HideWindowToTray();
+                        }
+                    };
+
+                    trayService.IsMonitoringPausedProvider = () => coordinator.IsPaused;
+                    trayService.AreNotificationsEnabledProvider = () => settingsService.Current.ShowBackgroundNotifications;
+                    trayService.IsActiveWorkloadRunningProvider = () => safetySupervisor.IsAnyIntensiveToolRunning;
+                    trayService.OpenRequested += () => Dispatcher.BeginInvoke(RestoreWindowFromTray);
+                    trayService.QuickOverviewRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        string overview = SystemTrayTooltipFormatter.FormatQuickHardwareOverview(
+                            coordinator.LatestSnapshot,
+                            settingsService.Current.TemperatureUnit,
+                            coordinator.IsPaused,
+                            safetySupervisor.IsAnyIntensiveToolRunning,
+                            safetySupervisor.ActiveIntensiveTool?.ToString());
+                        MessageBox.Show(overview, locService.Get("Tray.Overview.Title"), MessageBoxButton.OK, MessageBoxImage.Information);
+                    });
+                    trayService.TogglePauseMonitoringRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        mainVm.TogglePauseCommand.Execute(null);
+                        trayService.UpdateTooltip(SystemTrayTooltipFormatter.FormatLiveTooltip(
+                            coordinator.LatestSnapshot,
+                            settingsService.Current.TemperatureUnit,
+                            coordinator.IsPaused,
+                            safetySupervisor.IsAnyIntensiveToolRunning));
+                    });
+                    trayService.ToggleNotificationsRequested += () => Dispatcher.BeginInvoke(async () =>
+                    {
+                        var s = settingsService.Current;
+                        s.ShowBackgroundNotifications = !s.ShowBackgroundNotifications;
+                        try { await settingsService.SaveAsync(s, CancellationToken.None); } catch { }
+                    });
+                    trayService.OpenSettingsRequested += () => Dispatcher.BeginInvoke(async () =>
+                    {
+                        RestoreWindowFromTray();
+                        await mainVm.NavigateByKeyAsync("settings");
+                    });
+                    trayService.EmergencyStopRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        safetySupervisor.RequestEmergencyStop("Emergency Stop triggered from System Tray.", immediateKill: true);
+                    });
+                    trayService.ExitRequested += () => Dispatcher.BeginInvoke(() => _ = RequestExplicitExitAsync());
+
+                    trayService.Initialize();
+                    coordinator.BackgroundSnapshotCaptured += snap =>
+                    {
+                        string tip = SystemTrayTooltipFormatter.FormatLiveTooltip(
+                            snap,
+                            settingsService.Current.TemperatureUnit,
+                            coordinator.IsPaused,
+                            safetySupervisor.IsAnyIntensiveToolRunning);
+                        Dispatcher.BeginInvoke(() => trayService.UpdateTooltip(tip));
+                    };
+
+                    activationService.StartListening(() => Dispatcher.BeginInvoke(RestoreWindowFromTray));
+                }
 
                 if (isScreenshotRun)
                 {
@@ -227,9 +410,22 @@ public partial class App : Application
                     };
                 }
                 splash?.UpdateStatus("Initializing hardware telemetry & SMART diagnostics...");
-                mainWindow.Show();
+                if (startHiddenInTray)
+                {
+                    coordinator.IsHiddenInTray = true;
+                    mainVm.IsWindowMinimized = true;
+                    mainWindow.ShowInTaskbar = false;
+                }
+                else
+                {
+                    mainWindow.Show();
+                }
 
-                await mainVm.InitializeAsync(initialPageKey, pendingPawnIoPath);
+                string? resolvedInitialPage = !string.IsNullOrWhiteSpace(initialPageKey)
+                    ? initialPageKey
+                    : (settingsService.Current.RestorePreviousPageOnStartup ? settingsService.Current.LastSelectedModuleKey : "dashboard");
+
+                await mainVm.InitializeAsync(resolvedInitialPage, pendingPawnIoPath);
                 splash?.Close();
                 splash = null;
                 var initMs = sw.ElapsedMilliseconds;
@@ -959,6 +1155,8 @@ public partial class App : Application
 
         try
         {
+            _serviceProvider?.GetService<NativeSystemTrayService>()?.Dispose();
+            _serviceProvider?.GetService<SingleInstanceActivationService>()?.Dispose();
             _serviceProvider?.GetService<MainWindowViewModel>()?.Dispose();
             _serviceProvider?.GetService<TelemetryCoordinator>()?.Dispose();
             _serviceProvider?.Dispose();

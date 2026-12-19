@@ -225,6 +225,15 @@ public sealed class AppSettings
     public DateTime? LastUpdateCheckUtc { get; set; }
     public string? SkippedUpdateVersion { get; set; }
     public SavedWindowPlacement? MainWindowPlacement { get; set; }
+    // v1.2.3 Native System Tray & Startup preferences
+    public bool CloseToSystemTray { get; set; } = true;
+    public bool MinimizeToSystemTray { get; set; }
+    public bool StartWithWindows { get; set; }
+    public bool StartMinimizedToTray { get; set; }
+    public bool ShowBackgroundNotifications { get; set; } = true;
+    public bool HasShownBackgroundTrayNotice { get; set; }
+    public int BackgroundRefreshIntervalMs { get; set; } = 4000;
+    public bool RestorePreviousPageOnStartup { get; set; } = true;
     public List<AlertRule> AlertRules { get; set; } = CreateDefaultAlertRules();
 
     public DeveloperProfile GetDeveloperProfile() => new(

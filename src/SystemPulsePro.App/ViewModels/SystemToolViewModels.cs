@@ -9,6 +9,7 @@ using SystemPulsePro.App.Controls;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
+using SystemPulsePro.Infrastructure.System;
 
 namespace SystemPulsePro.App.ViewModels;
 
@@ -1042,6 +1043,7 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
     private readonly ThemeService _themeService;
     private readonly LocalizationService _localization;
     private readonly AdvancedHardwareAccessViewModel _accessPanel;
+    private readonly WindowsStartupRegistrationService? _startupRegistration;
     private bool _isLoadingSettings;
 
     /// <summary>Single source of truth for hardware access mode, privilege, and PawnIO status.</summary>
@@ -1069,6 +1071,15 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
     [ObservableProperty] private bool _enableEstimatedPowerFallback = true;
     [ObservableProperty] private bool _redactSensitiveIdentifiersInExports = true;
     [ObservableProperty] private bool _showAccessPanelOnStartup = true;
+    [ObservableProperty] private bool _closeToSystemTray = true;
+    [ObservableProperty] private bool _minimizeToSystemTray;
+    [ObservableProperty] private bool _startWithWindows;
+    [ObservableProperty] private bool _startMinimizedToTray;
+    [ObservableProperty] private bool _showBackgroundNotifications = true;
+    [ObservableProperty] private int _backgroundRefreshIntervalMs = 4000;
+    [ObservableProperty] private bool _restorePreviousPageOnStartup = true;
+
+    public int[] BackgroundRefreshOptionsMs { get; } = [2000, 4000, 5000, 10000, 15000, 30000];
     [ObservableProperty] private string _selectedCurrencyPreset = "BDT (৳)";
     [ObservableProperty] private string _electricityCurrencyCode = "BDT";
     [ObservableProperty] private string _electricityCurrencySymbol = "৳";
@@ -1095,13 +1106,15 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         LocalizationService localization,
         AdvancedHardwareAccessViewModel accessPanel,
         UiStateService? uiState = null,
-        SoftwareUpdateViewModel? softwareUpdate = null)
+        SoftwareUpdateViewModel? softwareUpdate = null,
+        WindowsStartupRegistrationService? startupRegistration = null)
     {
         _settingsService = settingsService;
         _privilegeService = privilegeService;
         _themeService = themeService;
         _localization = localization;
         _accessPanel = accessPanel;
+        _startupRegistration = startupRegistration;
         SoftwareUpdate = softwareUpdate;
         AttachUiState(uiState, defaultTab: 0);
         _isAdvancedTelemetryExpanded = GetSavedSectionExpanded("settings.advancedTelemetry", defaultExpanded: false);
@@ -1161,6 +1174,13 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
             StorageUnitStandard = s.StorageUnitStandard;
             MaskSerialNumbersInUi = s.MaskSerialNumbersInUi;
             PollingIntervalMs = s.PollingIntervalMs;
+            CloseToSystemTray = s.CloseToSystemTray;
+            MinimizeToSystemTray = s.MinimizeToSystemTray;
+            StartWithWindows = s.StartWithWindows;
+            StartMinimizedToTray = s.StartMinimizedToTray;
+            ShowBackgroundNotifications = s.ShowBackgroundNotifications;
+            BackgroundRefreshIntervalMs = Math.Clamp(s.BackgroundRefreshIntervalMs, 2000, 30000);
+            RestorePreviousPageOnStartup = s.RestorePreviousPageOnStartup;
             SmartRefreshSeconds = s.SmartRefreshIntervalSeconds;
             AvoidWakingIdleHdds = s.AvoidWakingIdleHdds;
             HistoryRetentionDays = s.HistoryRetentionDays;
@@ -1219,6 +1239,15 @@ public sealed partial class SettingsViewModel : ModuleViewModelBase
         s.EnableEstimatedPowerFallback = EnableEstimatedPowerFallback;
         s.RedactSensitiveIdentifiersInExports = RedactSensitiveIdentifiersInExports;
         s.SuppressAdvancedAccessPrompt = !ShowAccessPanelOnStartup;
+        s.CloseToSystemTray = CloseToSystemTray;
+        s.MinimizeToSystemTray = MinimizeToSystemTray;
+        s.StartWithWindows = StartWithWindows;
+        s.StartMinimizedToTray = StartMinimizedToTray;
+        s.ShowBackgroundNotifications = ShowBackgroundNotifications;
+        s.BackgroundRefreshIntervalMs = Math.Clamp(BackgroundRefreshIntervalMs, 2000, 30000);
+        BackgroundRefreshIntervalMs = s.BackgroundRefreshIntervalMs;
+        s.RestorePreviousPageOnStartup = RestorePreviousPageOnStartup;
+        _startupRegistration?.ApplyStartupPreference(s.StartWithWindows, s.StartMinimizedToTray);
         s.ElectricityCurrencyCode = string.IsNullOrWhiteSpace(ElectricityCurrencyCode) ? "BDT" : ElectricityCurrencyCode.Trim().ToUpperInvariant();
         s.ElectricityCurrencySymbol = string.IsNullOrWhiteSpace(ElectricityCurrencySymbol) ? "৳" : ElectricityCurrencySymbol.Trim();
         s.ElectricityTariffPerKwh = double.IsFinite(ElectricityTariffPerKwh) && ElectricityTariffPerKwh >= 0

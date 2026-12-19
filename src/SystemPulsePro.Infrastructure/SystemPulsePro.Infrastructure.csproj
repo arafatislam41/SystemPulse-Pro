@@ -10,10 +10,10 @@
     <Company>Md. Arafat Islam</Company>
     <Copyright>© 2026 Md. Arafat Islam</Copyright>
     <Description>Windows Hardware Telemetry, SMART Diagnostics, Storage Benchmark &amp; SQLite Infrastructure for SystemPulse Pro</Description>
-    <Version>1.2.2</Version>
-    <AssemblyVersion>1.2.2.0</AssemblyVersion>
-    <FileVersion>1.2.2.0</FileVersion>
-    <InformationalVersion>1.2.2</InformationalVersion>
+    <Version>1.2.3</Version>
+    <AssemblyVersion>1.2.3.0</AssemblyVersion>
+    <FileVersion>1.2.3.0</FileVersion>
+    <InformationalVersion>1.2.3</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/src/$(MSBuildProjectName)</PathMap>
