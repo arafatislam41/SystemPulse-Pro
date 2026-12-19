@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.2.2-beta] — 2026-12-20 (Public Beta Release Candidate)
+
+### Added
+- **Secure In-App Application Updater (`SystemPulsePro.Updater`)**: GitHub Releases API integration (`Stable` and `Beta` channels), SemVer comparison, HTTPS enforcement, SHA-256 verification, cryptographically signed manifest checks, Authenticode trust verification (unsigned production packages remain blocked from automatic installation), atomic portable swap + rollback, and offline/timeout/rate-limit handling.
+- **Native Window Management & Async Shutdown Lifecycle**: Added `WindowPlacementService`, `WindowBoundsValidator` (7 simulated viewports × 5 DPI scales, off-screen & disconnected-monitor recovery), and `WindowShutdownCoordinator` (thread-safe, idempotent async shutdown state machine eliminating WPF UI-thread `Closing` deadlocks).
+- **Code Signing Readiness & Supply-Chain Compliance**: Added `.github/workflows/release-sign.yml` and `scripts/sign-release.ps1` (SHA-256 Authenticode + RFC 3161 timestamping; currently `Pending Developer Certificate`), pinned `actions/setup-dotnet` to 40-char SHA across both workflows, and generated machine-readable CycloneDX 1.5 SBOM (`docs/compliance/SBOM_v1.2.2.cdx.json`, 27 shipped components).
+
+### Fixed & Hardened
+- **Hardware Safety (`AUD-001`, `002`, `008`, `009`, `010`)**: Fail-closed physical-disk benchmark blocking via `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`; 6s/8s stale-telemetry abort; strict multi-GPU adapter matching; `Win32JobObject` hard termination; bounded 16 KiB async `stderr` drain; mutual exclusion between Disk Benchmark and intensive tools.
+- **Sensor & Benchmark Accuracy (`AUD-011`–`016`, `027`, `028`, `030`)**: Separated confirmed hardware PROCHOT from thermal heuristics; verified canonical WDK PCIe PIDs (`9,10,11,12`); enforced zero fabricated HDD health percentages; ring-buffered D3D11 GPU timestamp queries + 0.1% Low / P99.9; dedicated OS-thread memory benchmark with median/CV% & total-buffer cap; excluded D3D Shared Memory from dedicated VRAM; fixed SMBIOS Type `29` (`LPDDR3`) / `30` (`LPDDR4`); scoped Event Log XPath by official Providers & excluded USB/Removable drives from PC age; fixed WHEA XPath `InvariantCulture` formatting across non-US locales.
+- **Installer & Security (`AUD-004`–`007`, `021`–`024`, `033`, `036`, `037`)**: Manifest-bounded install/uninstall, protected Windows root & non-empty third-party directory guards, removed unqualified `cmd.exe` cleanup, Finish-only launch gating (`SetupCompletionController`), `DefaultDllImportSearchPaths(System32)`, SHA-256 pinned `smartctl.exe`, greedy privacy redaction + 256 KiB rotating `error.log`, CSV/TSV formula neutralization, exact `Uri.Host` URL allowlist, and 64-bit NVMe IOCTL payload bounds.
+- **WCAG AA Contrast & Accessibility (`AUD-020`, `031`, `032`)**: Dark/Light theme contrast tokens `>= 4.5:1`, visible keyboard focus indicators, `DataGridEnhancements` `<Run>` ContentElement fix, locked PDH `Dispose()`.
+
+### Verified
+- **166 / 166 CI-safe automated tests passing** (`0` warnings, `0` errors across all 7 projects Debug & Release).
+- **Uninterrupted 30-Minute Passive Monitoring Soak**: `0.10%` active avg CPU (`0.07%` minimized), `+4.2 MB` private memory (`+0.3 MB` managed heap), `-2` OS handles (`901 -> 899`), `68.6 ms` avg poll latency, `0.09 ms` avg UI ping, `+40 KB` SQLite DB (`WAL = 0 B`), `115 ms` graceful shutdown (`EXIT = 0`), `0` orphans, `0` errors.
+
+---
+
 ## [1.2.1] — 2026-12-09 (Development Branch — Quality, Accuracy, Stability & Native Windows UI Refinement)
 
 ### Refined & Standardized
