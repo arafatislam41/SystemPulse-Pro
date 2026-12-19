@@ -8,6 +8,12 @@ namespace SystemPulsePro.Worker;
 internal static class WorkerIpc
 {
     private static readonly object WriteLock = new();
+    private static long _lastLivenessTicks = DateTime.UtcNow.Ticks;
+
+    public static void TouchLiveness() => Interlocked.Exchange(ref _lastLivenessTicks, DateTime.UtcNow.Ticks);
+
+    public static bool IsRecentlyAlive(TimeSpan maxAge) =>
+        (DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastLivenessTicks)) <= maxAge.Ticks;
 
     public static void Emit(DiagnosticWorkerEvent ev)
     {
@@ -19,10 +25,18 @@ internal static class WorkerIpc
         }
     }
 
-    public static void EmitHeartbeat() => Emit(new DiagnosticWorkerEvent { EventType = "Heartbeat" });
+    public static void EmitHeartbeat()
+    {
+        // Only emit heartbeat when the engine has reported progress/liveness recently (AUD-008)
+        if (IsRecentlyAlive(TimeSpan.FromSeconds(10)))
+            Emit(new DiagnosticWorkerEvent { EventType = "Heartbeat" });
+    }
 
-    public static void EmitProgress(DiagnosticProgressUpdate progress) =>
+    public static void EmitProgress(DiagnosticProgressUpdate progress)
+    {
+        TouchLiveness();
         Emit(new DiagnosticWorkerEvent { EventType = "Progress", Progress = progress });
+    }
 
     public static void EmitCompleted(DiagnosticRunRecord result) =>
         Emit(new DiagnosticWorkerEvent { EventType = "Completed", Result = result });
@@ -84,7 +98,20 @@ internal static class Program
                     var ctrl = await Console.In.ReadLineAsync();
                     if (ctrl is null)
                     {
-                        // Stdin closed by caller after dispatching single command; keep running until completed, STOP, or parent exit.
+                        // Stdin EOF: if parent process is gone, cancel immediately to prevent orphan workers (AUD-008)
+                        if (command.ParentProcessId > 0)
+                        {
+                            try
+                            {
+                                using var p = Process.GetProcessById(command.ParentProcessId);
+                                if (p.HasExited) cts.Cancel();
+                            }
+                            catch (ArgumentException)
+                            {
+                                cts.Cancel();
+                            }
+                            catch { }
+                        }
                         break;
                     }
                     if (ctrl.Trim().Equals("STOP", StringComparison.OrdinalIgnoreCase))
@@ -111,9 +138,14 @@ internal static class Program
                     await parent.WaitForExitAsync(cts.Token);
                     cts.Cancel();
                 }
+                catch (ArgumentException)
+                {
+                    // Parent process already exited before WaitForExitAsync attached (AUD-008)
+                    cts.Cancel();
+                }
                 catch
                 {
-                    // Parent exited or inaccessible
+                    // Parent inaccessible
                 }
             });
         }

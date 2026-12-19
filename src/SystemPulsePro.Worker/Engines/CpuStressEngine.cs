@@ -53,67 +53,92 @@ internal static class CpuStressEngine
 
                 long localIter = 0;
                 var dutySw = Stopwatch.StartNew();
+                const double targetWorkSliceMs = 25.0; // Prevents 15.6ms timer-tick duty-cycle collapse (AUD-018)
 
                 while (swTotal.Elapsed.TotalSeconds < durationSec && !ctsLocal.IsCancellationRequested)
                 {
                     dutySw.Restart();
-                    bool err = false;
-
-                    switch (effectiveWorkload)
+                    do
                     {
-                        case CpuWorkloadKind.Integer:
-                            if (ComputeIntegerBlock(0x120A55AAu) != expectedInt) err = true;
-                            break;
-                        case CpuWorkloadKind.FloatingPoint:
-                            if (Math.Abs(ComputeFp64Block(1.000123) - expectedFp) > 1e-9) err = true;
-                            break;
-                        case CpuWorkloadKind.SimdSse2:
-                            if (Math.Abs(ComputeSimdBlock(forceSse2: true) - expectedSimd) > 1e-4f) err = true;
-                            break;
-                        case CpuWorkloadKind.SimdAvx2Fma:
-                            if (Math.Abs(ComputeSimdBlock(forceSse2: false) - expectedSimd) > 1e-4f) err = true;
-                            break;
-                        default: // Mixed rotates across all deterministic kernels
-                            if ((localIter % 3) == 0 && ComputeIntegerBlock(0x120A55AAu) != expectedInt) err = true;
-                            else if ((localIter % 3) == 1 && Math.Abs(ComputeFp64Block(1.000123) - expectedFp) > 1e-9) err = true;
-                            else if ((localIter % 3) == 2 && Math.Abs(ComputeSimdBlock(forceSse2: false) - expectedSimd) > 1e-4f) err = true;
-                            break;
-                    }
+                        bool err = false;
 
-                    // Controlled self-test error injection hook for deterministic regression tests
-                    if (request.InjectSimulatedErrorForTest && workerIdx == 0 && localIter == 2)
-                    {
-                        err = true;
-                    }
-
-                    localIter++;
-                    Interlocked.Increment(ref totalIterations);
-
-                    if (err)
-                    {
-                        long errCount = Interlocked.Increment(ref totalErrors);
-                        if (errorSamples.Count < 16)
+                        switch (effectiveWorkload)
                         {
-                            errorSamples.Add($"Thread #{workerIdx} (Core {pinnedCore?.ToString() ?? "Auto"}), Iter {localIter}: deterministic verification mismatch on {effectiveWorkload} workload.");
+                            case CpuWorkloadKind.Integer:
+                                if (ComputeIntegerBlock(0x120A55AAu) != expectedInt) err = true;
+                                break;
+                            case CpuWorkloadKind.FloatingPoint:
+                            {
+                                double actual = ComputeFp64Block(1.000123);
+                                if (double.IsNaN(actual) || double.IsInfinity(actual) || Math.Abs(actual - expectedFp) > 1e-9) err = true;
+                                break;
+                            }
+                            case CpuWorkloadKind.SimdSse2:
+                            {
+                                float actual = ComputeSimdBlock(forceSse2: true);
+                                if (float.IsNaN(actual) || float.IsInfinity(actual) || Math.Abs(actual - expectedSimd) > 1e-4f) err = true;
+                                break;
+                            }
+                            case CpuWorkloadKind.SimdAvx2Fma:
+                            {
+                                float actual = ComputeSimdBlock(forceSse2: false);
+                                if (float.IsNaN(actual) || float.IsInfinity(actual) || Math.Abs(actual - expectedSimd) > 1e-4f) err = true;
+                                break;
+                            }
+                            default: // Mixed rotates across all deterministic kernels
+                                if ((localIter % 3) == 0 && ComputeIntegerBlock(0x120A55AAu) != expectedInt) err = true;
+                                else if ((localIter % 3) == 1)
+                                {
+                                    double actual = ComputeFp64Block(1.000123);
+                                    if (double.IsNaN(actual) || double.IsInfinity(actual) || Math.Abs(actual - expectedFp) > 1e-9) err = true;
+                                }
+                                else if ((localIter % 3) == 2)
+                                {
+                                    float actual = ComputeSimdBlock(forceSse2: false);
+                                    if (float.IsNaN(actual) || float.IsInfinity(actual) || Math.Abs(actual - expectedSimd) > 1e-4f) err = true;
+                                }
+                                break;
                         }
-                        if (errCount >= 1)
+
+                        // Controlled self-test error injection hook for deterministic regression tests
+                        if (request.InjectSimulatedErrorForTest && workerIdx == 0 && localIter == 2)
                         {
-                            WorkerIpc.EmitProgress(new DiagnosticProgressUpdate(
-                                DiagnosticToolKind.CpuStressTest,
-                                Math.Min(99, swTotal.Elapsed.TotalSeconds / durationSec * 100.0),
-                                "Verification Error",
-                                $"Calculation error detected on thread #{workerIdx}!",
-                                Interlocked.Read(ref totalIterations),
-                                errCount));
+                            err = true;
+                        }
+
+                        localIter++;
+                        Interlocked.Increment(ref totalIterations);
+
+                        if (err)
+                        {
+                            long errCount = Interlocked.Increment(ref totalErrors);
+                            if (errorSamples.Count < 16)
+                            {
+                                errorSamples.Add($"Thread #{workerIdx} (Core {pinnedCore?.ToString() ?? "Auto"}), Iter {localIter}: deterministic verification mismatch on {effectiveWorkload} workload.");
+                            }
+                            if (errCount >= 1)
+                            {
+                                WorkerIpc.EmitProgress(new DiagnosticProgressUpdate(
+                                    DiagnosticToolKind.CpuStressTest,
+                                    Math.Min(99, swTotal.Elapsed.TotalSeconds / durationSec * 100.0),
+                                    "Verification Error",
+                                    $"Calculation error detected on thread #{workerIdx}!",
+                                    Interlocked.Read(ref totalIterations),
+                                    errCount));
+                            }
                         }
                     }
+                    while (intensity < 100 &&
+                           dutySw.Elapsed.TotalMilliseconds < targetWorkSliceMs &&
+                           swTotal.Elapsed.TotalSeconds < durationSec &&
+                           !ctsLocal.IsCancellationRequested);
 
-                    // Duty-cycle intensity pacing (100% = full continuous load; < 100% yields proportionally)
+                    // Duty-cycle intensity pacing over 25ms slices (100% = full continuous load; < 100% yields proportionally)
                     if (intensity < 100 && !ctsLocal.IsCancellationRequested)
                     {
-                        double workMs = Math.Max(1.0, dutySw.Elapsed.TotalMilliseconds);
+                        double workMs = Math.Max(targetWorkSliceMs, dutySw.Elapsed.TotalMilliseconds);
                         double sleepMs = workMs * ((100.0 - intensity) / intensity);
-                        int clampedSleep = Math.Clamp((int)Math.Round(sleepMs), 1, 200);
+                        int clampedSleep = Math.Clamp((int)Math.Round(sleepMs), 1, 250);
                         Thread.Sleep(clampedSleep);
                     }
                 }

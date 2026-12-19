@@ -39,13 +39,25 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
         _crystalProbe = crystalProbe ?? new CrystalDiskStorageProbeService();
     }
 
+    // Pinned SHA-256 of the bundled upstream smartmontools 7.4 smartctl.exe binary (AUD-006)
+    public const string BundledSmartCtlExpectedSha256Hex = "B5DB94E5082C042BE44994B7A4FA8F7B5C8E713B2AB1C9A560D8F7A7995EA27D";
+
     public static string BundledSmartCtlExpectedPath =>
         Path.Combine(AppContext.BaseDirectory, "tools", "smartmontools", "smartctl.exe");
 
     public string? ResolveSmartCtlPath(string? configuredPath)
     {
-        if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
-            return configuredPath;
+        bool elevated = IsCurrentProcessElevated();
+
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            if (!DiskSpdBenchmarkService.IsSafeTrustedToolExecutable(configuredPath, "smartctl.exe", elevated))
+                return null;
+            string fullConfigured = Path.GetFullPath(configuredPath.Trim());
+            if (IsPathBundled(fullConfigured) && !VerifyFileSha256(fullConfigured, BundledSmartCtlExpectedSha256Hex))
+                return null;
+            return fullConfigured;
+        }
 
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
@@ -59,13 +71,57 @@ public sealed class SmartCtlDiagnosticsService : ISmartDiagnosticsService
         if (!string.IsNullOrWhiteSpace(programFilesX86))
             candidates.Add(Path.Combine(programFilesX86, "smartmontools", "bin", "smartctl.exe"));
 
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        // Never probe untrusted %PATH% directories when running elevated (AUD-006)
+        if (!elevated)
         {
-            candidates.Add(Path.Combine(dir, "smartctl.exe"));
+            var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                candidates.Add(Path.Combine(dir, "smartctl.exe"));
+            }
         }
 
-        return candidates.FirstOrDefault(File.Exists);
+        foreach (var candidate in candidates)
+        {
+            if (!DiskSpdBenchmarkService.IsSafeTrustedToolExecutable(candidate, "smartctl.exe", elevated))
+                continue;
+            string full = Path.GetFullPath(candidate);
+            if (IsPathBundled(full) && !VerifyFileSha256(full, BundledSmartCtlExpectedSha256Hex))
+                continue;
+            return full;
+        }
+
+        return null;
+    }
+
+    public static bool VerifyFileSha256(string filePath, string expectedSha256Hex)
+    {
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            string actual = Convert.ToHexString(global::System.Security.Cryptography.SHA256.HashData(fs));
+            return string.Equals(actual, expectedSha256Hex, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsCurrentProcessElevated()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        try
+        {
+            using var identity = global::System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new global::System.Security.Principal.WindowsPrincipal(identity)
+                .IsInRole(global::System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsPathBundled(string? resolvedPath)

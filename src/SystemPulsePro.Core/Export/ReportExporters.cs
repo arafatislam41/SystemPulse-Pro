@@ -509,9 +509,24 @@ public sealed class ReportExportService : IReportExportService
     private static string Csv(string? input)
     {
         var s = input ?? string.Empty;
+        if (s.Length > 0 && IsFormulaPrefix(s))
+            s = "'" + s;
         if (s.Contains(',') || s.Contains('"') || s.Contains('\n') || s.Contains('\r'))
             return $"\"{s.Replace("\"", "\"\"")}\"";
         return s;
+    }
+
+    private static bool IsFormulaPrefix(string s)
+    {
+        char first = s[0];
+        if (first is '=' or '@' or '\t' or '\r')
+            return true;
+        if (first is '+' or '-')
+        {
+            // Preserve genuine signed numbers (e.g. "-3.5") while neutralizing formulas like "+1+1" or "-CMD|..."
+            return !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+        }
+        return false;
     }
 
     public async Task<string> ExportDiagnosticRunHtmlAsync(
@@ -527,6 +542,8 @@ public sealed class ReportExportService : IReportExportService
         var host = ReportPrivacyRedactor.RedactHost(Environment.MachineName, redactSensitiveData);
         var hwSummary = ReportPrivacyRedactor.RedactFreeText(run.HardwareSummary, Environment.MachineName, redactSensitiveData);
         var notes = ReportPrivacyRedactor.RedactFreeText(run.Notes, Environment.MachineName, redactSensitiveData);
+        var completionReason = ReportPrivacyRedactor.RedactFreeText(run.CompletionReason, Environment.MachineName, redactSensitiveData);
+        var paramsSummary = ReportPrivacyRedactor.RedactFreeText(run.ParametersSummary, Environment.MachineName, redactSensitiveData);
 
         var sb = new StringBuilder(4096);
         sb.Append("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>");
@@ -537,9 +554,9 @@ public sealed class ReportExportService : IReportExportService
 
         sb.Append("<h2>Execution Summary</h2><table><tbody>");
         sb.Append($"<tr><th>Engine</th><td>{E(run.EngineName)} (v{E(run.EngineVersion)})</td><th>Duration</th><td class='mono'>{run.DurationSeconds:F2} s</td></tr>");
-        sb.Append($"<tr><th>Primary Result</th><td class='mono'>{E(run.PrimaryScoreLabel)}: {E(run.PrimaryScoreDisplay)}</td><th>Completion</th><td>{E(run.CompletionReason)}</td></tr>");
+        sb.Append($"<tr><th>Primary Result</th><td class='mono'>{E(run.PrimaryScoreLabel)}: {E(run.PrimaryScoreDisplay)}</td><th>Completion</th><td>{E(completionReason)}</td></tr>");
         sb.Append($"<tr><th>Hardware</th><td colspan='3'>{E(hwSummary)}</td></tr>");
-        sb.Append($"<tr><th>Parameters</th><td colspan='3' class='mono'>{E(run.ParametersSummary)}</td></tr>");
+        sb.Append($"<tr><th>Parameters</th><td colspan='3' class='mono'>{E(paramsSummary)}</td></tr>");
         sb.Append($"<tr><th>Max CPU / GPU Temp</th><td class='mono'>{FormatNum(run.MaxCpuTempC)} °C / {FormatNum(run.MaxGpuTempC)} °C</td><th>Errors / Throttling / WHEA</th><td class='mono'>{run.ErrorsDetected} / {run.ThrottlingEventsDetected} / {run.WheaEventsDetected}</td></tr>");
         if (!string.IsNullOrWhiteSpace(run.UpstreamAttribution))
             sb.Append($"<tr><th>Upstream Attribution</th><td colspan='3'>{E(run.UpstreamAttribution)}</td></tr>");
@@ -556,7 +573,9 @@ public sealed class ReportExportService : IReportExportService
         sb.Append("<h2>Measured Metrics</h2><table><thead><tr><th>Category</th><th>Metric</th><th>Value</th><th>Unit</th><th>Comparison</th></tr></thead><tbody>");
         foreach (var m in run.Metrics)
         {
-            sb.Append($"<tr><td>{E(m.Category)}</td><td>{E(m.Name)}</td><td class='mono'>{E(m.Value)}</td><td>{E(m.Unit)}</td><td class='mono'>{E(m.ComparisonDelta ?? "—")}</td></tr>");
+            var safeVal = ReportPrivacyRedactor.RedactFreeText(m.Value, Environment.MachineName, redactSensitiveData);
+            var safeDelta = m.ComparisonDelta is null ? "—" : ReportPrivacyRedactor.RedactFreeText(m.ComparisonDelta, Environment.MachineName, redactSensitiveData);
+            sb.Append($"<tr><td>{E(m.Category)}</td><td>{E(m.Name)}</td><td class='mono'>{E(safeVal)}</td><td>{E(m.Unit)}</td><td class='mono'>{E(safeDelta)}</td></tr>");
         }
         sb.Append("</tbody></table>");
 
@@ -591,9 +610,9 @@ public sealed class ReportExportService : IReportExportService
         sb.AppendLine($"Summary,ExecutedUtc,{Csv(run.ExecutedAtUtc.ToString("O", CultureInfo.InvariantCulture))},,");
         sb.AppendLine($"Summary,DurationSeconds,{run.DurationSeconds.ToString("F2", CultureInfo.InvariantCulture)},s,");
         sb.AppendLine($"Summary,FinalState,{Csv(run.FinalState.ToString())},,");
-        sb.AppendLine($"Summary,CompletionReason,{Csv(run.CompletionReason)},,");
+        sb.AppendLine($"Summary,CompletionReason,{Csv(ReportPrivacyRedactor.RedactFreeText(run.CompletionReason, Environment.MachineName, redactSensitiveData))},,");
         sb.AppendLine($"Summary,Hardware,{Csv(ReportPrivacyRedactor.RedactFreeText(run.HardwareSummary, Environment.MachineName, redactSensitiveData))},,");
-        sb.AppendLine($"Summary,Parameters,{Csv(run.ParametersSummary)},,");
+        sb.AppendLine($"Summary,Parameters,{Csv(ReportPrivacyRedactor.RedactFreeText(run.ParametersSummary, Environment.MachineName, redactSensitiveData))},,");
         sb.AppendLine($"Summary,MaxCpuTempC,{FormatNum(run.MaxCpuTempC)},C,");
         sb.AppendLine($"Summary,MaxGpuTempC,{FormatNum(run.MaxGpuTempC)},C,");
         sb.AppendLine($"Summary,ErrorsDetected,{run.ErrorsDetected},count,");
@@ -601,7 +620,9 @@ public sealed class ReportExportService : IReportExportService
         sb.AppendLine($"Summary,WheaEvents,{run.WheaEventsDetected},count,");
         foreach (var m in run.Metrics)
         {
-            sb.AppendLine($"{Csv(m.Category)},{Csv(m.Name)},{Csv(m.Value)},{Csv(m.Unit)},{Csv(m.ComparisonDelta)}");
+            var safeVal = ReportPrivacyRedactor.RedactFreeText(m.Value, Environment.MachineName, redactSensitiveData);
+            var safeDelta = m.ComparisonDelta is null ? null : ReportPrivacyRedactor.RedactFreeText(m.ComparisonDelta, Environment.MachineName, redactSensitiveData);
+            sb.AppendLine($"{Csv(m.Category)},{Csv(m.Name)},{Csv(safeVal)},{Csv(m.Unit)},{Csv(safeDelta)}");
         }
         await File.WriteAllTextAsync(filePath, sb.ToString(), Encoding.UTF8, cancellationToken);
         return filePath;
@@ -618,7 +639,14 @@ public sealed class ReportExportService : IReportExportService
         var safeRun = run with
         {
             HardwareSummary = ReportPrivacyRedactor.RedactFreeText(run.HardwareSummary, Environment.MachineName, redactSensitiveData),
+            ParametersSummary = ReportPrivacyRedactor.RedactFreeText(run.ParametersSummary, Environment.MachineName, redactSensitiveData),
+            CompletionReason = ReportPrivacyRedactor.RedactFreeText(run.CompletionReason, Environment.MachineName, redactSensitiveData),
             Notes = ReportPrivacyRedactor.RedactFreeText(run.Notes, Environment.MachineName, redactSensitiveData),
+            Metrics = run.Metrics.Select(m => m with
+            {
+                Value = ReportPrivacyRedactor.RedactFreeText(m.Value, Environment.MachineName, redactSensitiveData),
+                ComparisonDelta = m.ComparisonDelta is null ? null : ReportPrivacyRedactor.RedactFreeText(m.ComparisonDelta, Environment.MachineName, redactSensitiveData)
+            }).ToList(),
             ErrorSamples = run.ErrorSamples.Select(e => ReportPrivacyRedactor.RedactFreeText(e, Environment.MachineName, redactSensitiveData)).ToList()
         };
 

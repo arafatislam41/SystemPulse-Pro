@@ -396,10 +396,30 @@ public sealed class CrystalDiskUpstreamIntegrationTests
     }
 
     [Fact]
-    public void BenchmarkViewModel_ReadOnlyConsentGate_DisablesStartUntilConsentedOrExistingFileSelected()
+    public async Task BenchmarkViewModel_ReadOnlyConsentGate_DisablesStartUntilConsentedOrExistingFileSelected()
     {
         var harness = V113AuditAndUiTests.CreateTestHarness();
         var vm = harness.BenchmarkVm;
+
+        // Seed a simulated healthy physical drive matching SelectedDriveRoot (fail-closed AUD-001 policy)
+        var targetLetter = DriveBenchmarkSafetyPolicy.NormalizeDriveLetter(vm.SelectedDriveRoot);
+        harness.Monitor.SnapshotToReturn = harness.Monitor.SnapshotToReturn with
+        {
+            StorageDrives =
+            [
+                new StorageDriveInfo
+                {
+                    DiskIndex = 1,
+                    Model = "Simulated Healthy NVMe SSD",
+                    MediaKind = StorageMediaKind.NvmeSsd,
+                    HealthState = HealthState.Healthy,
+                    SmartOverallPassed = true,
+                    DriveLetters = [string.IsNullOrEmpty(targetLetter) ? "C:" : targetLetter]
+                }
+            ]
+        };
+        await harness.Coordinator.ForceRefreshAsync(includeSmart: false);
+        await vm.OnActivatedAsync();
 
         // Default QuickSafe (Read+Write) allows starting on healthy drive
         vm.SelectedPreset = BenchmarkPreset.QuickSafe;

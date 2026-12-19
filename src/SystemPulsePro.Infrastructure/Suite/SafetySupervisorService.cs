@@ -23,8 +23,11 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
     private SafetyPolicyConfig _policy = new();
     private DiagnosticToolKind? _activeTool;
     private CancellationTokenSource? _activeEmergencyCts;
+    private Win32JobObject? _activeJob;
     private string? _emergencyAbortReason;
     private IReadOnlyList<GpuAdapterDescriptor>? _cachedGpuAdapters;
+    private const int MaxStderrTailChars = 16 * 1024;
+    private const double MaxSnapshotFreshnessSeconds = 6.0;
 
     public SafetySupervisorService(
         IWheaMonitorService wheaMonitor,
@@ -52,12 +55,54 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
         lock (_stateLock) _policy = policy;
     }
 
-    public void RequestEmergencyStop(string reason = "Stopped by user")
+    public void RequestEmergencyStop(string reason = "Stopped by user") =>
+        RequestEmergencyStop(reason, immediateKill: false);
+
+    public void RequestEmergencyStop(string reason, bool immediateKill)
     {
+        Win32JobObject? jobToKill = null;
         lock (_stateLock)
         {
             _emergencyAbortReason ??= reason;
             try { _activeEmergencyCts?.Cancel(); } catch { }
+            if (immediateKill)
+                jobToKill = _activeJob;
+        }
+        if (jobToKill is not null)
+        {
+            try { jobToKill.TerminateAll(1); } catch { }
+        }
+    }
+
+    public IDisposable? TryAcquireExclusiveWorkload(DiagnosticToolKind tool, out string? blockReason)
+    {
+        if (!_exclusiveRunLock.Wait(0))
+        {
+            blockReason = $"Another intensive workload ({ActiveIntensiveTool}) is already running. Stop it before starting {tool}.";
+            return null;
+        }
+
+        lock (_stateLock)
+        {
+            _activeTool = tool;
+        }
+
+        blockReason = null;
+        return new ExclusiveWorkloadLease(this);
+    }
+
+    private sealed class ExclusiveWorkloadLease(SafetySupervisorService owner) : IDisposable
+    {
+        private int _released;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0)
+                return;
+            lock (owner._stateLock)
+            {
+                owner._activeTool = null;
+            }
+            owner._exclusiveRunLock.Release();
         }
     }
 
@@ -81,10 +126,12 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             ? (long)(latestSnapshot.Ram.AvailablePhysicalGb * 1024.0)
             : totalRamMb / 2;
 
-        double? cpuTemp = latestSnapshot?.Cpu.PackageTemperatureC;
-        var matchedGpu = selectedGpu is not null
-            ? latestSnapshot?.Gpus.FirstOrDefault(g => g.Name.Contains(selectedGpu.Name, StringComparison.OrdinalIgnoreCase)) ?? latestSnapshot?.Gpus.FirstOrDefault()
-            : latestSnapshot?.Gpus.FirstOrDefault();
+        bool isSnapshotFresh = latestSnapshot is not null &&
+            !latestSnapshot.IsSnapshotStale &&
+            (DateTime.UtcNow - latestSnapshot.TimestampUtc).TotalSeconds <= MaxSnapshotFreshnessSeconds;
+        bool isTelemetryStaleOrPaused = latestSnapshot is not null && !isSnapshotFresh;
+        double? cpuTemp = isSnapshotFresh ? latestSnapshot!.Cpu.PackageTemperatureC : null;
+        GpuMetrics? matchedGpu = isSnapshotFresh ? MatchGpuAdapterStrict(latestSnapshot!, selectedGpu) : null;
 
         double? gpuTemp = matchedGpu?.TemperatureC ?? matchedGpu?.HotSpotTemperatureC;
         double? vramTemp = matchedGpu?.MemoryTemperatureC;
@@ -110,6 +157,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             CurrentCpuTempC = cpuTemp,
             CurrentGpuTempC = gpuTemp,
             CurrentVramTempC = vramTemp,
+            IsTelemetryStaleOrPaused = isTelemetryStaleOrPaused,
             IsAnotherIntensiveTestRunning = active.HasValue,
             ActiveOtherTool = active
         };
@@ -126,7 +174,21 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
         using var job = new Win32JobObject();
         using var proc = StartWorkerProcess(workerPath);
         if (proc is null) return [];
-        job.TryAssignProcess(proc);
+        if (!job.TryAssignProcess(proc))
+        {
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            return _cachedGpuAdapters ?? [];
+        }
+
+        // Drain StandardError asynchronously to avoid 4 KiB pipe deadlock (AUD-009)
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await proc.StandardError.ReadLineAsync().ConfigureAwait(false) is not null) { }
+            }
+            catch { }
+        });
 
         try
         {
@@ -244,6 +306,8 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
 
         using var job = new Win32JobObject();
         Process? proc = null;
+        var stderrRing = new StringBuilder();
+        var stderrLock = new object();
 
         try
         {
@@ -262,36 +326,88 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                 };
             }
 
-            job.TryAssignProcess(proc);
+            if (!job.TryAssignProcess(proc))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return new DiagnosticRunRecord
+                {
+                    ToolKind = tool,
+                    ToolDisplayName = tool.ToString(),
+                    EngineName = "SystemPulse Pro Isolated Worker",
+                    FinalState = DiagnosticRunState.AbortedBySafety,
+                    CompletionReason = "Failed to bind isolated worker process to Win32 Job Object containment (fail-closed safety abort)."
+                };
+            }
+
+            lock (_stateLock)
+            {
+                _activeJob = job;
+            }
+
+            // Continuously drain StandardError asynchronously into a bounded 16 KiB tail ring buffer (AUD-009)
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    string? errLine;
+                    while ((errLine = await proc.StandardError.ReadLineAsync().ConfigureAwait(false)) is not null)
+                    {
+                        lock (stderrLock)
+                        {
+                            if (stderrRing.Length + errLine.Length + 1 > MaxStderrTailChars)
+                            {
+                                int trim = Math.Min(stderrRing.Length, (stderrRing.Length + errLine.Length + 1) - MaxStderrTailChars);
+                                stderrRing.Remove(0, trim);
+                            }
+                            stderrRing.AppendLine(errLine);
+                        }
+                    }
+                }
+                catch { }
+            });
 
             var payloadLine = JsonSerializer.Serialize(safeCommand);
-            await proc.StandardInput.WriteLineAsync(payloadLine);
-            await proc.StandardInput.FlushAsync(linkedCts.Token);
+            await proc.StandardInput.WriteLineAsync(payloadLine).ConfigureAwait(false);
+            await proc.StandardInput.FlushAsync(linkedCts.Token).ConfigureAwait(false);
 
-            // Background safety supervisor watchdog loop (evaluates temps, throttling, WHEA, worker heartbeat)
+            // Background safety supervisor watchdog loop (evaluates temps, staleness, throttling, WHEA, worker heartbeat)
             var watchdogTask = Task.Run(async () =>
             {
                 int tick = 0;
+                DateTime? staleSinceUtc = null;
                 while (!linkedCts.IsCancellationRequested && !proc.HasExited)
                 {
-                    try { await Task.Delay(500, linkedCts.Token); }
+                    try { await Task.Delay(500, linkedCts.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) { break; }
 
                     tick++;
                     var snap = snapshotProvider();
                     var policy = CurrentPolicy;
 
-                    double? cTemp = snap?.Cpu.PackageTemperatureC;
-                    var gpuInfo = selectedGpu is not null
-                        ? snap?.Gpus.FirstOrDefault(g => g.Name.Contains(selectedGpu.Name, StringComparison.OrdinalIgnoreCase)) ?? snap?.Gpus.FirstOrDefault()
-                        : snap?.Gpus.FirstOrDefault();
+                    bool snapFresh = snap is not null &&
+                        !snap.IsSnapshotStale &&
+                        (DateTime.UtcNow - snap.TimestampUtc).TotalSeconds <= MaxSnapshotFreshnessSeconds;
+
+                    double staleSeconds = 0;
+                    if (!snapFresh)
+                    {
+                        staleSinceUtc ??= DateTime.UtcNow;
+                        staleSeconds = (DateTime.UtcNow - staleSinceUtc.Value).TotalSeconds;
+                    }
+                    else
+                    {
+                        staleSinceUtc = null;
+                    }
+
+                    double? cTemp = snapFresh ? snap!.Cpu.PackageTemperatureC : null;
+                    var gpuInfo = snapFresh ? MatchGpuAdapterStrict(snap!, selectedGpu) : null;
                     double? gTemp = gpuInfo?.TemperatureC ?? gpuInfo?.HotSpotTemperatureC;
                     double? vTemp = gpuInfo?.MemoryTemperatureC;
 
                     if (cTemp.HasValue) maxCpuTemp = maxCpuTemp.HasValue ? Math.Max(maxCpuTemp.Value, cTemp.Value) : cTemp.Value;
                     if (gTemp.HasValue) maxGpuTemp = maxGpuTemp.HasValue ? Math.Max(maxGpuTemp.Value, gTemp.Value) : gTemp.Value;
 
-                    if (snap is not null)
+                    if (snapFresh && snap is not null)
                     {
                         var th = _throttlingDetector.LatestStatus;
                         if (th.AnyThrottlingActive) throttlingCount++;
@@ -314,7 +430,9 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                         CalculationErrors = Interlocked.Read(ref observedErrors),
                         WheaErrorsDelta = wheaDelta,
                         GpuDeviceLost = Volatile.Read(ref observedDeviceLost),
-                        SecondsSinceLastWorkerHeartbeat = (DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds
+                        SecondsSinceLastWorkerHeartbeat = (DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds,
+                        IsTelemetryStaleOrPaused = !snapFresh,
+                        TelemetryStaleSeconds = staleSeconds
                     };
 
                     var decision = SafetySupervisorEvaluator.EvaluateLiveSafety(live, policy);
@@ -322,7 +440,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                     {
                         safetyAborted = true;
                         safetyAbortReason = decision.AbortReason;
-                        RequestEmergencyStop(decision.AbortReason ?? "Aborted by Safety Supervisor");
+                        RequestEmergencyStop(decision.AbortReason ?? "Aborted by Safety Supervisor", immediateKill: true);
                         break;
                     }
                 }
@@ -334,7 +452,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                 string? line;
                 try
                 {
-                    line = await proc.StandardOutput.ReadLineAsync(linkedCts.Token);
+                    line = await proc.StandardOutput.ReadLineAsync(linkedCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -368,24 +486,38 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                 }
             }
 
-            // Ensure immediate deterministic termination if cancelled or aborted
+            // Ensure immediate deterministic non-blocking termination if cancelled or aborted (AUD-008)
             if (linkedCts.IsCancellationRequested && !proc.HasExited)
             {
                 try
                 {
-                    await proc.StandardInput.WriteLineAsync("STOP");
-                    await proc.StandardInput.FlushAsync();
+                    await proc.StandardInput.WriteLineAsync("STOP").ConfigureAwait(false);
+                    await proc.StandardInput.FlushAsync().ConfigureAwait(false);
                 }
                 catch { }
 
-                if (!proc.WaitForExit(1000))
+                try
+                {
+                    using var graceCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
+                    await proc.WaitForExitAsync(graceCts.Token).ConfigureAwait(false);
+                }
+                catch
                 {
                     job.TerminateAll(1);
                     try { proc.Kill(entireProcessTree: true); } catch { }
                 }
             }
 
-            try { await watchdogTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+            try { await watchdogTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+
+            if (workerResult is null && string.IsNullOrWhiteSpace(workerFailure) && proc.HasExited && proc.ExitCode != 0)
+            {
+                string tail;
+                lock (stderrLock) { tail = stderrRing.ToString().Trim(); }
+                workerFailure = string.IsNullOrWhiteSpace(tail)
+                    ? $"Worker exited abnormally with code {proc.ExitCode}."
+                    : $"Worker exited abnormally (code {proc.ExitCode}): {tail}";
+            }
         }
         finally
         {
@@ -393,6 +525,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             try { proc?.Dispose(); } catch { }
             lock (_stateLock)
             {
+                _activeJob = null;
                 _activeTool = null;
                 _activeEmergencyCts = null;
             }
@@ -500,20 +633,47 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
         };
     }
 
+    public static GpuMetrics? MatchGpuAdapterStrict(HardwareSnapshot snapshot, GpuAdapterDescriptor? selectedGpu)
+    {
+        if (snapshot.Gpus.Count == 0)
+            return null;
+
+        if (selectedGpu is null)
+            return snapshot.Gpus.Count == 1 ? snapshot.Gpus[0] : snapshot.Gpus.FirstOrDefault();
+
+        var matched = snapshot.Gpus.FirstOrDefault(g =>
+            g.Name.Contains(selectedGpu.Name, StringComparison.OrdinalIgnoreCase) ||
+            selectedGpu.Name.Contains(g.Name, StringComparison.OrdinalIgnoreCase));
+
+        // Never fall back to a DIFFERENT GPU on multi-GPU systems (e.g. cool iGPU while stressing dGPU) (AUD-002)
+        if (matched is null && snapshot.Gpus.Count == 1)
+            matched = snapshot.Gpus[0];
+
+        return matched;
+    }
+
     public static string? ResolveWorkerExecutablePath()
     {
         var baseDir = AppContext.BaseDirectory;
-        var candidates = new[]
+        var candidates = new List<string>
         {
             Path.Combine(baseDir, "SystemPulsePro.Worker.exe"),
-            Path.Combine(baseDir, "worker", "SystemPulsePro.Worker.exe"),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "SystemPulsePro.Worker", "bin", "Debug", "net10.0-windows", "SystemPulsePro.Worker.exe")),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "SystemPulsePro.Worker", "bin", "Release", "net10.0-windows", "SystemPulsePro.Worker.exe")),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "src", "SystemPulsePro.Worker", "bin", "Debug", "net10.0-windows", "SystemPulsePro.Worker.exe")),
-            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "src", "SystemPulsePro.Worker", "bin", "Release", "net10.0-windows", "SystemPulsePro.Worker.exe"))
+            Path.Combine(baseDir, "worker", "SystemPulsePro.Worker.exe")
         };
 
-        return candidates.FirstOrDefault(File.Exists);
+#if DEBUG
+        candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "SystemPulsePro.Worker", "bin", "Debug", "net10.0-windows", "SystemPulsePro.Worker.exe")));
+        candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "SystemPulsePro.Worker", "bin", "Release", "net10.0-windows", "SystemPulsePro.Worker.exe")));
+        candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "src", "SystemPulsePro.Worker", "bin", "Debug", "net10.0-windows", "SystemPulsePro.Worker.exe")));
+        candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "src", "SystemPulsePro.Worker", "bin", "Release", "net10.0-windows", "SystemPulsePro.Worker.exe")));
+#endif
+
+        foreach (var c in candidates)
+        {
+            if (Diagnostics.DiskSpdBenchmarkService.IsSafeTrustedToolExecutable(c, "SystemPulsePro.Worker.exe", requireElevatedTrust: false))
+                return c;
+        }
+        return null;
     }
 
     private static Process? StartWorkerProcess(string workerPath)

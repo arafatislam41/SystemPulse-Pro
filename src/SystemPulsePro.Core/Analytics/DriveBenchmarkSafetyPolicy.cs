@@ -26,13 +26,13 @@ public static class DriveBenchmarkSafetyPolicy
         if (string.IsNullOrEmpty(driveLetter) || physicalDrives is null || physicalDrives.Count == 0)
         {
             return new DriveBenchmarkSafetyResult(
-                IsSafeToBenchmark: true,
+                IsSafeToBenchmark: false,
                 IsHardBlockedCritical: false,
                 TargetDriveLabel: targetPathOrDriveRoot ?? "Unknown",
                 MatchedPhysicalDrive: null,
                 EvaluatedHealth: HealthState.Unknown,
-                SummaryMessage: "Physical SMART health could not be mapped for this path; standard non-destructive scratch-file guards apply.",
-                FaultIndicators: []);
+                SummaryMessage: "BENCHMARK BLOCKED (UNVERIFIED): Physical SMART health could not be established for this path. Intensive disk I/O is refused until the underlying physical drive is verified healthy.",
+                FaultIndicators: ["Underlying physical drive SMART health could not be verified"]);
         }
 
         var matched = physicalDrives.FirstOrDefault(d =>
@@ -41,16 +41,76 @@ public static class DriveBenchmarkSafetyPolicy
         if (matched is null)
         {
             return new DriveBenchmarkSafetyResult(
-                IsSafeToBenchmark: true,
+                IsSafeToBenchmark: false,
                 IsHardBlockedCritical: false,
                 TargetDriveLabel: driveLetter,
                 MatchedPhysicalDrive: null,
                 EvaluatedHealth: HealthState.Unknown,
-                SummaryMessage: $"No physical SMART mapping found for {driveLetter}; standard non-destructive scratch-file guards apply.",
-                FaultIndicators: []);
+                SummaryMessage: $"BENCHMARK BLOCKED (UNVERIFIED): No physical SMART mapping found for {driveLetter}. Intensive disk I/O is refused to prevent bypassing unhealthy-drive protection.",
+                FaultIndicators: [$"No physical SMART mapping found for {driveLetter}"]);
         }
 
         return EvaluateDrive(matched, driveLetter);
+    }
+
+    /// <summary>
+    /// Evaluates benchmark safety strictly by dynamically resolved Windows physical disk numbers
+    /// (from IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS). Fails closed if disk numbers cannot be resolved,
+    /// if any underlying physical disk is missing from SMART inventory, or if any disk is unhealthy.
+    /// </summary>
+    public static DriveBenchmarkSafetyResult EvaluateByPhysicalDiskNumbers(
+        string? targetLabel,
+        IReadOnlyCollection<int>? physicalDiskNumbers,
+        IReadOnlyList<StorageDriveInfo>? physicalDrives)
+    {
+        string label = string.IsNullOrWhiteSpace(targetLabel) ? "Unknown" : targetLabel;
+        if (physicalDiskNumbers is null || physicalDiskNumbers.Count == 0)
+        {
+            return new DriveBenchmarkSafetyResult(
+                IsSafeToBenchmark: false,
+                IsHardBlockedCritical: false,
+                TargetDriveLabel: label,
+                MatchedPhysicalDrive: null,
+                EvaluatedHealth: HealthState.Unknown,
+                SummaryMessage: $"BENCHMARK BLOCKED (UNVERIFIED): Could not resolve physical disk extent(s) for '{label}'. Intensive disk I/O is blocked fail-closed.",
+                FaultIndicators: ["Unable to resolve underlying physical disk identity"]);
+        }
+
+        if (physicalDrives is null || physicalDrives.Count == 0)
+        {
+            return new DriveBenchmarkSafetyResult(
+                IsSafeToBenchmark: false,
+                IsHardBlockedCritical: false,
+                TargetDriveLabel: label,
+                MatchedPhysicalDrive: null,
+                EvaluatedHealth: HealthState.Unknown,
+                SummaryMessage: $"BENCHMARK BLOCKED (UNVERIFIED): SMART drive inventory is unavailable for '{label}'. Intensive disk I/O is blocked fail-closed.",
+                FaultIndicators: ["SMART drive inventory unavailable"]);
+        }
+
+        StorageDriveInfo? firstMatched = null;
+        foreach (int diskNum in physicalDiskNumbers.Distinct())
+        {
+            var drive = physicalDrives.FirstOrDefault(d => d.DiskIndex == diskNum);
+            if (drive is null)
+            {
+                return new DriveBenchmarkSafetyResult(
+                    IsSafeToBenchmark: false,
+                    IsHardBlockedCritical: false,
+                    TargetDriveLabel: $"{label} (PhysicalDrive{diskNum})",
+                    MatchedPhysicalDrive: null,
+                    EvaluatedHealth: HealthState.Unknown,
+                    SummaryMessage: $"BENCHMARK BLOCKED (UNVERIFIED): PhysicalDrive{diskNum} backing '{label}' has no verified SMART health record.",
+                    FaultIndicators: [$"PhysicalDrive{diskNum} missing from SMART inventory"]);
+            }
+
+            firstMatched ??= drive;
+            var res = EvaluateDrive(drive, $"{label} [PhysicalDrive{diskNum}]");
+            if (!res.IsSafeToBenchmark)
+                return res;
+        }
+
+        return EvaluateDrive(firstMatched!, label);
     }
 
     public static DriveBenchmarkSafetyResult EvaluateDrive(StorageDriveInfo drive, string? targetLabel = null)
@@ -102,6 +162,13 @@ public static class DriveBenchmarkSafetyPolicy
         else if (drive.HealthState == HealthState.Warning && faults.Count == 0)
         {
             faults.Add($"Warning drive health ({drive.HealthSummary})");
+        }
+        else if (drive.MediaKind == StorageMediaKind.Hdd &&
+                 drive.HealthState == HealthState.Unknown &&
+                 drive.SmartOverallPassed != true &&
+                 faults.Count == 0)
+        {
+            faults.Add("Mechanical HDD SMART health is Unknown or unreadable (standby/standard-mode unverified)");
         }
 
         if (faults.Count > 0)

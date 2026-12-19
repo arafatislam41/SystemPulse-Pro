@@ -129,10 +129,21 @@ public sealed class UiStateService
         return sb.ToString();
     }
 
-    private static string SanitizeTsv(string? s) =>
-        string.IsNullOrEmpty(s)
-            ? string.Empty
-            : s.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+    public static string SanitizeTsv(string? s)
+    {
+        if (string.IsNullOrEmpty(s))
+            return string.Empty;
+        string clean = s.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (clean.Length > 0)
+        {
+            char first = clean[0];
+            bool isFormula = first is '=' or '@' ||
+                ((first is '+' or '-') && !double.TryParse(clean, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _));
+            if (isFormula)
+                clean = "'" + clean;
+        }
+        return clean;
+    }
 
     private void ScheduleSave(AppSettings settings)
     {

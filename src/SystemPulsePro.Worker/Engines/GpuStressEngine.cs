@@ -75,6 +75,9 @@ internal static class GpuStressEngine
 
             float referenceVal = MatC[idx];
             uint myFaulty = 0u;
+            if (isnan(referenceVal) || isinf(referenceVal)) {
+                myFaulty++;
+            }
             for (uint s = 1u; s < SliceCount; s++) {
                 float candidate = MatC[idx + s * SliceElements];
                 if (abs(referenceVal - candidate) > Epsilon || isnan(candidate) || isinf(candidate)) {
@@ -152,6 +155,48 @@ internal static class GpuStressEngine
             using var cbMatrix = device.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<MatrixParams>(), BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write));
             using var cbCompare = device.CreateBuffer(new BufferDescription((uint)Marshal.SizeOf<CompareParams>(), BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write));
 
+            // Optional Direct3D 11 graphics pipeline for Combined / Direct3DRender stress modes (AUD-019)
+            bool includeRenderPass = request.Workload is GpuWorkloadKind.Combined or GpuWorkloadKind.Direct3DRender;
+            bool includeComputePass = request.Workload is GpuWorkloadKind.DirectCompute or GpuWorkloadKind.Combined;
+            ID3D11Texture2D? rtTex = null;
+            ID3D11RenderTargetView? rtv = null;
+            ID3D11VertexShader? vsQuad = null;
+            ID3D11PixelShader? psStress = null;
+            long renderFrames = 0;
+
+            if (includeRenderPass)
+            {
+                const string vsHlsl = """
+                    struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+                    VSOut VSMain(uint vid : SV_VertexID) {
+                        VSOut o;
+                        float2 p = float2((vid << 1) & 2, vid & 2);
+                        o.uv = p;
+                        o.pos = float4(p * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+                        return o;
+                    }
+                    """;
+                const string psHlsl = """
+                    struct PSIn { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+                    float4 PSMain(PSIn i) : SV_Target {
+                        float2 z = i.uv * 2.0 - 1.0;
+                        float acc = 0.0;
+                        [unroll]
+                        for (int k = 0; k < 24; k++) {
+                            z = float2(z.x * z.x - z.y * z.y + i.uv.x, 2.0 * z.x * z.y + i.uv.y);
+                            acc += dot(z, z) * 0.01;
+                        }
+                        return float4(saturate(acc), saturate(z.x), saturate(z.y), 1.0);
+                    }
+                    """;
+                var vsBc = GpuDirect3D11Engine.CompileHlsl(vsHlsl, "VSMain", "vs_5_0");
+                var psBc = GpuDirect3D11Engine.CompileHlsl(psHlsl, "PSMain", "ps_5_0");
+                vsQuad = device.CreateVertexShader(vsBc.Span);
+                psStress = device.CreatePixelShader(psBc.Span);
+                rtTex = device.CreateTexture2D(new Texture2DDescription(Format.R8G8B8A8_UNorm, 1280, 720, 1, 1, BindFlags.RenderTarget));
+                rtv = device.CreateRenderTargetView(rtTex);
+            }
+
             uint groups2D = dim / 16u;
             uint compareGroups = (sliceElems + 255u) / 256u;
 
@@ -177,46 +222,64 @@ internal static class GpuStressEngine
                 {
                     iterSw.Restart();
 
-                    // Compute stress slices 1 .. sliceCount-1
-                    ctx.CSSetShader(csSgemm);
-                    ctx.CSSetShaderResources(0, [srvA, srvB]);
-                    ctx.CSSetUnorderedAccessView(0, uavC);
-                    ctx.CSSetConstantBuffer(0, cbMatrix);
-
-                    for (uint s = 1; s < sliceCount; s++)
+                    uint faults = 0;
+                    if (includeComputePass)
                     {
-                        uint inject = (request.InjectSimulatedErrorForTest && iterations == 1 && s == 1) ? 1u : 0u;
-                        GpuDirect3D11Engine.UpdateConstantBuffer(ctx, cbMatrix, new MatrixParams
+                        // Compute stress slices 1 .. sliceCount-1
+                        ctx.CSSetShader(csSgemm);
+                        ctx.CSSetShaderResources(0, [srvA, srvB]);
+                        ctx.CSSetUnorderedAccessView(0, uavC);
+                        ctx.CSSetConstantBuffer(0, cbMatrix);
+
+                        for (uint s = 1; s < sliceCount; s++)
                         {
-                            Dim = dim,
-                            SliceOffset = s * sliceElems,
-                            InjectFault = inject,
-                            Iteration = (uint)iterations
-                        });
-                        ctx.Dispatch(groups2D, groups2D, 1);
+                            uint inject = (request.InjectSimulatedErrorForTest && iterations == 1 && s == 1) ? 1u : 0u;
+                            GpuDirect3D11Engine.UpdateConstantBuffer(ctx, cbMatrix, new MatrixParams
+                            {
+                                Dim = dim,
+                                SliceOffset = s * sliceElems,
+                                InjectFault = inject,
+                                Iteration = (uint)iterations
+                            });
+                            ctx.Dispatch(groups2D, groups2D, 1);
+                        }
+
+                        // Clear atomic fault counter and run gpu-burn epsilon comparison kernel
+                        ctx.CSSetUnorderedAccessView(0, null);
+                        ctx.ClearUnorderedAccessView(uavFaults, new Vortice.Mathematics.Int4(0, 0, 0, 0));
+                        ctx.CSSetShader(csCompare);
+                        ctx.CSSetShaderResource(0, srvC);
+                        ctx.CSSetUnorderedAccessView(0, uavFaults);
+                        ctx.CSSetConstantBuffer(0, cbCompare);
+                        GpuDirect3D11Engine.UpdateConstantBuffer(ctx, cbCompare, new CompareParams { SliceElements = sliceElems, SliceCount = sliceCount, Epsilon = 0.001f });
+                        ctx.Dispatch(compareGroups, 1, 1);
+
+                        // Readback fault count
+                        ctx.CopyResource(bufFaultsStage, bufFaults);
                     }
 
-                    // Clear atomic fault counter and run gpu-burn epsilon comparison kernel
-                    ctx.CSSetUnorderedAccessView(0, null);
-                    ctx.ClearUnorderedAccessView(uavFaults, new Vortice.Mathematics.Int4(0, 0, 0, 0));
-                    ctx.CSSetShader(csCompare);
-                    ctx.CSSetShaderResource(0, srvC);
-                    ctx.CSSetUnorderedAccessView(0, uavFaults);
-                    ctx.CSSetConstantBuffer(0, cbCompare);
-                    GpuDirect3D11Engine.UpdateConstantBuffer(ctx, cbCompare, new CompareParams { SliceElements = sliceElems, SliceCount = sliceCount, Epsilon = 0.001f });
-                    ctx.Dispatch(compareGroups, 1, 1);
+                    if (includeRenderPass && rtv is not null && vsQuad is not null && psStress is not null)
+                    {
+                        ctx.OMSetRenderTargets(rtv);
+                        ctx.RSSetViewport(new Vortice.Mathematics.Viewport(0, 0, 1280, 720, 0, 1));
+                        ctx.IASetPrimitiveTopology(Vortice.Direct3D.PrimitiveTopology.TriangleList);
+                        ctx.VSSetShader(vsQuad);
+                        ctx.PSSetShader(psStress);
+                        ctx.Draw(3, 0);
+                        renderFrames++;
+                    }
 
-                    // Readback fault count
-                    ctx.CopyResource(bufFaultsStage, bufFaults);
                     GpuDirect3D11Engine.WaitForGpuIdle(device, ctx);
 
-                    uint faults = 0;
-                    var map = ctx.Map(bufFaultsStage, 0, MapMode.Read);
-                    try { unsafe { faults = *(uint*)map.DataPointer; } }
-                    finally { ctx.Unmap(bufFaultsStage, 0); }
+                    if (includeComputePass)
+                    {
+                        var map = ctx.Map(bufFaultsStage, 0, MapMode.Read);
+                        try { unsafe { faults = *(uint*)map.DataPointer; } }
+                        finally { ctx.Unmap(bufFaultsStage, 0); }
 
-                    ctx.CSSetShaderResource(0, null);
-                    ctx.CSSetUnorderedAccessView(0, null);
+                        ctx.CSSetShaderResource(0, null);
+                        ctx.CSSetUnorderedAccessView(0, null);
+                    }
 
                     iterSw.Stop();
                     iterations++;
@@ -260,6 +323,13 @@ internal static class GpuStressEngine
                 deviceLost = true;
                 errorSamples.Add(ex.Message);
                 WorkerIpc.EmitError(ex.Message, deviceLost: true);
+            }
+            finally
+            {
+                rtv?.Dispose();
+                rtTex?.Dispose();
+                vsQuad?.Dispose();
+                psStress?.Dispose();
             }
 
             swTotal.Stop();

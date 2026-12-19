@@ -51,4 +51,10 @@ public interface ISafetySupervisor
         long requestedVramMb = 0,
         CancellationToken cancellationToken = default);
     void RequestEmergencyStop(string reason = "Stopped by user");
+    void RequestEmergencyStop(string reason, bool immediateKill) => RequestEmergencyStop(reason);
+    IDisposable? TryAcquireExclusiveWorkload(DiagnosticToolKind tool, out string? blockReason)
+    {
+        blockReason = null;
+        return null;
+    }
 }

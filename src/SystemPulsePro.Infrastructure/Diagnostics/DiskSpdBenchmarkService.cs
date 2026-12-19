@@ -4,29 +4,67 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 using SystemPulsePro.Core.Analytics;
+using SystemPulsePro.Core.Diagnostics;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Parsers;
 using SystemPulsePro.Core.Services;
+using SystemPulsePro.Infrastructure.Suite;
 
 namespace SystemPulsePro.Infrastructure.Diagnostics;
 
 public sealed class DiskSpdBenchmarkService : IBenchmarkService
 {
+    public delegate IReadOnlyList<int>? PhysicalDiskNumbersResolver(string path);
+
     private const long MinimumHeadroomBytes = 1_073_741_824L; // 1 GiB mandatory free-space headroom
     private const FileOptions FileFlagNoBuffering = (FileOptions)0x20000000;
     private const uint FSCTL_SET_COMPRESSION = 0x0009C040;
+    private const uint IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS = 0x00560000;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     private const ushort COMPRESSION_FORMAT_NONE = 0x0000;
     private const int AlignmentBytes = 4096;
 
+    private readonly ISmartDiagnosticsService? _smartDiagnostics;
+    private readonly ISafetySupervisor? _safetySupervisor;
+    private readonly Func<CancellationToken, Task<IReadOnlyList<StorageDriveInfo>>>? _driveInventoryProvider;
+    private readonly PhysicalDiskNumbersResolver _physicalDiskResolver;
+    private readonly Func<bool> _isElevatedProvider;
+
+    public DiskSpdBenchmarkService()
+        : this(null, null, null, null, null)
+    {
+    }
+
+    public DiskSpdBenchmarkService(
+        ISmartDiagnosticsService? smartDiagnostics,
+        ISafetySupervisor? safetySupervisor,
+        Func<CancellationToken, Task<IReadOnlyList<StorageDriveInfo>>>? driveInventoryProvider = null,
+        PhysicalDiskNumbersResolver? physicalDiskResolver = null,
+        Func<bool>? isElevatedProvider = null)
+    {
+        _smartDiagnostics = smartDiagnostics;
+        _safetySupervisor = safetySupervisor;
+        _driveInventoryProvider = driveInventoryProvider;
+        _physicalDiskResolver = physicalDiskResolver ?? ResolvePhysicalDiskNumbersForPath;
+        _isElevatedProvider = isElevatedProvider ?? IsCurrentProcessElevated;
+    }
+
     public string? ResolveDiskSpdPath(string? configuredPath)
     {
-        if (!string.IsNullOrWhiteSpace(configuredPath) && File.Exists(configuredPath))
-            return configuredPath;
+        bool elevated = _isElevatedProvider();
+
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return IsSafeTrustedToolExecutable(configuredPath, "diskspd.exe", elevated)
+                ? Path.GetFullPath(configuredPath.Trim())
+                : null;
+        }
 
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var systemRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? Path.DirectorySeparatorChar.ToString();
         var candidates = new List<string>
         {
             Path.Combine(AppContext.BaseDirectory, "tools", "diskspd", "amd64", "diskspd.exe"),
@@ -35,15 +73,80 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
         };
         if (!string.IsNullOrWhiteSpace(programFiles))
             candidates.Add(Path.Combine(programFiles, "DiskSpd", "diskspd.exe"));
-        candidates.Add(Path.Combine(systemRoot, "Tools", "DiskSpd", "amd64", "diskspd.exe"));
 
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        // Never probe world-creatable C:\Tools\DiskSpd or untrusted %PATH% when running elevated (AUD-006)
+        if (!elevated)
         {
-            candidates.Add(Path.Combine(dir, "diskspd.exe"));
+            var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                candidates.Add(Path.Combine(dir, "diskspd.exe"));
+            }
         }
 
-        return candidates.FirstOrDefault(File.Exists);
+        return candidates.FirstOrDefault(c => IsSafeTrustedToolExecutable(c, "diskspd.exe", elevated));
+    }
+
+    internal static bool IsSafeTrustedToolExecutable(string? rawPath, string expectedFileName, bool requireElevatedTrust)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return false;
+
+        string trimmed = rawPath.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal))
+            return false; // Reject UNC and \\?\ / \\.\ paths
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(trimmed);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!string.Equals(Path.GetFileName(fullPath), expectedFileName, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (!File.Exists(fullPath))
+            return false;
+
+        try
+        {
+            var attrs = File.GetAttributes(fullPath);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+                return false;
+
+            // Reject reparse points on any ancestor directory
+            string? dir = Path.GetDirectoryName(fullPath);
+            while (!string.IsNullOrWhiteSpace(dir))
+            {
+                string? parent = Path.GetDirectoryName(dir);
+                if (parent is null) break; // stop at drive root
+                if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    return false;
+                dir = parent;
+            }
+
+            if (requireElevatedTrust)
+            {
+                string appDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+                string progFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                bool inAppDir = fullPath.StartsWith(appDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                bool inProgFiles = !string.IsNullOrWhiteSpace(progFiles) &&
+                    fullPath.StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(progFiles)) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+                if (!inAppDir && !inProgFiles)
+                    return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public async Task<BenchmarkRunResult> RunBenchmarkAsync(
@@ -54,34 +157,91 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
     {
         bool effectiveReadOnly = CrystalDiskMarkMethodology.IsEffectiveReadOnly(request);
 
-        // 1. Strict non-destructive path validation
+        // 1. Strict non-destructive path validation (reject raw devices, UNC, and \\?\ prefixes)
         var targetRoot = string.IsNullOrWhiteSpace(request.CustomDirectory)
             ? request.TargetDriveRoot
             : request.CustomDirectory;
 
         if (string.IsNullOrWhiteSpace(targetRoot) ||
             targetRoot.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) ||
+            targetRoot.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) ||
+            targetRoot.StartsWith(@"\\", StringComparison.Ordinal) ||
             targetRoot.Contains("PhysicalDrive", StringComparison.OrdinalIgnoreCase))
         {
-            return FailedResult(request, "Raw physical device benchmarking is permanently disabled for data safety. Select a mounted filesystem drive or folder.");
+            return FailedResult(request, "Raw physical device, UNC, and extended device paths are permanently disabled for data safety. Select a mounted local filesystem drive or folder.");
         }
 
-        // 2. Unhealthy-drive safety guard: ALWAYS enforced (even in zero-write Read-Only Mode)
-        if (request.TargetPhysicalDrive is not null)
+        // 2. Strict Read-Only consent gate: NEVER silently create or write scratch files in Read-Only Mode
+        var roCheck = CrystalDiskMarkMethodology.ValidateReadOnlySafety(request);
+        if (!roCheck.IsAllowed)
         {
-            var safety = DriveBenchmarkSafetyPolicy.EvaluateDrive(request.TargetPhysicalDrive, targetRoot);
+            return FailedResult(request, roCheck.BlockReason ?? "Read-Only Mode requires an existing file or explicit scratch-file creation consent.");
+        }
+
+        // Reject unsafe prefixes on ExistingReadOnlyFilePath too (AUD-001)
+        if (roCheck.UsesExistingFile)
+        {
+            string rawRoPath = request.ExistingReadOnlyFilePath!.Trim();
+            if (rawRoPath.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase) ||
+                rawRoPath.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) ||
+                rawRoPath.StartsWith(@"\\", StringComparison.Ordinal) ||
+                rawRoPath.Contains("PhysicalDrive", StringComparison.OrdinalIgnoreCase))
+            {
+                return FailedResult(request, "Raw device, UNC, and extended device paths are blocked for Read-Only benchmark files.");
+            }
+        }
+
+        // 3. Centralized Physical-Disk Safety Guard (AUD-001):
+        // Resolve the ACTUAL I/O target path (ExistingReadOnlyFilePath if used, else CustomDirectory/TargetDriveRoot)
+        // to its underlying PhysicalDriveN extent(s) via GetFinalPathNameByHandleW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS.
+        string effectiveIoTargetPath = roCheck.UsesExistingFile
+            ? Path.GetFullPath(request.ExistingReadOnlyFilePath!.Trim())
+            : Path.GetFullPath(targetRoot.Trim());
+
+        if (_driveInventoryProvider is not null || _smartDiagnostics is not null)
+        {
+            IReadOnlyList<StorageDriveInfo> liveDrives;
+            try
+            {
+                liveDrives = _driveInventoryProvider is not null
+                    ? await _driveInventoryProvider(cancellationToken).ConfigureAwait(false)
+                    : await _smartDiagnostics!.ProbeDrivesAsync(null, avoidWakingIdleHdds: true, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                liveDrives = [];
+            }
+
+            var physicalDiskNums = _physicalDiskResolver(effectiveIoTargetPath);
+            var physicalSafety = DriveBenchmarkSafetyPolicy.EvaluateByPhysicalDiskNumbers(
+                effectiveIoTargetPath, physicalDiskNums, liveDrives);
+            if (!physicalSafety.IsSafeToBenchmark && (physicalSafety.IsHardBlockedCritical || !request.AllowUnhealthyDriveOverride))
+            {
+                return FailedResult(request, physicalSafety.SummaryMessage);
+            }
+        }
+        else if (request.TargetPhysicalDrive is not null)
+        {
+            var safety = DriveBenchmarkSafetyPolicy.EvaluateDrive(request.TargetPhysicalDrive, effectiveIoTargetPath);
             if (!safety.IsSafeToBenchmark && (safety.IsHardBlockedCritical || !request.AllowUnhealthyDriveOverride))
             {
                 return FailedResult(request, safety.SummaryMessage);
             }
         }
 
-        // 3. Strict Read-Only consent gate: NEVER silently create or write scratch files in Read-Only Mode
-        var roCheck = CrystalDiskMarkMethodology.ValidateReadOnlySafety(request);
-        if (!roCheck.IsAllowed)
+        // 4. Centralized Safety Supervisor mutual exclusion (AUD-010)
+        IDisposable? exclusiveLease = null;
+        if (_safetySupervisor is not null)
         {
-            return FailedResult(request, roCheck.BlockReason ?? "Read-Only Mode requires an existing file or explicit scratch-file creation consent.");
+            exclusiveLease = _safetySupervisor.TryAcquireExclusiveWorkload(DiagnosticToolKind.DiskBenchmark, out var blockReason);
+            if (exclusiveLease is null)
+            {
+                return FailedResult(request, blockReason ?? "Another intensive benchmark or stress test is already running. Stop it before starting Disk Benchmark.");
+            }
         }
+
+        try
+        {
 
         int sizeMb = Math.Clamp(request.TestFileSizeMb, 32, 4096);
         int durationSec = Math.Clamp(request.DurationSecondsPerPhase, 2, 30);
@@ -263,6 +423,11 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
                 progress?.Report(new("Complete", 100, "Zero-write Read-Only benchmark finished (existing file untouched)."));
             }
         }
+        }
+        finally
+        {
+            exclusiveLease?.Dispose();
+        }
     }
 
     private static async Task<BenchmarkPhaseResult?> RunDiskSpdPhaseAsync(
@@ -275,6 +440,7 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
     {
         string args = CrystalDiskMarkMethodology.BuildDiskSpdArguments(spec, filePath, pattern, warmupSeconds: 0);
 
+        using var job = new Win32JobObject();
         using var proc = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -291,19 +457,27 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
         if (!proc.Start())
             return null;
 
+        job.TryAssignProcess(proc);
+
         try
         {
             var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
             var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-            var xml = await stdoutTask;
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            var xml = await stdoutTask.ConfigureAwait(false);
+            _ = await stderrTask.ConfigureAwait(false);
             return DiskSpdXmlParser.ParsePhaseResult(
                 xml, spec.Name, spec.AccessPattern, spec.BlockSizeKb, spec.QueueDepth, spec.Threads, spec.IsWrite, useDecimalMegabytes);
         }
         catch
         {
+            job.TerminateAll(1);
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
             throw;
+        }
+        finally
+        {
+            job.TerminateAll(0);
         }
     }
 
@@ -324,7 +498,7 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
         long alignedSizeBytes = Math.Max(blockSize, (fileSizeBytes / blockSize) * blockSize);
         long maxBlocks = Math.Max(1, alignedSizeBytes / blockSize);
         int threadCount = Math.Clamp(spec.Threads, 1, 16);
-        int queueDepth = Math.Clamp(spec.QueueDepth, 1, 32);
+        int queueDepth = Math.Clamp(spec.QueueDepth, 1, 64);
 
         long totalOps = 0;
         long totalBytes = 0;
@@ -363,8 +537,7 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
             int tIdx = t;
             workerTasks[t] = Task.Run(async () =>
             {
-                var rng = new Random(unchecked(Environment.TickCount * 31 + tIdx * 997));
-                var localLatencies = new List<double>(512);
+                var localLatencies = new List<double>(1500);
                 long localOps = 0;
                 long localBytes = 0;
                 long localSeqBlock = (tIdx * Math.Max(1, maxBlocks / threadCount)) % maxBlocks;
@@ -386,7 +559,7 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
                 long NextOffset()
                 {
                     if (spec.IsRandom)
-                        return rng.NextInt64(0, maxBlocks) * blockSize;
+                        return Random.Shared.NextInt64(0, maxBlocks) * blockSize;
 
                     if (threadCount > 1)
                     {
@@ -394,9 +567,8 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
                         return (b % maxBlocks) * blockSize;
                     }
 
-                    long cur = localSeqBlock;
-                    localSeqBlock = (localSeqBlock + 1) % maxBlocks;
-                    return cur * blockSize;
+                    long cur = Interlocked.Increment(ref localSeqBlock) - 1;
+                    return (cur % maxBlocks) * blockSize;
                 }
 
                 async Task RunSlotAsync(int slotIdx)
@@ -425,12 +597,19 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
                         long opsNow = Interlocked.Increment(ref localOps);
                         Interlocked.Add(ref localBytes, transferred);
 
-                        if (opsNow <= 400 || (opsNow & 15) == 0)
+                        double latMs = opSw.Elapsed.TotalMilliseconds;
+                        lock (localLatencies)
                         {
-                            lock (localLatencies)
+                            if (localLatencies.Count < 1500)
                             {
-                                if (localLatencies.Count < 1500)
-                                    localLatencies.Add(opSw.Elapsed.TotalMilliseconds);
+                                localLatencies.Add(latMs);
+                            }
+                            else
+                            {
+                                // Reservoir sampling across entire benchmark duration (AUD-018)
+                                long replaceIdx = Random.Shared.NextInt64(0, opsNow);
+                                if (replaceIdx < 1500)
+                                    localLatencies[(int)replaceIdx] = latMs;
                             }
                         }
                     }
@@ -557,6 +736,123 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
         }
     }
 
+    /// <summary>
+    /// Dynamically resolves any local file or directory path (including subst aliases, NTFS junctions,
+    /// symlinks, and volume mount points) to its underlying Windows PhysicalDriveN index(es) via
+    /// GetFinalPathNameByHandleW + IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS (AUD-001).
+    /// </summary>
+    public static IReadOnlyList<int>? ResolvePhysicalDiskNumbersForPath(string path)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(path))
+            return null;
+
+        try
+        {
+            string probePath = Path.GetFullPath(path.Trim());
+            while (!File.Exists(probePath) && !Directory.Exists(probePath))
+            {
+                string? parent = Path.GetDirectoryName(probePath);
+                if (string.IsNullOrWhiteSpace(parent) || parent == probePath)
+                    break;
+                probePath = parent;
+            }
+
+            string? volumeDevicePath = null;
+            using (var targetHandle = CreateFileW(
+                probePath,
+                0,
+                FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero,
+                FileMode.Open,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                IntPtr.Zero))
+            {
+                if (!targetHandle.IsInvalid)
+                {
+                    var sb = new StringBuilder(1024);
+                    // VOLUME_NAME_GUID = 0x1 returns \\?\Volume{guid}\...
+                    uint len = GetFinalPathNameByHandleW(targetHandle, sb, (uint)sb.Capacity, 0x1);
+                    if (len > 0 && len < sb.Capacity)
+                    {
+                        string guidPath = sb.ToString();
+                        int braceEnd = guidPath.IndexOf('}');
+                        if (guidPath.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase) && braceEnd > 0)
+                        {
+                            volumeDevicePath = guidPath[..(braceEnd + 1)];
+                        }
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(volumeDevicePath))
+            {
+                string? root = Path.GetPathRoot(probePath);
+                if (!string.IsNullOrWhiteSpace(root) && root.Length >= 2 && root[1] == ':')
+                    volumeDevicePath = $@"\\.\{char.ToUpperInvariant(root[0])}:";
+            }
+
+            if (string.IsNullOrWhiteSpace(volumeDevicePath))
+                return null;
+
+            using var volHandle = CreateFileW(
+                volumeDevicePath,
+                0,
+                FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero,
+                FileMode.Open,
+                0,
+                IntPtr.Zero);
+            if (volHandle.IsInvalid)
+                return null;
+
+            byte[] buffer = new byte[4096];
+            if (!DeviceIoControlBytes(volHandle, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, IntPtr.Zero, 0, buffer, (uint)buffer.Length, out uint bytesReturned, IntPtr.Zero) ||
+                bytesReturned < 8)
+            {
+                return null;
+            }
+
+            int count = BitConverter.ToInt32(buffer, 0);
+            if (count <= 0)
+                return null;
+
+            // VOLUME_DISK_EXTENTS: uint NumberOfDiskExtents (offset 0), 4 bytes padding on 64-bit, then DISK_EXTENT[]:
+            // DISK_EXTENT (24 bytes): uint DiskNumber (0), 4-byte pad, long StartingOffset (8), long ExtentLength (16)
+            var result = new List<int>(count);
+            for (int i = 0; i < count; i++)
+            {
+                int offset = 8 + (i * 24);
+                if (offset + 4 <= bytesReturned)
+                {
+                    int diskNumber = BitConverter.ToInt32(buffer, offset);
+                    if (diskNumber >= 0 && !result.Contains(diskNumber))
+                        result.Add(diskNumber);
+                }
+            }
+
+            return result.Count > 0 ? result : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool IsCurrentProcessElevated()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeviceIoControl(
@@ -568,4 +864,33 @@ public sealed class DiskSpdBenchmarkService : IBenchmarkService
         uint nOutBufferSize,
         out uint lpBytesReturned,
         IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControlBytes(
+        SafeFileHandle hDevice,
+        uint dwIoControlCode,
+        IntPtr lpInBuffer,
+        uint nInBufferSize,
+        [Out] byte[] lpOutBuffer,
+        uint nOutBufferSize,
+        out uint lpBytesReturned,
+        IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        FileShare dwShareMode,
+        IntPtr lpSecurityAttributes,
+        FileMode dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(
+        SafeFileHandle hFile,
+        StringBuilder lpszFilePath,
+        uint cchFilePath,
+        uint dwFlags);
 }

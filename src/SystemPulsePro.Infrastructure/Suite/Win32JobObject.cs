@@ -12,6 +12,9 @@ public sealed class Win32JobObject : IDisposable
 {
     private nint _handle;
     private bool _disposed;
+    private bool _configured;
+
+    public bool IsConfigured => _configured && !_disposed && _handle != 0;
 
     public Win32JobObject()
     {
@@ -31,7 +34,12 @@ public sealed class Win32JobObject : IDisposable
         try
         {
             Marshal.StructureToPtr(info, ptr, false);
-            SetInformationJobObject(_handle, JobObjectExtendedLimitInformation, ptr, (uint)size);
+            _configured = SetInformationJobObject(_handle, JobObjectExtendedLimitInformation, ptr, (uint)size);
+            if (!_configured)
+            {
+                try { CloseHandle(_handle); } catch { }
+                _handle = 0;
+            }
         }
         finally
         {
@@ -41,7 +49,7 @@ public sealed class Win32JobObject : IDisposable
 
     public bool TryAssignProcess(Process process)
     {
-        if (_disposed || _handle == 0) return false;
+        if (!_configured || _disposed || _handle == 0) return false;
         try
         {
             return AssignProcessToJobObject(_handle, process.Handle);

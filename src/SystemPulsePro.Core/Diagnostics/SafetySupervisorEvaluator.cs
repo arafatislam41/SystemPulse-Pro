@@ -14,7 +14,8 @@ public static class SafetySupervisorEvaluator
         DiagnosticToolKind.CpuStressTest or
         DiagnosticToolKind.GpuStressTest or
         DiagnosticToolKind.RamTester or
-        DiagnosticToolKind.VramTester;
+        DiagnosticToolKind.VramTester or
+        DiagnosticToolKind.DiskBenchmark;
 
     public static bool IsStressTool(DiagnosticToolKind tool) => tool is
         DiagnosticToolKind.CpuStressTest or
@@ -62,6 +63,21 @@ public static class SafetySupervisorEvaluator
         int effectiveMaxIntensity = Math.Clamp(context.RequestedIntensityPercent <= 0 ? 85 : context.RequestedIntensityPercent, 10, 100);
         long safeRamLimit = ComputeSafeRamAllocationLimitMb(context.TotalSystemRamMb, context.AvailableSystemRamMb, policy);
         long safeVramLimit = ComputeSafeVramAllocationLimitMb(context.DedicatedGpuVramMb, policy);
+
+        if (context.IsTelemetryStaleOrPaused && IsStressTool(context.Tool))
+        {
+            return new SafetyPreCheckResult
+            {
+                IsAllowed = false,
+                HardBlockReason = $"Hardware thermal telemetry is paused or stale. Resume live monitoring before starting {context.Tool} so thermal safety cutoffs remain active.",
+                CpuThermalSensorAvailable = false,
+                GpuThermalSensorAvailable = false,
+                EffectiveMaxDurationSeconds = effectiveMaxDuration,
+                EffectiveMaxIntensityPercent = effectiveMaxIntensity,
+                SafeRamAllocationLimitMb = safeRamLimit,
+                SafeVramAllocationLimitMb = safeVramLimit
+            };
+        }
 
         // Pre-test thermal check: never start an intensive workload if hardware is ALREADY near/above thermal ceiling
         if (context.Tool is DiagnosticToolKind.CpuStressTest or DiagnosticToolKind.CpuBenchmark)
@@ -136,12 +152,13 @@ public static class SafetySupervisorEvaluator
             warnings.Add($"CPU temperature sensor unavailable: conservative safety cap enforced ({effectiveMaxDuration} s max, {effectiveMaxIntensity}% max intensity).");
         }
 
-        // Sensor-unavailable guard for GPU Stress Test
-        if (context.Tool == DiagnosticToolKind.GpuStressTest && !context.CurrentGpuTempC.HasValue)
+        // Sensor-unavailable guard for GPU Stress Test and VRAM Tester (AUD-002)
+        if ((context.Tool == DiagnosticToolKind.GpuStressTest || context.Tool == DiagnosticToolKind.VramTester) &&
+            !context.CurrentGpuTempC.HasValue)
         {
             effectiveMaxDuration = Math.Min(effectiveMaxDuration, policy.ConservativeFallbackMaxSeconds);
             effectiveMaxIntensity = Math.Min(effectiveMaxIntensity, policy.ConservativeFallbackMaxIntensityPercent);
-            warnings.Add($"GPU temperature sensor unavailable: conservative cap applied ({effectiveMaxDuration} s max, {effectiveMaxIntensity}% max intensity).");
+            warnings.Add($"GPU temperature sensor unavailable for selected adapter: conservative cap applied ({effectiveMaxDuration} s max, {effectiveMaxIntensity}% max intensity).");
         }
 
         // RAM allocation headroom enforcement (prevents OS paging to deteriorating disks)
@@ -218,6 +235,16 @@ public static class SafetySupervisorEvaluator
                 ShouldAbort = true,
                 IsWheaErrorDetected = true,
                 AbortReason = $"Emergency Stop: {live.WheaErrorsDelta} new Windows WHEA hardware error event(s) detected during testing."
+            };
+        }
+
+        if (live.IsTelemetryStaleOrPaused && live.TelemetryStaleSeconds >= 8.0 && IsStressTool(live.Tool))
+        {
+            return new SafetyEvaluationDecision
+            {
+                ShouldAbort = true,
+                IsWatchdogExpired = true,
+                AbortReason = $"Emergency Stop: Hardware thermal telemetry became paused or stale for {live.TelemetryStaleSeconds:F1} s during {live.Tool}. Stopping to prevent unmonitored thermal load."
             };
         }
 

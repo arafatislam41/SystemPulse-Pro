@@ -13,6 +13,7 @@ public enum DiagnosticToolKind
     GpuStressTest,
     RamTester,
     VramTester,
+    DiskBenchmark,
     ThermalThrottlingDetector,
     BottleneckAnalyzer,
     HardwareTopologyExplorer
@@ -146,6 +147,7 @@ public sealed record SafetyPreCheckContext
     public double? CurrentCpuTempC { get; init; }
     public double? CurrentGpuTempC { get; init; }
     public double? CurrentVramTempC { get; init; }
+    public bool IsTelemetryStaleOrPaused { get; init; }
     public bool IsAnotherIntensiveTestRunning { get; init; }
     public DiagnosticToolKind? ActiveOtherTool { get; init; }
 }
@@ -176,6 +178,8 @@ public sealed record SafetyLiveTelemetry
     public int WheaErrorsDelta { get; init; }
     public bool GpuDeviceLost { get; init; }
     public double SecondsSinceLastWorkerHeartbeat { get; init; }
+    public bool IsTelemetryStaleOrPaused { get; init; }
+    public double TelemetryStaleSeconds { get; init; }
 }
 
 public sealed record SafetyEvaluationDecision

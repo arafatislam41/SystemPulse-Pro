@@ -158,8 +158,23 @@ public sealed class TelemetryCoordinator : IDisposable
     private double _pendingPeakWatts;
     private bool _powerEventsAttached;
     private bool _disposed;
+    private long _pollCount;
+    private long _cumulativePollMs;
+    private long _lastPollDurationMs;
+    private long _maxPollDurationMs;
 
     public LiveTelemetryRingBuffer LiveBuffer { get; } = new(90);
+    public long TotalPollCount => Interlocked.Read(ref _pollCount);
+    public long LastPollDurationMs => Interlocked.Read(ref _lastPollDurationMs);
+    public long MaxPollDurationMs => Interlocked.Read(ref _maxPollDurationMs);
+    public double AveragePollDurationMs
+    {
+        get
+        {
+            long count = Interlocked.Read(ref _pollCount);
+            return count > 0 ? Interlocked.Read(ref _cumulativePollMs) / (double)count : 0;
+        }
+    }
     public HardwareSnapshot LatestSnapshot { get; private set; } = new();
     public HardwareInventory LatestInventory { get; private set; } = new();
     public ThrottlingStatusSnapshot LatestThrottling => _throttlingDetector.LatestStatus;
@@ -257,7 +272,7 @@ public sealed class TelemetryCoordinator : IDisposable
         if (isSuspended)
         {
             // Abort any active benchmark or stress test safely before Windows suspends
-            try { _safetySupervisor?.RequestEmergencyStop("System entering sleep/suspend mode."); } catch { }
+            try { _safetySupervisor?.RequestEmergencyStop("System entering sleep/suspend mode.", immediateKill: true); } catch { }
             _monitor.HandlePowerModeChanged(isSuspended: true);
         }
         else
@@ -325,8 +340,20 @@ public sealed class TelemetryCoordinator : IDisposable
 
         try
         {
+            var pollSw = System.Diagnostics.Stopwatch.StartNew();
             var settings = _settingsService.Current;
             var snapshot = await _monitor.CaptureSnapshotAsync(settings, ct);
+            pollSw.Stop();
+            long elapsedPollMs = pollSw.ElapsedMilliseconds;
+            Interlocked.Exchange(ref _lastPollDurationMs, elapsedPollMs);
+            Interlocked.Add(ref _cumulativePollMs, elapsedPollMs);
+            Interlocked.Increment(ref _pollCount);
+            long prevMax;
+            while (elapsedPollMs > (prevMax = Interlocked.Read(ref _maxPollDurationMs)))
+            {
+                if (Interlocked.CompareExchange(ref _maxPollDurationMs, elapsedPollMs, prevMax) == prevMax)
+                    break;
+            }
             LatestSnapshot = snapshot;
             LiveBuffer.Push(snapshot);
 
