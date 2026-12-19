@@ -1435,10 +1435,13 @@ public sealed class LibreHardwareMonitorService : IHardwareMonitorService
                     break;
 
                 case SensorType.SmallData when v >= 0:
-                    if (s.Name.Contains("Memory Used", StringComparison.OrdinalIgnoreCase) || s.Name.Contains("D3D Dedicated Memory Used", StringComparison.OrdinalIgnoreCase))
-                        vramUsed ??= Math.Round(v, 0);
-                    else if (s.Name.Contains("Memory Total", StringComparison.OrdinalIgnoreCase))
-                        vramTotal ??= Math.Round(v, 0);
+                    if (!s.Name.Contains("Shared", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (s.Name.Contains("Memory Used", StringComparison.OrdinalIgnoreCase) || s.Name.Contains("D3D Dedicated Memory Used", StringComparison.OrdinalIgnoreCase))
+                            vramUsed ??= Math.Round(v, 0);
+                        else if (s.Name.Contains("Memory Total", StringComparison.OrdinalIgnoreCase))
+                            vramTotal ??= Math.Round(v, 0);
+                    }
                     break;
 
                 case SensorType.Voltage when v > 0.05:

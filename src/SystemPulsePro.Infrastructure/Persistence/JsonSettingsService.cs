@@ -38,7 +38,7 @@ public sealed class JsonSettingsService : ISettingsService
         {
             if (File.Exists(SettingsFilePath))
             {
-                var json = await File.ReadAllTextAsync(SettingsFilePath, cancellationToken);
+                var json = await File.ReadAllTextAsync(SettingsFilePath, cancellationToken).ConfigureAwait(false);
                 var parsed = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
                 if (parsed is not null)
                 {
@@ -59,7 +59,7 @@ public sealed class JsonSettingsService : ISettingsService
         }
 
         Current = new AppSettings();
-        await SaveAsync(Current, cancellationToken);
+        await SaveAsync(Current, cancellationToken).ConfigureAwait(false);
         return Current;
     }
 

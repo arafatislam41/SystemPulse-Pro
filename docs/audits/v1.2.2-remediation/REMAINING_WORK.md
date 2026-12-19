@@ -1,21 +1,17 @@
-# REMAINING_WORK — After Phase 3 (Ready for Phase 4)
+# REMAINING_WORK — After Phase 6
 
-## 1. Outstanding Critical Findings
-- **0 OPEN Critical findings** (`AUD-001`, `AUD-002` verified via simulated hardware tests; safe physical validation on healthy hardware only in Phase 4).
+## 1. Release Conditions (For Unconditional GA)
+1. **Authenticode Code Signing (`AUD-035` — BLOCKED Externally):** Provision a trusted Authenticode certificate (e.g., Microsoft Artifact Signing or OV/EV cert) and configure GitHub Actions secrets for `.github/workflows/release-sign.yml`. Until then, binaries remain honestly disclosed as `Pending Developer Certificate`.
+2. **Remaining Secondary Bengali XAML Strings (`AUD-020` — `FIXED_UNVERIFIED`):** Migrate the remaining `491` static English XAML attributes across secondary technical sub-views (`32.2%` XAML coverage; `100%` catalog EN/BN parity) into `LocalizationCatalog.cs`.
 
-## 2. Outstanding High Findings (`OPEN`)
-- **`AUD-020`** — WCAG AA contrast failures (`2.14:1` / `2.56:1`) & 506 unlocalized XAML strings (Phase 4 UI/Localization).
+## 2. Outstanding Critical & High Findings
+- **0 OPEN Critical findings**
+- **0 OPEN High findings**
 
-## 3. Findings Marked `FIXED_UNVERIFIED` (Require Hardware, Elevation, or Interactive Runtime)
-- **`AUD-003`** — Live elevated `%ProgramData%` ACL pre-creation test (requires Administrator + PawnIO flow; no driver install performed).
-- **`AUD-004` & `AUD-022`** — Live interactive custom-folder install/upgrade/uninstall verification.
-- **`AUD-012`** — Live SMT/hybrid physical CPU per-core load verification.
-- **`AUD-018`** — Live CPU stress duty-cycle load % verification (requires physical stress run).
-- **`AUD-019`** — Live D3D11 `Combined` GPU stress run (requires physical GPU stress run).
-- **`AUD-025`** — Multi-monitor & 100–200% DPI window placement interactive check.
+## 3. Findings Marked `FIXED_UNVERIFIED` (5 — Require Live Hardware/Elevation/Visual Pass)
+- `AUD-003` (live elevated `%ProgramData%` ACL pre-creation + PawnIO flow), `AUD-012` (live SMT/hybrid per-core verification), `AUD-018` (live CPU stress duty-cycle %), `AUD-019` (live D3D11 Combined GPU stress), `AUD-020` (`491` secondary static English XAML attributes).
 
-## 4. Pending Validation & Release Items
-- **Uninterrupted 30-minute passive monitoring soak** on the `v1.2.2` build (`SystemPulsePro.exe --passive-soak-minutes 30`, healthy `C:` NVMe only; prior baseline reached 26/30 min).
-- **Consolidating uncommitted `dev/v1.2.2` feature files** so `HEAD` builds standalone in a clean worktree (currently `a97e3fb` + Phase 3 commits depend on uncommitted `UpdateModels.cs`, `WindowPlacementService.cs`, `SystemPulsePro.Updater`, etc.).
-- **Medium/Low findings** (`AUD-021`, `AUD-026`–`AUD-040`), SBOM v1.2.2 regeneration, and third-party license texts.
-- **External Certificate:** Authenticode code signing remains **`Pending Developer Certificate`**.
+## 4. Remaining `IN_PROGRESS` (8) & `OPEN` (6) Follow-Up Items
+- **`IN_PROGRESS` (8):** `AUD-021` (elevated Setup de-elevation), `AUD-027` (power tier duration/daily mean math), `AUD-028` (>64T multi-group & simultaneous throttling coalescing), `AUD-030` (per-run `SafetyPolicyConfig` & elevated PawnIO cancel CTS), `AUD-031` (remaining minor suite export details), `AUD-032` (Topology WMI COM disposal & live theme brush converter), `AUD-036` (`ArgumentList` CLI refactor & Release test-flag gating), `AUD-037` (Topology `Marshal.Read*` record-size bounds).
+- **`OPEN` (6 Medium/Low):** `AUD-026`, `AUD-029`, `AUD-034`, `AUD-038`, `AUD-039`, `AUD-040`.
+- **`BLOCKED` (1):** `AUD-035` (`Pending Developer Certificate`).

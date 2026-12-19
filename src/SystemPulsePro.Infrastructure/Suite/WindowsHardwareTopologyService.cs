@@ -549,15 +549,7 @@ public sealed class WindowsHardwareTopologyService : IHardwareTopologyService
                 string vendor = obj["Manufacturer"]?.ToString()?.Trim() ?? "Unknown";
                 string part = obj["PartNumber"]?.ToString()?.Trim() ?? "N/A";
                 int memTypeCode = obj["SMBIOSMemoryType"] is not null ? Convert.ToInt32(obj["SMBIOSMemoryType"]) : 0;
-                string memType = memTypeCode switch
-                {
-                    24 => "DDR3",
-                    26 => "DDR4",
-                    34 => "DDR5",
-                    29 => "LPDDR4",
-                    35 => "LPDDR5",
-                    _ => memTypeCode > 0 ? $"SMBIOS Type {memTypeCode}" : "DDR"
-                };
+                string memType = MapSmbiosMemoryType(memTypeCode);
                 int dataWidth = obj["DataWidth"] is not null ? Convert.ToInt32(obj["DataWidth"]) : 0;
                 int totalWidth = obj["TotalWidth"] is not null ? Convert.ToInt32(obj["TotalWidth"]) : 0;
                 bool dimmEcc = totalWidth > dataWidth && dataWidth > 0;
@@ -609,6 +601,17 @@ public sealed class WindowsHardwareTopologyService : IHardwareTopologyService
 
         return (node, summary);
     }
+
+    public static string MapSmbiosMemoryType(int memTypeCode) => memTypeCode switch
+    {
+        24 => "DDR3",
+        26 => "DDR4",
+        29 => "LPDDR3",
+        30 => "LPDDR4",
+        34 => "DDR5",
+        35 => "LPDDR5",
+        _ => memTypeCode > 0 ? $"SMBIOS Type {memTypeCode}" : "DDR"
+    };
 
     private sealed class PciRawDevice
     {

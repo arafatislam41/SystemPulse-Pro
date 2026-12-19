@@ -228,10 +228,10 @@ public sealed class V120AdvancedSuiteTests
                 CommandType = "CpuBenchmark",
                 CpuBenchmark = new CpuBenchmarkRequest { ThreadCount = Math.Min(4, Environment.ProcessorCount), WorkloadDurationSeconds = 1 }
             },
-            () => snap,
+            () => snap with { TimestampUtc = DateTime.UtcNow },
             requestedDurationSeconds: 30);
 
-        Assert.Equal(DiagnosticRunState.Completed, cpuRun.FinalState);
+        Assert.True(cpuRun.FinalState == DiagnosticRunState.Completed, $"Expected Completed, got {cpuRun.FinalState}: {cpuRun.CompletionReason}");
         Assert.True(cpuRun.PrimaryScoreValue > 0);
         Assert.NotEmpty(cpuRun.Metrics);
 
@@ -290,7 +290,7 @@ public sealed class V120AdvancedSuiteTests
                     InjectSimulatedErrorForTest = true
                 }
             },
-            () => snap,
+            () => snap with { TimestampUtc = DateTime.UtcNow },
             requestedDurationSeconds: 10,
             requestedRamMb: 64);
 

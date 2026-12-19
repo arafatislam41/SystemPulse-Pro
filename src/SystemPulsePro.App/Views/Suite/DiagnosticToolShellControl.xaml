@@ -18,8 +18,12 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Content="{DynamicResource Loc.Suite.Btn.Start}" Style="{StaticResource PrimaryButton}"
+                                AutomationProperties.Name="{DynamicResource Loc.Suite.Btn.Start}"
+                                ToolTip="{DynamicResource Loc.Suite.Btn.StartTooltip}"
                                 Command="{Binding StartTestCommand}" IsEnabled="{Binding CanStart}" Margin="0,0,8,0"/>
                         <Button Content="{DynamicResource Loc.Suite.Btn.Stop}" Style="{StaticResource DangerButton}"
+                                AutomationProperties.Name="{DynamicResource Loc.Suite.Btn.Stop}"
+                                ToolTip="{DynamicResource Loc.Suite.Btn.StopTooltip}"
                                 Command="{Binding StopTestCommand}" IsEnabled="{Binding IsRunning}"/>
                     </StackPanel>
                 </Grid>
@@ -74,7 +78,7 @@
                             <TextBlock Style="{StaticResource MonoDataText}" FontSize="14.5" FontWeight="SemiBold" Margin="0,4,0,2">
                                 <Run Text="CPU "/><Run Text="{Binding LiveCpuTempDisplay, Mode=OneWay}"/><Run Text=" · GPU "/><Run Text="{Binding LiveGpuTempDisplay, Mode=OneWay}"/>
                             </TextBlock>
-                            <TextBlock Text="Supervised by Safety Supervisor" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{DynamicResource Loc.Suite.SafetySupervised}" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource SubTileCard}" Margin="4">
@@ -82,7 +86,7 @@
                             <TextBlock Text="{DynamicResource Loc.Suite.Kpi.LiveLoad}" Style="{StaticResource KpiLabelText}"/>
                             <TextBlock Text="{Binding LiveLoadDisplay}" Style="{StaticResource MonoDataText}" FontSize="14.5" FontWeight="SemiBold" Margin="0,4,0,2" TextTrimming="CharacterEllipsis"/>
                             <TextBlock Style="{StaticResource MutedCaptionText}" FontSize="10">
-                                <Run Text="Power: "/><Run Text="{Binding LivePowerDisplay, Mode=OneWay}"/>
+                                <Run Text="{DynamicResource Loc.Suite.PowerPrefix}"/><Run Text="{Binding LivePowerDisplay, Mode=OneWay}"/>
                             </TextBlock>
                         </StackPanel>
                     </Border>
@@ -122,7 +126,7 @@
                                 BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10"
                                 Visibility="{Binding ErrorSamples.Count, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
-                                <TextBlock Text="Detected Calculation / Integrity Errors" FontWeight="SemiBold" FontSize="12"
+                                <TextBlock Text="{DynamicResource Loc.Suite.DetectedErrorsHeader}" FontWeight="SemiBold" FontSize="12"
                                            Foreground="{DynamicResource StatusCriticalBrush}" Margin="0,0,0,4"/>
                                 <ItemsControl ItemsSource="{Binding ErrorSamples}">
                                     <ItemsControl.ItemTemplate>

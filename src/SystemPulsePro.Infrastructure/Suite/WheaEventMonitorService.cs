@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using SystemPulsePro.Core.Services;
 
@@ -12,10 +13,13 @@ public sealed class WheaEventMonitorService : IWheaMonitorService
 {
     private const uint EvtQueryChannelPath = 0x1;
 
+    public static string FormatWheaUtcIso(DateTime sinceUtc) =>
+        sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+
     public int CountRecentWheaEvents(DateTime sinceUtc)
     {
         int total = 0;
-        var utcIso = sinceUtc.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        var utcIso = FormatWheaUtcIso(sinceUtc);
 
         total += QueryLogCount(
             "System",

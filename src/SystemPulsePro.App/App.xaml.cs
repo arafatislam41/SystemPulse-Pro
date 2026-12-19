@@ -126,7 +126,8 @@ public partial class App : Application
                 {
                     try
                     {
-                        sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.");
+                        await sp.GetRequiredService<WindowPlacementService>().FlushPlacementAsync();
+                        sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.", immediateKill: true);
                         sp.GetRequiredService<TelemetryCoordinator>().Dispose();
                     }
                     catch { }
@@ -215,6 +216,15 @@ public partial class App : Application
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     mainWindow.ShowActivated = false;
                     mainWindow.Title = $"SystemPulse Pro v{AppIdentity.Version} — {passiveSoakMinutes}-Min Passive Stability Soak (Automated)";
+                    mainWindow.Closing += (_, _) =>
+                    {
+                        try
+                        {
+                            if (!string.IsNullOrWhiteSpace(passiveSoakOut))
+                                File.AppendAllText(passiveSoakOut, $"# WINDOW_CLOSING_EVENT Utc={DateTime.UtcNow:O} State={mainWindow.WindowState}{Environment.NewLine}");
+                        }
+                        catch { }
+                    };
                 }
                 splash?.UpdateStatus("Initializing hardware telemetry & SMART diagnostics...");
                 mainWindow.Show();
@@ -240,6 +250,7 @@ public partial class App : Application
                     {
                         await RunUiSelfCheckAsync(mainWindow, mainVm, _serviceProvider, initMs, screenshotDir, simulatePawnIoMissing, soakPolls, errors);
                     }
+                    await placementService.FlushPlacementAsync();
                     Shutdown(errors.Count == 0 ? 0 : 1);
                 }
             }
@@ -901,7 +912,14 @@ public partial class App : Application
         try
         {
             var path = Path.Combine(ResolveLogDirectory(), "error.log");
-            File.AppendAllText(path, $"[{DateTime.UtcNow:O}]{Environment.NewLine}{content}{Environment.NewLine}{Environment.NewLine}");
+            const long maxErrorLogBytes = 256 * 1024;
+            if (File.Exists(path) && new FileInfo(path).Length > maxErrorLogBytes)
+            {
+                var rotated = path + ".1";
+                try { File.Move(path, rotated, overwrite: true); } catch { }
+            }
+            string safeContent = SystemPulsePro.Core.Export.ReportPrivacyRedactor.RedactFreeText(content ?? string.Empty, Environment.MachineName, true);
+            File.AppendAllText(path, $"[{DateTime.UtcNow:O}]{Environment.NewLine}{safeContent}{Environment.NewLine}{Environment.NewLine}");
         }
         catch { }
     }

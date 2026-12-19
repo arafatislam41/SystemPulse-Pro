@@ -222,13 +222,19 @@ public static class DataGridEnhancements
             CollectTextBlocks(VisualTreeHelper.GetChild(node, i), acc);
     }
 
-    private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
+    public static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
     {
         while (current is not null)
         {
             if (current is T match)
                 return match;
-            current = VisualTreeHelper.GetParent(current);
+            // ContentElement (e.g. Run, Hyperlink inside DataGridCell) is not a Visual and throws on VisualTreeHelper.GetParent (AUD-031)
+            if (current is ContentElement ce)
+                current = ContentOperations.GetParent(ce) ?? LogicalTreeHelper.GetParent(ce);
+            else if (current is Visual || current is System.Windows.Media.Media3D.Visual3D)
+                current = VisualTreeHelper.GetParent(current);
+            else
+                current = LogicalTreeHelper.GetParent(current);
         }
         return null;
     }
@@ -249,9 +255,7 @@ public static class DataGridEnhancements
     }
 
     private static string Sanitize(string? value) =>
-        string.IsNullOrEmpty(value)
-            ? string.Empty
-            : value.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        Services.UiStateService.SanitizeTsv(value);
 
     private static void TryClipboardSet(string text)
     {

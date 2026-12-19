@@ -16,6 +16,7 @@ namespace SystemPulsePro.App.Services;
 public sealed class WindowPlacementService : IDisposable
 {
     private readonly ISettingsService _settingsService;
+    private readonly WindowShutdownCoordinator _shutdownCoordinator = new(TimeSpan.FromSeconds(2.5));
     private Window? _attachedWindow;
     private bool _isRestoring;
     private bool _disposed;
@@ -23,6 +24,14 @@ public sealed class WindowPlacementService : IDisposable
     public WindowPlacementService(ISettingsService settingsService)
     {
         _settingsService = settingsService;
+    }
+
+    public Task FlushPlacementAsync(CancellationToken cancellationToken = default)
+    {
+        PersistSnapshotToMemoryOnly();
+        return _shutdownCoordinator.FlushOnceAsync(
+            ct => _settingsService.SaveAsync(_settingsService.Current, ct),
+            cancellationToken);
     }
 
     public void Attach(Window window, bool allowRestoreSavedPlacement = true)
@@ -220,11 +229,22 @@ public sealed class WindowPlacementService : IDisposable
     {
         if (_attachedWindow is null) return;
         PersistSnapshotToMemoryOnly();
-        try
-        {
-            _settingsService.SaveAsync(_settingsService.Current, CancellationToken.None).GetAwaiter().GetResult();
-        }
-        catch { }
+        var window = _attachedWindow;
+        bool shouldCancelForAsyncFlush = _shutdownCoordinator.TryBeginWindowClose(
+            flushAsync: ct => _settingsService.SaveAsync(_settingsService.Current, ct),
+            completeCloseOnUi: () =>
+            {
+                try
+                {
+                    _ = window.Dispatcher.BeginInvoke(() =>
+                    {
+                        try { window.Close(); } catch { }
+                    });
+                }
+                catch { }
+            });
+        if (shouldCancelForAsyncFlush)
+            e.Cancel = true;
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)

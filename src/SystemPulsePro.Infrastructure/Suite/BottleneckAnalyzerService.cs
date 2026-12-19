@@ -352,10 +352,14 @@ public sealed class BottleneckAnalyzerService : IBottleneckAnalyzer, IDisposable
 
     public void Dispose()
     {
-        if (_pdhQuery != 0)
+        lock (_lock)
         {
-            try { PdhCloseQuery(_pdhQuery); } catch { }
-            _pdhQuery = 0;
+            if (_pdhQuery != 0)
+            {
+                try { PdhCloseQuery(_pdhQuery); } catch { }
+                _pdhQuery = 0;
+                _pdhInitialized = false;
+            }
         }
     }
 

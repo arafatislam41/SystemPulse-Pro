@@ -566,12 +566,27 @@ public sealed class SystemPrivilegeService : ISystemPrivilegeService
         }
     }
 
+    public static bool IsAllowedOfficialUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("www.smartmontools.org", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("smartmontools.org", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("pawnio.eu", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("www.pawnio.eu", StringComparison.OrdinalIgnoreCase);
+    }
+
     public bool TryOpenOfficialUrl(string url)
     {
-        if (string.IsNullOrWhiteSpace(url) ||
-            (!url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) &&
-             !url.StartsWith("https://www.smartmontools.org", StringComparison.OrdinalIgnoreCase) &&
-             !url.StartsWith("https://pawnio.eu", StringComparison.OrdinalIgnoreCase)))
+        if (!IsAllowedOfficialUrl(url))
         {
             return false;
         }

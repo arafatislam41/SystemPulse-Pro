@@ -11,10 +11,11 @@
     <Color x:Key="BorderStrongColor">#384760</Color>
     <Color x:Key="InputBackgroundColor">#121720</Color>
 
-    <!-- Text -->
+    <!-- Text (WCAG AA >= 4.5:1 verified against CardBackground #181F2B) -->
     <Color x:Key="TextPrimaryColor">#F1F5F9</Color>
     <Color x:Key="TextSecondaryColor">#94A3B8</Color>
-    <Color x:Key="TextMutedColor">#64748B</Color>
+    <Color x:Key="TextMutedColor">#8FA3BD</Color>
+    <Color x:Key="PrimaryButtonForegroundColor">#0B1220</Color>
 
     <!-- Accents & Semantic -->
     <Color x:Key="AccentPrimaryColor">#38BDF8</Color>
@@ -50,6 +51,7 @@
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="{StaticResource TextPrimaryColor}"/>
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}"/>
     <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}"/>
+    <SolidColorBrush x:Key="PrimaryButtonForegroundBrush" Color="{StaticResource PrimaryButtonForegroundColor}"/>
 
     <SolidColorBrush x:Key="AccentPrimaryBrush" Color="{StaticResource AccentPrimaryColor}"/>
     <SolidColorBrush x:Key="AccentHoverBrush" Color="{StaticResource AccentHoverColor}"/>

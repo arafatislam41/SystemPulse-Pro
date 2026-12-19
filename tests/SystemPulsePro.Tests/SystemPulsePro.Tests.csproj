@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\src\SystemPulsePro.Infrastructure\SystemPulsePro.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\SystemPulsePro.App\SystemPulsePro.App.csproj" />
     <ProjectReference Include="..\..\src\SystemPulsePro.Updater\SystemPulsePro.Updater.csproj" />
+    <ProjectReference Include="..\..\src\SystemPulsePro.Worker\SystemPulsePro.Worker.csproj" />
     <Compile Include="..\..\installer\SystemPulsePro.Setup\InstallerEngine.cs" Link="Setup\InstallerEngine.cs" />
     <Compile Include="..\..\installer\SystemPulsePro.Setup\SetupCompletionController.cs" Link="Setup\SetupCompletionController.cs" />
   </ItemGroup>
