@@ -103,6 +103,57 @@
             </Grid>
         </Border>
 
+        <!-- COMPACT DRIVER HEALTH CARD (v1.4.0) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="13,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock Text="{DynamicResource Loc.Nav.DriverManager}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text=" · " FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding DriverHealth.StatusHeadline}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <WrapPanel>
+                        <Button Command="{Binding OpenDriverInstalledAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
+                            <TextBlock>
+                                <Run Text="{DynamicResource Loc.Drivers.Stat.UpToDate}"/><Run Text=": "/><Run Text="{Binding DriverHealth.UpToDateCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}"/>
+                            </TextBlock>
+                        </Button>
+                        <Button Command="{Binding OpenDriverUpdatesAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
+                            <TextBlock>
+                                <Run Text="{DynamicResource Loc.Drivers.Stat.Updates}"/><Run Text=": "/><Run Text="{Binding DriverHealth.UpdatesAvailableCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                            </TextBlock>
+                        </Button>
+                        <Button Command="{Binding OpenDriverMissingAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
+                            <TextBlock>
+                                <Run Text="{DynamicResource Loc.Drivers.Stat.Missing}"/><Run Text=": "/><Run Text="{Binding DriverHealth.MissingDriversCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusCriticalBrush}"/>
+                            </TextBlock>
+                        </Button>
+                        <Button Command="{Binding OpenDriverUpdatesAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
+                            <TextBlock>
+                                <Run Text="{DynamicResource Loc.Drivers.Stat.Downgraded}"/><Run Text=": "/><Run Text="{Binding DriverHealth.DowngradedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}"/>
+                            </TextBlock>
+                        </Button>
+                        <Button Command="{Binding OpenDriverProblemsAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
+                            <TextBlock>
+                                <Run Text="{DynamicResource Loc.Drivers.Stat.Problems}"/><Run Text=": "/><Run Text="{Binding DriverHealth.DriverProblemsCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}"/>
+                            </TextBlock>
+                        </Button>
+                    </WrapPanel>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="{DynamicResource Loc.Drivers.CheckUpdatesBtn}" Command="{Binding CheckDriverUpdatesFromDashboardCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                        <Button Content="{DynamicResource Loc.Drivers.ManageBtn}" Command="{Binding OpenDriverManagerOverviewCommand}" Style="{StaticResource PrimaryButton}" Padding="9,4" FontSize="11.5"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding DriverLastScanDisplay, StringFormat='Last scan: {0}'}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Right" Margin="0,4,0,0"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- ESSENTIAL METRICS: CPU, GPU, MEMORY & POWER -->
         <UniformGrid Columns="4" Margin="-5,0,-5,12">
             <!-- CPU -->

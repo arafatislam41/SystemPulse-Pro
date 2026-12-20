@@ -196,6 +196,9 @@ public partial class App : Application
             services.AddSingleton<CrashAnalyzerViewModel>();
             services.AddSingleton<PcInspectionViewModel>();
 
+            // v1.4.0 Integrated Driver Manager
+            services.AddSingleton<DriverManagerViewModel>();
+
             services.AddSingleton<MainWindowViewModel>();
             services.AddSingleton<MainWindow>();
 
@@ -828,7 +831,7 @@ public partial class App : Application
         if (!string.IsNullOrWhiteSpace(screenshotDir))
             CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_bn.png"));
 
-        foreach (var bnKey in new[] { "benchmark", "storage-history", "crash-analyzer", "pc-inspection", "settings", "about" })
+        foreach (var bnKey in new[] { "benchmark", "storage-history", "crash-analyzer", "pc-inspection", "driver-manager", "settings", "about" })
         {
             var navItem = vm.AllLeafPages.FirstOrDefault(n => n.Key == bnKey);
             if (navItem is not null)

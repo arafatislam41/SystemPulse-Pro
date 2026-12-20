@@ -41,6 +41,34 @@ public sealed partial class DashboardViewModel : ModuleViewModelBase
     [ObservableProperty] private string _earlyWarningSummaryText = "Early Warning: No active hardware degradation signals detected.";
     [ObservableProperty] private bool _hasEarlyWarnings;
 
+    // v1.4.0 Compact Dashboard Driver Health Card
+    private DriverManagerViewModel? _driverManager;
+    private Func<int, Task>? _openDriverManagerTabAsync;
+    [ObservableProperty] private DriverHealthSummary _driverHealth = new();
+    [ObservableProperty] private string _driverLastScanDisplay = "Not scanned";
+
+    public void AttachDriverManager(DriverManagerViewModel driverManager, Func<int, Task> openTabAsync)
+    {
+        _driverManager = driverManager;
+        _openDriverManagerTabAsync = openTabAsync;
+        _driverManager.DriverHealthUpdated += summary =>
+        {
+            DriverHealth = summary;
+            DriverLastScanDisplay = summary.LastSuccessfulScanUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Not scanned";
+        };
+    }
+
+    [RelayCommand] private Task OpenDriverManagerOverviewAsync() => _openDriverManagerTabAsync?.Invoke(0) ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenDriverUpdatesAsync() => _openDriverManagerTabAsync?.Invoke(1) ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenDriverMissingAsync() => _openDriverManagerTabAsync?.Invoke(2) ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenDriverProblemsAsync() => _openDriverManagerTabAsync?.Invoke(3) ?? Task.CompletedTask;
+    [RelayCommand] private Task OpenDriverInstalledAsync() => _openDriverManagerTabAsync?.Invoke(4) ?? Task.CompletedTask;
+    [RelayCommand] private async Task CheckDriverUpdatesFromDashboardAsync()
+    {
+        if (_driverManager is not null)
+            await _driverManager.ScanDriversAsync();
+    }
+
     [RelayCommand] private Task OpenPcInspectionAsync() => NavigateToModuleAsync?.Invoke("pc-inspection") ?? Task.CompletedTask;
     [RelayCommand] private Task OpenStorageHistoryAsync() => NavigateToModuleAsync?.Invoke("storage-history") ?? Task.CompletedTask;
     [RelayCommand] private Task OpenCrashAnalyzerAsync() => NavigateToModuleAsync?.Invoke("crash-analyzer") ?? Task.CompletedTask;

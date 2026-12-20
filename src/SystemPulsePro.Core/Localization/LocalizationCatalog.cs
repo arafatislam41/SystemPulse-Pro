@@ -646,7 +646,35 @@ public static class LocalizationCatalog
         ["ErrorDialog.Title"] = "SystemPulse Pro — Error",
         ["ErrorDialog.DetailsHeader"] = "Technical Details (Sanitized)",
         ["ErrorDialog.CopyBtn"] = "Copy Sanitized Details",
-        ["ErrorDialog.CloseBtn"] = "Close"
+        ["ErrorDialog.CloseBtn"] = "Close",
+
+        // v1.4.0 Integrated Driver Manager (English)
+        ["Nav.DriverManager"] = "Driver Manager",
+        ["Page.driver-manager.Title"] = "Driver Manager",
+        ["Page.driver-manager.Subtitle"] = "Local Windows hardware driver inventory, SDI-compatible matching, backups, and safe updates",
+        ["Drivers.SummaryTitle"] = "Driver Inventory & SDI Index",
+        ["Drivers.CheckUpdatesBtn"] = "Check for Updates",
+        ["Drivers.ManageBtn"] = "Manage Drivers",
+        ["Drivers.RefreshIndexBtn"] = "Refresh Index",
+        ["Drivers.ImportPacksBtn"] = "Import SDI Packs",
+        ["Drivers.ShowHiddenDevices"] = "Show Hidden Devices",
+        ["Drivers.InstallSelectedBtn"] = "Install Selected",
+        ["Drivers.IgnoreVersionBtn"] = "Ignore This Version",
+        ["Drivers.BackupCurrentBtn"] = "Backup Current Driver",
+        ["Drivers.RestoreBackupBtn"] = "Restore Previous Driver",
+        ["Drivers.DetailsExpander"] = "Driver Technical Details",
+        ["Drivers.Tab.Overview"] = "Overview",
+        ["Drivers.Tab.Updates"] = "Available Updates",
+        ["Drivers.Tab.Missing"] = "Missing Drivers",
+        ["Drivers.Tab.Problems"] = "Driver Problems",
+        ["Drivers.Tab.Installed"] = "Installed Drivers",
+        ["Drivers.Tab.BackupRestore"] = "Backup & Restore",
+        ["Drivers.Tab.History"] = "History",
+        ["Drivers.Stat.UpToDate"] = "Up to date",
+        ["Drivers.Stat.Updates"] = "Updates available",
+        ["Drivers.Stat.Missing"] = "Missing drivers",
+        ["Drivers.Stat.Downgraded"] = "Downgraded",
+        ["Drivers.Stat.Problems"] = "Driver problems"
     };
 
     private static Dictionary<string, string> BuildBengali() => new(StringComparer.Ordinal)
@@ -1235,6 +1263,34 @@ public static class LocalizationCatalog
         ["ErrorDialog.Title"] = "SystemPulse Pro — ত্রুটি",
         ["ErrorDialog.DetailsHeader"] = "প্রযুক্তিগত বিবরণ (গোপনীয়তা-সুরক্ষিত)",
         ["ErrorDialog.CopyBtn"] = "নিরাপদ বিবরণ কপি করুন",
-        ["ErrorDialog.CloseBtn"] = "বন্ধ করুন"
+        ["ErrorDialog.CloseBtn"] = "বন্ধ করুন",
+
+        // v1.4.0 Integrated Driver Manager (Bengali)
+        ["Nav.DriverManager"] = "ড্রাইভার ম্যানেজার",
+        ["Page.driver-manager.Title"] = "ড্রাইভার ম্যানেজার",
+        ["Page.driver-manager.Subtitle"] = "স্থানীয় Windows হার্ডওয়্যার ড্রাইভার তালিকা, SDI ইনডেক্স যাচাই, ব্যাকআপ ও নিরাপদ আপডেট",
+        ["Drivers.SummaryTitle"] = "ড্রাইভার তালিকা ও SDI ইনডেক্স",
+        ["Drivers.CheckUpdatesBtn"] = "আপডেট খুঁজুন",
+        ["Drivers.ManageBtn"] = "ড্রাইভার পরিচালনা",
+        ["Drivers.RefreshIndexBtn"] = "ইনডেক্স রিফ্রেশ",
+        ["Drivers.ImportPacksBtn"] = "SDI প্যাক ইমপোর্ট",
+        ["Drivers.ShowHiddenDevices"] = "লুকানো ডিভাইস দেখান",
+        ["Drivers.InstallSelectedBtn"] = "নির্বাচিত ড্রাইভার ইনস্টল করুন",
+        ["Drivers.IgnoreVersionBtn"] = "এই সংস্করণ উপেক্ষা করুন",
+        ["Drivers.BackupCurrentBtn"] = "বর্তমান ড্রাইভার ব্যাকআপ",
+        ["Drivers.RestoreBackupBtn"] = "আগের ড্রাইভার পুনরুদ্ধার",
+        ["Drivers.DetailsExpander"] = "ড্রাইভারের প্রযুক্তিগত বিবরণ",
+        ["Drivers.Tab.Overview"] = "সারসংক্ষেপ",
+        ["Drivers.Tab.Updates"] = "আপডেট পাওয়া গেছে",
+        ["Drivers.Tab.Missing"] = "অনুপস্থিত ড্রাইভার",
+        ["Drivers.Tab.Problems"] = "ড্রাইভারের সমস্যা",
+        ["Drivers.Tab.Installed"] = "ইনস্টলকৃত ড্রাইভার",
+        ["Drivers.Tab.BackupRestore"] = "ব্যাকআপ ও পুনরুদ্ধার",
+        ["Drivers.Tab.History"] = "ইতিহাস",
+        ["Drivers.Stat.UpToDate"] = "হালনাগাদ",
+        ["Drivers.Stat.Updates"] = "আপডেট পাওয়া গেছে",
+        ["Drivers.Stat.Missing"] = "অনুপস্থিত ড্রাইভার",
+        ["Drivers.Stat.Downgraded"] = "আগের সংস্করণে ফিরেছে",
+        ["Drivers.Stat.Problems"] = "ড্রাইভারের সমস্যা"
     };
 }

@@ -1,8 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using SystemPulsePro.Core.Analytics;
+using SystemPulsePro.Core.Drivers;
 using SystemPulsePro.Core.Export;
 using SystemPulsePro.Core.Services;
 using SystemPulsePro.Infrastructure.Diagnostics;
+using SystemPulsePro.Infrastructure.Drivers;
 using SystemPulsePro.Infrastructure.Hardware;
 using SystemPulsePro.Infrastructure.Persistence;
 using SystemPulsePro.Infrastructure.Suite;
@@ -46,6 +48,24 @@ public static class InfrastructureServiceRegistration
             sp.GetRequiredService<IAuthenticodeVerifier>(),
             sp.GetRequiredService<ISafetySupervisor>(),
             sp.GetRequiredService<ISettingsService>()));
+
+        // v1.4.0 Integrated Driver Manager services (Clean-room MIT + SDI-compatible index provider)
+        services.AddSingleton<IDriverInventoryService, WindowsDriverInventoryService>();
+        services.AddSingleton<SdiDriverIndexProvider>();
+        services.AddSingleton<IDriverIndexProvider>(sp => sp.GetRequiredService<SdiDriverIndexProvider>());
+        services.AddSingleton<DriverMatchingService>();
+        services.AddSingleton<IDriverDownloadService>(_ => new DriverDownloadService());
+        services.AddSingleton<IDriverSignatureVerifier, DriverSignatureVerifier>();
+        services.AddSingleton<IDriverBackupService, DriverBackupService>();
+        services.AddSingleton<IDriverHistoryService>(_ => new SqliteDriverHistoryService());
+        services.AddSingleton<DriverInstallationService>(sp => new DriverInstallationService(
+            sp.GetRequiredService<IDriverInventoryService>(),
+            sp.GetRequiredService<IDriverSignatureVerifier>(),
+            sp.GetRequiredService<IDriverBackupService>(),
+            sp.GetRequiredService<IDriverHistoryService>(),
+            sp.GetRequiredService<ISafetySupervisor>()));
+        services.AddSingleton<IDriverInstallationService>(sp => sp.GetRequiredService<DriverInstallationService>());
+        services.AddSingleton<IDriverRollbackService>(sp => sp.GetRequiredService<DriverInstallationService>());
         return services;
     }
 }

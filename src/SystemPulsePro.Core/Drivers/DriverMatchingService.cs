@@ -1,0 +1,220 @@
+using SystemPulsePro.Core.Models;
+
+namespace SystemPulsePro.Core.Drivers;
+
+/// <summary>
+/// Matches enumerated Windows devices against a loaded SDI-compatible driver index,
+/// evaluates Windows driver ranking, OEM specificity, high-risk protections, confirmed downgrade history,
+/// and computes the compact Dashboard DriverHealthSummary.
+/// </summary>
+public sealed class DriverMatchingService
+{
+    public (IReadOnlyList<DriverEvaluationResult> Results, DriverHealthSummary Summary) EvaluateInventory(
+        IReadOnlyList<InstalledDriverDevice> devices,
+        IReadOnlyList<DriverIndexEntry> indexEntries,
+        IReadOnlyDictionary<string, IReadOnlyList<DriverVersionHistoryRecord>>? versionHistoryByDevice = null,
+        IReadOnlySet<string>? ignoredKeys = null,
+        bool isIndexAvailable = false,
+        bool isScanIncomplete = false,
+        int osMajorVersion = 10,
+        int osBuildNumber = 22631,
+        string osArchitecture = "x64",
+        DateTime? scanCompletedUtc = null)
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+        ArgumentNullException.ThrowIfNull(indexEntries);
+
+        var results = new List<DriverEvaluationResult>(devices.Count);
+        var now = scanCompletedUtc ?? DateTime.UtcNow;
+
+        foreach (var device in devices)
+        {
+            var (isHighRisk, highRiskReason) = DriverCompatibilityEvaluator.EvaluateHighRisk(device);
+
+            // Find best compatible candidate using Windows driver ranking (lowest rank, then newest version/date)
+            DriverIndexEntry? bestCandidate = null;
+            DriverMatchTier bestTier = DriverMatchTier.None;
+            int bestRank = int.MaxValue;
+            string bestMatchReason = isIndexAvailable ? "No matching package found in loaded SDI index." : "Online/local SDI index unavailable — update status unknown.";
+
+            if (isIndexAvailable && indexEntries.Count > 0)
+            {
+                foreach (var entry in indexEntries)
+                {
+                    var (tier, rank, reason) = DriverCompatibilityEvaluator.EvaluateMatch(
+                        device, entry, osMajorVersion, osBuildNumber, osArchitecture);
+                    if (tier == DriverMatchTier.None) continue;
+
+                    bool better = bestCandidate is null
+                        || rank < bestRank
+                        || (rank == bestRank && DriverCompatibilityEvaluator.CompareNumericVersions(entry.Version, bestCandidate.Version) > 0)
+                        || (rank == bestRank && DriverCompatibilityEvaluator.CompareNumericVersions(entry.Version, bestCandidate.Version) == 0
+                            && (entry.ReleaseDateUtc ?? DateTime.MinValue) > (bestCandidate.ReleaseDateUtc ?? DateTime.MinValue));
+
+                    if (better)
+                    {
+                        bestCandidate = entry;
+                        bestTier = tier;
+                        bestRank = rank;
+                        bestMatchReason = reason;
+                    }
+                }
+            }
+
+            // Check confirmed downgrade from local SQLite version history
+            IReadOnlyList<DriverVersionHistoryRecord> devHist = versionHistoryByDevice is not null && versionHistoryByDevice.TryGetValue(device.DeviceInstanceId, out var h)
+                ? h : [];
+            string? confirmedPrevNewer = DriverCompatibilityEvaluator.DetectConfirmedDowngrade(device, devHist);
+
+            // Determine authoritative status
+            DriverStatus status;
+            string recReason;
+            bool isIgnored = bestCandidate is not null && ignoredKeys is not null
+                && ignoredKeys.Contains($"{device.DeviceInstanceId}::{bestCandidate.Version}");
+
+            if (device.IsDisabled)
+            {
+                status = DriverStatus.DisabledDevice;
+                recReason = "Device is disabled in Windows Device Manager (Problem Code 22).";
+            }
+            else if (!device.HasDriverInstalled || device.ProblemCode == 28)
+            {
+                status = DriverStatus.MissingDriver;
+                recReason = bestCandidate is not null
+                    ? $"No driver installed. Compatible package {bestCandidate.Version} ({bestCandidate.Provider}) found via {bestTier}."
+                    : "No driver installed for this device.";
+            }
+            else if (device.ProblemCode != 0)
+            {
+                status = DriverStatus.DriverProblem;
+                recReason = $"Windows reported device problem code {device.ProblemCode} ({device.ProblemDescription ?? "Device error"}).";
+            }
+            else if (device.IsRestartRequired)
+            {
+                status = DriverStatus.RestartRequired;
+                recReason = "Windows indicates a restart is required to activate the staged/installed driver.";
+            }
+            else if (confirmedPrevNewer is not null)
+            {
+                status = DriverStatus.Downgraded;
+                recReason = $"Confirmed downgrade: local history recorded newer version {confirmedPrevNewer} before current {device.DriverVersion}.";
+            }
+            else if (!isIndexAvailable)
+            {
+                status = DriverStatus.Unknown;
+                recReason = "Local driver inventory collected; SDI index not loaded so update availability is unknown.";
+            }
+            else if (bestCandidate is null)
+            {
+                status = DriverStatus.UpToDate;
+                recReason = "No newer compatible driver found in the loaded SDI index.";
+            }
+            else
+            {
+                int cmp = DriverCompatibilityEvaluator.CompareNumericVersions(bestCandidate.Version, device.DriverVersion);
+                bool oemBlocked = DriverCompatibilityEvaluator.IsBlockedByOemSpecificityGuard(device, bestCandidate, bestTier);
+
+                if (oemBlocked && cmp > 0)
+                {
+                    status = DriverStatus.ReviewRequired;
+                    recReason = $"Newer generic package ({bestCandidate.Version}) exists, but current driver ({device.DriverVersion}) is OEM-specific. Manual review required.";
+                }
+                else if (cmp > 0)
+                {
+                    if (isIgnored)
+                    {
+                        status = DriverStatus.OptionalUpdate;
+                        recReason = $"Update {bestCandidate.Version} is available (ignored by user).";
+                    }
+                    else if (isHighRisk)
+                    {
+                        status = DriverStatus.ReviewRequired;
+                        recReason = $"Update {bestCandidate.Version} available for high-risk device. {highRiskReason}";
+                    }
+                    else if (bestTier >= DriverMatchTier.HardwareIdSubsystem)
+                    {
+                        status = DriverStatus.RecommendedUpdate;
+                        recReason = $"Newer signed exact/subsystem-matched driver {bestCandidate.Version} available ({bestMatchReason}).";
+                    }
+                    else
+                    {
+                        status = DriverStatus.UpdateAvailable;
+                        recReason = $"Compatible newer driver {bestCandidate.Version} available ({bestMatchReason}).";
+                    }
+                }
+                else if (cmp < 0)
+                {
+                    status = DriverStatus.CurrentDriverNewer;
+                    recReason = $"Installed driver ({device.DriverVersion}) is newer than catalog package ({bestCandidate.Version}).";
+                }
+                else
+                {
+                    status = DriverStatus.UpToDate;
+                    recReason = $"Installed driver ({device.DriverVersion}) matches latest catalog version.";
+                }
+            }
+
+            string compatDetails = bestCandidate is not null
+                ? $"Arch: {bestCandidate.Architecture} · Min Win: {bestCandidate.MinWindowsMajor} ({bestCandidate.MinWindowsBuild}) · Rank: 0x{bestRank:X4} · Signed: {(bestCandidate.IsSignedWhql ? "Yes" : "No")} · Pack: {bestCandidate.DriverPackName}"
+                : bestMatchReason;
+
+            results.Add(new DriverEvaluationResult
+            {
+                Device = device,
+                AvailablePackage = bestCandidate,
+                Status = status,
+                MatchTier = bestTier,
+                WindowsRankScore = bestRank,
+                IsHighRisk = isHighRisk,
+                HighRiskReason = highRiskReason,
+                IsIgnoredVersion = isIgnored,
+                RequiresRestart = device.IsRestartRequired || (bestCandidate?.RestartLikelyRequired == true),
+                RecommendationReason = recReason,
+                CompatibilityDetails = compatDetails,
+                ConfirmedPreviousNewerVersion = confirmedPrevNewer,
+                IsSelectedForInstall = false // Never preselect drivers automatically
+            });
+        }
+
+        // Compute Dashboard summary (only counting present devices; never faking all-clear when index unavailable/incomplete)
+        var present = results.Where(r => r.Device.IsPresent).ToList();
+        int upToDate = present.Count(r => r.Status is DriverStatus.UpToDate or DriverStatus.CurrentDriverNewer);
+        int updates = present.Count(r => r.Status is DriverStatus.UpdateAvailable or DriverStatus.RecommendedUpdate or DriverStatus.OptionalUpdate or DriverStatus.ReviewRequired);
+        int missing = present.Count(r => r.Status == DriverStatus.MissingDriver);
+        int downgraded = present.Count(r => r.Status == DriverStatus.Downgraded);
+        int problems = present.Count(r => r.Status is DriverStatus.DriverProblem or DriverStatus.Incompatible or DriverStatus.RestartRequired);
+        int disabled = present.Count(r => r.Status == DriverStatus.DisabledDevice);
+        int unknown = present.Count(r => r.Status == DriverStatus.Unknown);
+
+        string headline;
+        if (isScanIncomplete)
+            headline = "Scan incomplete — update status unknown";
+        else if (!isIndexAvailable)
+            headline = $"{present.Count} devices inventoried · Index unavailable (update status unknown)";
+        else if (missing > 0 || problems > 0)
+            headline = $"{missing} missing · {problems} problem(s) · {updates} update(s) available";
+        else if (updates > 0 || downgraded > 0)
+            headline = $"{updates} update(s) available · {downgraded} downgraded";
+        else
+            headline = $"All {upToDate} checked drivers up to date";
+
+        var summary = new DriverHealthSummary
+        {
+            HasCompletedScan = !isScanIncomplete,
+            IsIndexAvailable = isIndexAvailable,
+            IsScanIncompleteOrFailed = isScanIncomplete,
+            LastSuccessfulScanUtc = isScanIncomplete ? null : now,
+            TotalPresentDevices = present.Count,
+            UpToDateCount = upToDate,
+            UpdatesAvailableCount = updates,
+            MissingDriversCount = missing,
+            DowngradedCount = downgraded,
+            DriverProblemsCount = problems,
+            DisabledDevicesCount = disabled,
+            UnknownUpdateStatusCount = unknown,
+            StatusHeadline = headline
+        };
+
+        return (results, summary);
+    }
+}
