@@ -633,6 +633,105 @@ public sealed class V140DriverManagerTests : IDisposable
         Assert.False(provider.IsTorrentEngineInitialized);
     }
 
+    [Fact]
+    public void DriverDisplayFormatting_HumanLabels_IecUnits_AndThreeStageSignature()
+    {
+        Assert.Equal("Recommended", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.RecommendedUpdate));
+        Assert.Equal("Available", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.UpdateAvailable));
+        Assert.Equal("Review Required", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.ReviewRequired));
+        Assert.Equal("Newer Installed", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.CurrentDriverNewer));
+        Assert.Equal("Missing", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.MissingDriver));
+        Assert.Equal("Restart Required", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.RestartRequired));
+        Assert.Equal("Blocked", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.Incompatible));
+        Assert.Equal("No Match", DriverDisplayFormatting.FormatStatusLabel(DriverStatus.Unknown));
+
+        Assert.Equal("1.50 GiB", DriverDisplayFormatting.FormatIecBytes((long)(1.5 * 1024 * 1024 * 1024)));
+        Assert.Equal("3.17 MiB/s", DriverDisplayFormatting.FormatIecSpeed((long)(3.17 * 1024 * 1024)));
+
+        // Three-stage signature progression: pending -> verified -> blocked
+        Assert.Equal("Signature verification pending", DriverDisplayFormatting.FormatDownloadedPackageVerification(null));
+        var okSig = new DriverSignatureVerificationResult(true, true, true, "Realtek Semiconductor Corp.", "Verified");
+        Assert.Contains("Verified Publisher (Realtek Semiconductor Corp.)", DriverDisplayFormatting.FormatDownloadedPackageVerification(okSig));
+        var badSig = new DriverSignatureVerificationResult(false, false, false, "Untrusted", "Missing binary");
+        Assert.StartsWith("Blocked — Signature verification failed", DriverDisplayFormatting.FormatDownloadedPackageVerification(badSig));
+    }
+
+    [Fact]
+    public void DriverPackDeduplicator_DeduplicatesSharedPacks_ReusesCached_AndChecksDiskSpace()
+    {
+        string packCache = Path.Combine(_tempDir, "pack_dedup_cache");
+        Directory.CreateDirectory(packCache);
+
+        // Pre-cache DP_LAN_Realtek-NT_26111.7z with exact expected size (2048 bytes)
+        string cachedLan = Path.Combine(packCache, "DP_LAN_Realtek-NT_26111.7z");
+        File.WriteAllBytes(cachedLan, new byte[2048]);
+
+        DriverEvaluationResult MakeItem(string name, string pack, long sz, DriverStatus st, DriverDeviceCategory cat = DriverDeviceCategory.Chipset, bool highRisk = false) => new()
+        {
+            Device = new InstalledDriverDevice { DeviceName = name, Category = cat },
+            Status = st,
+            IsHighRisk = highRisk,
+            AvailablePackage = new DriverIndexEntry { DriverPackName = pack, FullDriverPackBytes = sz, RequiredDownloadBytes = sz }
+        };
+
+        // 7 manually selected drivers across 5 unique packs (AMD PSP, SMBUS, GPIO share DP_Chipset)
+        var selected = new[]
+        {
+            MakeItem("Realtek LAN", "DP_LAN_Realtek-NT_26111.7z", 2048, DriverStatus.RecommendedUpdate, DriverDeviceCategory.Network),
+            MakeItem("Realtek Audio", "DP_Sounds_Realtek_DCH_26111.7z", 10_000_000, DriverStatus.RecommendedUpdate, DriverDeviceCategory.Audio),
+            MakeItem("AMD GPIO", "DP_Chipset_26111.7z", 500_000_000, DriverStatus.UpdateAvailable),
+            MakeItem("AMD PSP", "DP_Chipset_26111.7z", 500_000_000, DriverStatus.ReviewRequired, highRisk: true),
+            MakeItem("AMD SMBUS", "DP_Chipset_26111.7z", 500_000_000, DriverStatus.ReviewRequired, highRisk: true),
+            MakeItem("NVIDIA GTX 960", "DP_Video_nVIDIA_Legacy-DCH_26093.7z", 1_000_000_000, DriverStatus.ReviewRequired, DriverDeviceCategory.Graphics),
+            MakeItem("NVIDIA HD Audio", "DP_Sounds_HDMI_26104.7z", 12_000_000, DriverStatus.ReviewRequired, DriverDeviceCategory.Audio)
+        };
+
+        var plan = DriverPackDeduplicator.BuildBatchPlan(selected, "SDI_x64_R2611", packCache, availableDiskBytesOverride: 50L * 1024 * 1024 * 1024);
+        Assert.Equal(7, plan.SelectedDriverCount);
+        Assert.Equal(5, plan.UniquePackageCount);
+        Assert.Equal(1, plan.CachedPackageCount);
+        Assert.Equal(10_000_000L + 500_000_000L + 1_000_000_000L + 12_000_000L, plan.TotalUniqueDownloadBytes);
+        Assert.True(plan.HasSufficientDiskSpace);
+        Assert.True(plan.IncludesDisplayDriver);
+        Assert.True(plan.IncludesNetworkDriver);
+        Assert.True(plan.IncludesManualReviewDrivers);
+        Assert.True(plan.IncludesHighRiskDrivers);
+
+        // Insufficient disk space blocked cleanly
+        var lowDiskPlan = DriverPackDeduplicator.BuildBatchPlan(selected, "SDI_x64_R2611", packCache, availableDiskBytesOverride: 100L * 1024 * 1024);
+        Assert.False(lowDiskPlan.HasSufficientDiskSpace);
+    }
+
+    [Fact]
+    public void DriverMatchingService_SeparatesRecommendedOptionalAndManualReview_AndExcludesReviewFromBulkSelect()
+    {
+        var matcher = new DriverMatchingService();
+        var devices = new[]
+        {
+            new InstalledDriverDevice { DeviceInstanceId = "DEV1", DeviceName = "NIC", DriverProvider = "Realtek", DriverVersion = "1.0.0.0", HasDriverInstalled = true, IsStatusOk = true, HardwareIds = ["PCI\\VEN_10EC&DEV_8168&SUBSYS_86771043"] },
+            new InstalledDriverDevice { DeviceInstanceId = "DEV2", DeviceName = "GPIO", DriverProvider = "AMD", DriverVersion = "2.2.0.136", HasDriverInstalled = true, IsStatusOk = true, HardwareIds = ["ACPI\\AMDI0030"] },
+            new InstalledDriverDevice { DeviceInstanceId = "DEV3", DeviceName = "PSP", DeviceClass = "SecurityDevices", Category = DriverDeviceCategory.Chipset, DriverProvider = "AMD", DriverVersion = "5.44.0.0", DriverDateUtc = new DateTime(2026, 3, 16, 0, 0, 0, DateTimeKind.Utc), HasDriverInstalled = true, IsStatusOk = true, HardwareIds = ["PCI\\VEN_1022&DEV_15DF"] }
+        };
+        var entries = new[]
+        {
+            new DriverIndexEntry { PackageId = "p1", DriverPackName = "DP_LAN.7z", Provider = "Realtek", Version = "2.0.0.0", IsSignedWhql = true, HardwareIds = ["PCI\\VEN_10EC&DEV_8168&SUBSYS_86771043"] },
+            new DriverIndexEntry { PackageId = "p2", DriverPackName = "DP_Chipset.7z", Provider = "AMD", Version = "2.2.0.137", IsSignedWhql = true, HardwareIds = ["ACPI\\AMDI0030"] },
+            new DriverIndexEntry { PackageId = "p3", DriverPackName = "DP_Chipset.7z", Provider = "AMD", Version = "6.0.0.3", ReleaseDateUtc = new DateTime(2025, 9, 8, 0, 0, 0, DateTimeKind.Utc), IsSignedWhql = true, HardwareIds = ["PCI\\VEN_1022&DEV_15DF"] }
+        };
+
+        var (results, summary) = matcher.EvaluateInventory(devices, entries, isIndexAvailable: true);
+        Assert.Equal(1, summary.RecommendedUpdatesCount);
+        Assert.Equal(1, summary.OptionalUpdatesCount);
+        Assert.Equal(1, summary.ManualReviewCount);
+        Assert.Equal(2, summary.UpdatesAvailableCount); // Excludes ManualReview!
+        Assert.Equal("1 Recommended · 1 Optional · 0 Missing", summary.CompactDashboardSummary);
+
+        var psp = results.Single(r => r.Device.DeviceInstanceId == "DEV3");
+        Assert.Equal(DriverStatus.ReviewRequired, psp.Status);
+        Assert.False(psp.IsEligibleForBulkSelect);
+        Assert.Contains("Pending download", psp.CompatibilityDetails);
+    }
+
     private static byte[] BuildSyntheticSdwV205Lzma86Binary(
         string infDir, string infFile, string provider, string catAmd64,
         string desc, string sections, string primaryHwid, string compatHwid,

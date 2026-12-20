@@ -200,7 +200,7 @@ public sealed class DriverMatchingService
             }
 
             string compatDetails = bestCandidate is not null
-                ? $"Arch: {bestCandidate.Architecture} · Min Win: {bestCandidate.MinWindowsMajor} ({bestCandidate.MinWindowsBuild}) · Rank: 0x{bestRank:X4} · Signed: {(bestCandidate.IsSignedWhql ? "Yes" : "No")} · Pack: {bestCandidate.DriverPackName}"
+                ? $"Arch: {bestCandidate.Architecture} · Min Win: {bestCandidate.MinWindowsMajor} ({bestCandidate.MinWindowsBuild}) · Rank: 0x{bestRank:X4} · Package Verification: Pending download · Pack: {bestCandidate.DriverPackName}"
                 : bestMatchReason;
 
             results.Add(new DriverEvaluationResult
@@ -221,10 +221,14 @@ public sealed class DriverMatchingService
             });
         }
 
-        // Compute Dashboard summary (only counting present devices; never faking all-clear when index unavailable/incomplete)
+        // Compute separated Dashboard summary (never lumping ReviewRequired into eligible UpdatesAvailableCount)
         var present = results.Where(r => r.Device.IsPresent).ToList();
+        int currentNewer = present.Count(r => r.Status == DriverStatus.CurrentDriverNewer);
         int upToDate = present.Count(r => r.Status is DriverStatus.UpToDate or DriverStatus.CurrentDriverNewer);
-        int updates = present.Count(r => r.Status is DriverStatus.UpdateAvailable or DriverStatus.RecommendedUpdate or DriverStatus.OptionalUpdate or DriverStatus.ReviewRequired);
+        int recommended = present.Count(r => r.Status == DriverStatus.RecommendedUpdate);
+        int optional = present.Count(r => r.Status is DriverStatus.UpdateAvailable or DriverStatus.OptionalUpdate);
+        int manualReview = present.Count(r => r.Status == DriverStatus.ReviewRequired);
+        int eligibleUpdates = recommended + optional;
         int missing = present.Count(r => r.Status == DriverStatus.MissingDriver);
         int downgraded = present.Count(r => r.Status == DriverStatus.Downgraded);
         int problems = present.Count(r => r.Status is DriverStatus.DriverProblem or DriverStatus.Incompatible or DriverStatus.RestartRequired);
@@ -237,9 +241,9 @@ public sealed class DriverMatchingService
         else if (!isIndexAvailable)
             headline = $"{present.Count} devices inventoried · Index unavailable (update status unknown)";
         else if (missing > 0 || problems > 0)
-            headline = $"{missing} missing · {problems} problem(s) · {updates} update(s) available";
-        else if (updates > 0 || downgraded > 0)
-            headline = $"{updates} update(s) available · {downgraded} downgraded";
+            headline = $"{recommended} recommended · {optional} available · {missing} missing · {problems} problem(s)";
+        else if (eligibleUpdates > 0 || manualReview > 0 || downgraded > 0)
+            headline = $"{recommended} recommended · {optional} available · {manualReview} manual review";
         else
             headline = $"All {upToDate} checked drivers up to date";
 
@@ -251,7 +255,11 @@ public sealed class DriverMatchingService
             LastSuccessfulScanUtc = isScanIncomplete ? null : now,
             TotalPresentDevices = present.Count,
             UpToDateCount = upToDate,
-            UpdatesAvailableCount = updates,
+            RecommendedUpdatesCount = recommended,
+            OptionalUpdatesCount = optional,
+            ManualReviewCount = manualReview,
+            CurrentDriverNewerCount = currentNewer,
+            UpdatesAvailableCount = eligibleUpdates,
             MissingDriversCount = missing,
             DowngradedCount = downgraded,
             DriverProblemsCount = problems,

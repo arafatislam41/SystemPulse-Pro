@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -21,20 +22,26 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     private readonly IDriverRollbackService _rollbackService;
     private readonly IDriverHistoryService _historyService;
     private readonly LocalizationService _localization;
+    private readonly IDriverSignatureVerifier _signatureVerifier;
 
     private List<DriverEvaluationResult> _allResults = [];
     private CancellationTokenSource? _activeOpCts;
+    private readonly SemaphoreSlim _operationGate = new(1, 1);
 
     public override string ModuleKey => "driver-manager";
     public override string Title => _localization.Get("Page.driver-manager.Title");
     public override string Subtitle => _localization.Get("Page.driver-manager.Subtitle");
 
     public event Action<DriverHealthSummary>? DriverHealthUpdated;
+    public event Action<string?>? ActiveDownloadStatusChanged;
 
     public ObservableCollection<DriverEvaluationResult> FilteredDrivers { get; } = [];
     public ObservableCollection<DriverEvaluationResult> AvailableUpdatesList { get; } = [];
+    public ObservableCollection<DriverEvaluationResult> ManualReviewList { get; } = [];
     public ObservableCollection<DriverEvaluationResult> MissingDriversList { get; } = [];
     public ObservableCollection<DriverEvaluationResult> ProblemDriversList { get; } = [];
+    public ObservableCollection<DriverDownloadQueueRow> DownloadQueue { get; } = [];
+    public ObservableCollection<DriverDownloadQueueRow> ReadyToInstallItems { get; } = [];
     public ObservableCollection<DriverBackupRecord> Backups { get; } = [];
     public ObservableCollection<DriverInstallHistoryRecord> InstallHistory { get; } = [];
 
@@ -60,22 +67,64 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [ObservableProperty] private DriverHealthSummary _healthSummary = new();
     [ObservableProperty] private DriverIndexMetadata _indexMetadata = new();
     [ObservableProperty] private string _statusNotice = "Ready — click Check for Updates to scan local hardware drivers.";
-    [ObservableProperty] private string _cacheSizeDisplay = "0.0 MB";
-    [ObservableProperty] private double _downloadProgressPercent;
-    [ObservableProperty] private string _downloadStatusText = string.Empty;
-    [ObservableProperty] private bool _isTransferActive;
-    [ObservableProperty] private bool _isTransferPaused;
+    [ObservableProperty] private string _cacheSizeDisplay = "0.0 MiB";
     [ObservableProperty] private string _lastScanDisplay = "Not scanned";
     [ObservableProperty] private bool _showFirstRunInitPanel;
     [ObservableProperty] private string _pendingDatabaseSizeDisplay = "Checking size...";
     [ObservableProperty] private string _pendingDatabaseRevisionDisplay = "Snappy Driver Installer";
     [ObservableProperty] private string _indexLastUpdatedDisplay = "Never";
 
+    // Compact Active Download Manager & Queue State Machine
+    [ObservableProperty] private double _downloadProgressPercent;
+    [ObservableProperty] private string _downloadStatusText = string.Empty;
+    [ObservableProperty] private bool _isTransferActive;
+    [ObservableProperty] private bool _isTransferPaused;
+    [ObservableProperty] private bool _isTransferIndeterminate;
+    [ObservableProperty] private DriverQueueItemState _activeOperationState = DriverQueueItemState.Queued;
+    [ObservableProperty] private string _activeTransferHeadline = string.Empty;
+    [ObservableProperty] private string _activeTransferSizeSummary = string.Empty;
+    [ObservableProperty] private string _activeTransferPercentDisplay = "0.0%";
+    [ObservableProperty] private string _activeTransferMetaLine = string.Empty;
+    [ObservableProperty] private bool _isTransferDetailsExpanded;
+    [ObservableProperty] private bool _isQueueExpanded;
+    [ObservableProperty] private bool _isTechnicalDetailsExpanded;
+    [ObservableProperty] private bool _showReadyToInstallPanel;
+    [ObservableProperty] private string _readyToInstallSummary = string.Empty;
+    [ObservableProperty] private string? _activeTrayDownloadSummary;
+
+    // Expandable Transfer Technical Details
+    [ObservableProperty] private string _transferRevisionDisplay = "N/A";
+    [ObservableProperty] private string _transferPackFileDisplay = "N/A";
+    [ObservableProperty] private string _transferPeersDisplay = "0 / 0";
+    [ObservableProperty] private string _transferUploadSpeedDisplay = "0.0 KiB/s";
+    [ObservableProperty] private string _transferUploadedDisplay = "0 B";
+    [ObservableProperty] private string _transferPayloadDisplay = "0 B";
+    [ObservableProperty] private string _transferBoundaryOverheadDisplay = "0 B";
+    [ObservableProperty] private string _transferDurationDisplay = "00:00";
+    [ObservableProperty] private string _transferHashFailsDisplay = "0";
+
+    // Optional Table Columns (remembered in session)
+    [ObservableProperty] private bool _showManufacturerColumn;
+    [ObservableProperty] private bool _showProviderColumn;
+    [ObservableProperty] private bool _showInstalledDateColumn;
+    [ObservableProperty] private bool _showAvailableDateColumn;
+    [ObservableProperty] private bool _showCategoryColumn;
+    [ObservableProperty] private bool _showMatchTypeColumn;
+    [ObservableProperty] private bool _showSignatureColumn;
+
+    // Intelligent Mutually-Exclusive Button States
+    public bool ShowPauseButton => IsTransferActive && !IsTransferPaused && ActiveOperationState is DriverQueueItemState.Downloading or DriverQueueItemState.Connecting or DriverQueueItemState.WaitingForPeers;
+    public bool ShowResumeButton => IsTransferActive && IsTransferPaused && ActiveOperationState == DriverQueueItemState.Paused;
+    public bool CanCancelTransfer => IsTransferActive && ActiveOperationState != DriverQueueItemState.Installing;
+    public bool CanStartBatchOperation => !IsTransferActive && !IsScanning && ActiveOperationState != DriverQueueItemState.Installing;
+    public bool HasManualReviewItems => ManualReviewList.Count > 0;
+    public bool HasDownloadQueueItems => DownloadQueue.Count > 0;
+
     public string SelectedHardwareIdsText => SelectedDriver is null ? "N/A" : string.Join(Environment.NewLine, SelectedDriver.Device.HardwareIds);
     public string SelectedCompatibleIdsText => SelectedDriver is null || SelectedDriver.Device.CompatibleIds.Count == 0 ? "None" : string.Join(Environment.NewLine, SelectedDriver.Device.CompatibleIds);
     public string SelectedDownloadSizeText => SelectedDriver?.AvailablePackage is null
         ? "N/A"
-        : $"{SelectedDriver.AvailablePackage.RequiredDownloadBytes / (1024.0 * 1024.0):F1} MB (Pack: {SelectedDriver.AvailablePackage.FullDriverPackBytes / (1024.0 * 1024.0):F1} MB)";
+        : $"{DriverDisplayFormatting.FormatIecBytes(SelectedDriver.AvailablePackage.FullDriverPackBytes > 0 ? SelectedDriver.AvailablePackage.FullDriverPackBytes : SelectedDriver.AvailablePackage.RequiredDownloadBytes)} ({SelectedDriver.AvailablePackage.DriverPackName})";
 
     public string DefaultCacheDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SystemPulsePro", "DriverCache");
@@ -91,7 +140,8 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         IDriverInstallationService installationService,
         IDriverRollbackService rollbackService,
         IDriverHistoryService historyService,
-        LocalizationService localization)
+        LocalizationService localization,
+        IDriverSignatureVerifier? signatureVerifier = null)
     {
         _inventoryService = inventoryService;
         _indexProvider = indexProvider;
@@ -102,6 +152,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         _rollbackService = rollbackService;
         _historyService = historyService;
         _localization = localization;
+        _signatureVerifier = signatureVerifier ?? new SystemPulsePro.Infrastructure.Drivers.DriverSignatureVerifier();
         _localization.LanguageChanged += (_, _) => { OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Subtitle)); };
     }
 
@@ -110,6 +161,20 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         OnPropertyChanged(nameof(SelectedHardwareIdsText));
         OnPropertyChanged(nameof(SelectedCompatibleIdsText));
         OnPropertyChanged(nameof(SelectedDownloadSizeText));
+    }
+
+    partial void OnIsTransferActiveChanged(bool value) => NotifyTransferButtonStates();
+    partial void OnIsTransferPausedChanged(bool value) => NotifyTransferButtonStates();
+    partial void OnActiveOperationStateChanged(DriverQueueItemState value) => NotifyTransferButtonStates();
+    partial void OnIsScanningChanged(bool value) => NotifyTransferButtonStates();
+
+    private void NotifyTransferButtonStates()
+    {
+        OnPropertyChanged(nameof(ShowPauseButton));
+        OnPropertyChanged(nameof(ShowResumeButton));
+        OnPropertyChanged(nameof(CanCancelTransfer));
+        OnPropertyChanged(nameof(CanStartBatchOperation));
+        OnPropertyChanged(nameof(HasDownloadQueueItems));
     }
 
     partial void OnSearchQueryChanged(string value) => ApplyFilters();
@@ -129,6 +194,70 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             await ScanDriversAsync();
     }
 
+    // Selection Commands — strictly excluding Manual Review / High-Risk / Incompatible from bulk selection
+    [RelayCommand]
+    private void SelectRecommended()
+    {
+        foreach (var item in AvailableUpdatesList)
+            item.IsSelectedForInstall = item.Status == DriverStatus.RecommendedUpdate && item.IsEligibleForBulkSelect;
+        foreach (var item in ManualReviewList)
+            item.IsSelectedForInstall = false;
+        RefreshListSelections();
+    }
+
+    [RelayCommand]
+    private void SelectEligibleUpdates()
+    {
+        foreach (var item in AvailableUpdatesList)
+            item.IsSelectedForInstall = item.IsEligibleForBulkSelect;
+        foreach (var item in ManualReviewList)
+            item.IsSelectedForInstall = false;
+        RefreshListSelections();
+    }
+
+    [RelayCommand]
+    private void SelectNone()
+    {
+        foreach (var item in _allResults)
+            item.IsSelectedForInstall = false;
+        RefreshListSelections();
+    }
+
+    private void RefreshListSelections()
+    {
+        // Trigger UI refresh on ObservableCollections without clearing scroll state
+        int selectedCount = GetAllSelectedDrivers().Count;
+        StatusNotice = selectedCount == 0
+            ? "Selection cleared."
+            : $"{selectedCount} driver(s) selected.";
+    }
+
+    public IReadOnlyList<DriverEvaluationResult> GetAllSelectedDrivers()
+        => _allResults.Where(r => r.IsSelectedForInstall && r.AvailablePackage is not null).ToList();
+
+    public DriverBatchTransferPlan BuildBatchPlanForSelection(IReadOnlyList<DriverEvaluationResult> selected)
+    {
+        string rev = IndexMetadata.IndexVersion;
+        string packsDir = _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdi
+            ? sdi.DriverPacksDirectory
+            : Path.Combine(DefaultCacheDirectory, "drivers");
+        return DriverPackDeduplicator.BuildBatchPlan(selected, rev, packsDir);
+    }
+
+    [RelayCommand]
+    private void OpenTechnicalDetails(DriverEvaluationResult? item)
+    {
+        if (item is not null)
+            SelectedDriver = item;
+        IsTechnicalDetailsExpanded = true;
+    }
+
+    [RelayCommand]
+    private void ToggleTransferDetails() => IsTransferDetailsExpanded = !IsTransferDetailsExpanded;
+
+    [RelayCommand]
+    private void ToggleQueueExpanded() => IsQueueExpanded = !IsQueueExpanded;
+
     [RelayCommand]
     public async Task ScanDriversAsync()
     {
@@ -144,6 +273,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             var meta = await _indexProvider.GetMetadataAsync();
             IndexMetadata = meta;
             IndexLastUpdatedDisplay = meta.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
+
             IReadOnlyList<DriverIndexEntry> entries = [];
             if (meta.IsAvailable)
             {
@@ -171,7 +301,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                     var (catalog, _) = await sdiProvider.FetchOfficialCatalogMetadataAsync();
                     if (catalog is not null)
                     {
-                        PendingDatabaseSizeDisplay = $"{catalog.TotalIndexBytes / (1024.0 * 1024.0):F2} MB ({catalog.IndexFileCount} index files)";
+                        PendingDatabaseSizeDisplay = $"{DriverDisplayFormatting.FormatIecBytes(catalog.TotalIndexBytes)} ({catalog.IndexFileCount} index files)";
                         PendingDatabaseRevisionDisplay = $"Snappy Driver Installer ({catalog.RevisionLabel})";
                     }
                     else
@@ -184,38 +314,40 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             {
                 ShowFirstRunInitPanel = false;
             }
-            var ignored = await _historyService.GetIgnoredKeysAsync();
 
             StatusNotice = "Stage 3/5: Matching drivers...";
-            var histMap = new Dictionary<string, IReadOnlyList<DriverVersionHistoryRecord>>(StringComparer.OrdinalIgnoreCase);
+            var ignored = await _historyService.GetIgnoredKeysAsync();
+            var versionHist = new Dictionary<string, IReadOnlyList<DriverVersionHistoryRecord>>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in devices)
             {
                 var h = await _historyService.GetVersionHistoryAsync(d.DeviceInstanceId);
-                if (h.Count > 0) histMap[d.DeviceInstanceId] = h;
+                if (h.Count > 0) versionHist[d.DeviceInstanceId] = h;
             }
 
             StatusNotice = "Stage 4/5: Checking compatibility...";
-            string arch = RuntimeInformation.OSArchitecture.ToString().Equals("Arm64", StringComparison.OrdinalIgnoreCase) ? "ARM64" : "x64";
+            int osMajor = Environment.OSVersion.Version.Major;
+            int osBuild = Environment.OSVersion.Version.Build;
+            string osArch = RuntimeInformation.OSArchitecture switch
+            {
+                Architecture.Arm64 => "arm64",
+                Architecture.X86 => "x86",
+                _ => "x64"
+            };
+
             var (results, summary) = _matchingService.EvaluateInventory(
-                devices,
-                entries,
-                histMap,
-                ignored,
+                devices, entries, versionHist, ignored,
                 isIndexAvailable: meta.IsAvailable,
                 isScanIncomplete: false,
-                osMajorVersion: Environment.OSVersion.Version.Major,
-                osBuildNumber: Environment.OSVersion.Version.Build,
-                osArchitecture: arch);
+                osMajorVersion: osMajor,
+                osBuildNumber: osBuild,
+                osArchitecture: osArch);
 
             StatusNotice = "Stage 5/5: Preparing results...";
             _allResults = results.ToList();
             HealthSummary = summary;
-            LastScanDisplay = summary.LastSuccessfulScanUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Not scanned";
+            LastScanDisplay = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             StatusNotice = summary.StatusHeadline;
-
             ApplyFilters();
-            await LoadBackupsAndHistoryAsync();
-            RefreshCacheSize();
             DriverHealthUpdated?.Invoke(summary);
         }
         catch (Exception ex)
@@ -226,7 +358,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                 IsScanIncompleteOrFailed = true,
                 StatusHeadline = $"Scan failed: {ex.Message}"
             };
-            StatusNotice = HealthSummary.StatusHeadline;
+            StatusNotice = $"Driver scan failed: {ex.Message}";
             DriverHealthUpdated?.Invoke(HealthSummary);
         }
         finally
@@ -253,19 +385,32 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [RelayCommand]
     private async Task RefreshIndexAsync()
     {
+        if (!await _operationGate.WaitAsync(0)) return;
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
         _activeOpCts = new CancellationTokenSource();
         IsTransferActive = true;
         IsTransferPaused = false;
+        ActiveOperationState = DriverQueueItemState.Connecting;
+        ActiveTransferHeadline = "Checking SDI Driver Database";
+        ActiveTransferMetaLine = "Checking official SDI catalog...";
+        IsTransferIndeterminate = true;
 
         try
         {
             StatusNotice = "Checking for SDI driver database updates...";
             var prog = new Progress<DriverDownloadProgress>(p =>
             {
+                IsTransferIndeterminate = p.TotalBytes <= 0;
+                DownloadProgressPercent = p.TotalBytes > 0 ? Math.Clamp(p.BytesReceived * 100.0 / p.TotalBytes, 0, 100) : 0;
+                ActiveTransferPercentDisplay = $"{DownloadProgressPercent:F1}%";
+                ActiveTransferSizeSummary = p.TotalBytes > 0
+                    ? $"{DriverDisplayFormatting.FormatIecBytes(p.BytesReceived)} / {DriverDisplayFormatting.FormatIecBytes(p.TotalBytes)}"
+                    : DriverDisplayFormatting.FormatIecBytes(p.BytesReceived);
+                ActiveTransferMetaLine = $"{DriverDisplayFormatting.FormatIecSpeed((long)p.BytesPerSecond)} · {DriverDisplayFormatting.FormatEta(p.EstimatedRemaining)}";
                 DownloadStatusText = p.StatusText;
-                DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
+                ActiveOperationState = DriverQueueItemState.Downloading;
+                UpdateTrayDownloadStatus($"Downloading SDI Index: {DownloadProgressPercent:F0}% ({DriverDisplayFormatting.FormatIecSpeed((long)p.BytesPerSecond)})");
             });
             IndexMetadata = await _indexProvider.RefreshIndexAsync(AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
             IndexLastUpdatedDisplay = IndexMetadata.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
@@ -277,6 +422,10 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         {
             IsTransferActive = false;
             IsTransferPaused = false;
+            IsTransferIndeterminate = false;
+            ActiveOperationState = DriverQueueItemState.Completed;
+            UpdateTrayDownloadStatus(null);
+            _operationGate.Release();
         }
     }
 
@@ -292,9 +441,11 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [RelayCommand]
     private void ClearDownloadedCache()
     {
+        // Never delete retained driver backups (DefaultBackupDirectory is separate from DefaultCacheDirectory)
         _downloadService.ClearCache(Path.Combine(DefaultCacheDirectory, "downloads"));
+        _downloadService.ClearCache(Path.Combine(DefaultCacheDirectory, "staging"));
         RefreshCacheSize();
-        StatusNotice = "Cleared downloaded driver cache.";
+        StatusNotice = "Cleared downloaded driver cache (driver backups preserved).";
     }
 
     [RelayCommand]
@@ -351,104 +502,374 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [RelayCommand]
     private async Task PauseTransferAsync()
     {
+        if (!ShowPauseButton) return;
         if (_indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdi)
-        {
             await sdi.PauseActiveTransferAsync();
-            IsTransferPaused = true;
-            DownloadStatusText = "Transfer paused.";
-        }
+        IsTransferPaused = true;
+        ActiveOperationState = DriverQueueItemState.Paused;
+        foreach (var q in DownloadQueue.Where(x => x.State is DriverQueueItemState.Downloading or DriverQueueItemState.Connecting))
+            q.State = DriverQueueItemState.Paused;
+        ActiveTransferMetaLine = "Paused · Click Resume to continue";
+        UpdateTrayDownloadStatus($"Driver download paused ({ActiveTransferPercentDisplay})");
     }
 
     [RelayCommand]
     private async Task ResumeTransferAsync()
     {
+        if (!ShowResumeButton) return;
         if (_indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdi)
-        {
             await sdi.ResumeActiveTransferAsync();
-            IsTransferPaused = false;
-            DownloadStatusText = "Resuming transfer...";
-        }
+        IsTransferPaused = false;
+        ActiveOperationState = DriverQueueItemState.Downloading;
+        foreach (var q in DownloadQueue.Where(x => x.State == DriverQueueItemState.Paused))
+            q.State = DriverQueueItemState.Downloading;
+        ActiveTransferMetaLine = "Resuming transfer...";
     }
 
     [RelayCommand]
     private void CancelActiveOperation()
     {
+        if (!CanCancelTransfer) return;
         _activeOpCts?.Cancel();
+        ActiveTransferMetaLine = "Cancelling transfer and closing P2P session...";
         DownloadStatusText = "Cancelling...";
     }
 
-    public async Task ExecuteInstallForDriverAsync(DriverEvaluationResult item, bool createBackup, bool userConfirmed, bool highRiskConfirmed)
+    [RelayCommand]
+    private void RemoveQueuedItem(DriverDownloadQueueRow? row)
     {
-        if (item.AvailablePackage is null)
+        if (row is null || !row.CanRemove) return;
+        DownloadQueue.Remove(row);
+        ReadyToInstallItems.Remove(row);
+        ShowReadyToInstallPanel = ReadyToInstallItems.Count > 0 && !IsTransferActive;
+        NotifyTransferButtonStates();
+    }
+
+    [RelayCommand]
+    private void ClearCompletedQueue()
+    {
+        var toRemove = DownloadQueue.Where(q => q.State is DriverQueueItemState.Completed or DriverQueueItemState.Cancelled or DriverQueueItemState.Failed).ToList();
+        foreach (var r in toRemove) DownloadQueue.Remove(r);
+        NotifyTransferButtonStates();
+    }
+
+    [RelayCommand]
+    private void CancelAllQueue()
+    {
+        CancelActiveOperation();
+        foreach (var q in DownloadQueue.Where(x => x.State == DriverQueueItemState.Queued))
+            q.State = DriverQueueItemState.Cancelled;
+    }
+
+    [RelayCommand]
+    private void InstallLater()
+    {
+        ShowReadyToInstallPanel = false;
+        StatusNotice = $"{ReadyToInstallItems.Count} verified driver package(s) staged and ready to install later.";
+    }
+
+    [RelayCommand]
+    private void CancelReadyToInstall()
+    {
+        ReadyToInstallItems.Clear();
+        ShowReadyToInstallPanel = false;
+        StatusNotice = "Installation cancelled. Downloaded packages remain cached.";
+    }
+
+    /// <summary>
+    /// Deduplicated batch download + extraction + verification pipeline.
+    /// - When prepareForInstall == false ("Download Selected"): downloads & verifies ONLY; NEVER triggers installation.
+    /// - When prepareForInstall == true ("Download & Install"): downloads & verifies, then displays Ready to Install
+    ///   panel requiring explicit user approval via InstallVerifiedDriversAsync (NEVER auto-installs at 100%).
+    /// </summary>
+    public async Task StartBatchDownloadAsync(
+        IReadOnlyList<DriverEvaluationResult> selectedDrivers,
+        bool prepareForInstall,
+        bool userExplicitlyConsentedP2p)
+    {
+        if (selectedDrivers.Count == 0)
         {
-            StatusNotice = "No compatible driver package available for this device.";
+            StatusNotice = "Select at least one driver first.";
             return;
         }
+        if (!await _operationGate.WaitAsync(0))
+        {
+            StatusNotice = "Another driver transfer or installation is already in progress.";
+            return;
+        }
+
+        var plan = BuildBatchPlanForSelection(selectedDrivers);
+        if (!plan.HasSufficientDiskSpace)
+        {
+            _operationGate.Release();
+            StatusNotice = $"Insufficient disk space: {DriverDisplayFormatting.FormatIecBytes(plan.EstimatedRequiredTempDiskBytes)} required, {DriverDisplayFormatting.FormatIecBytes(plan.AvailableDiskBytes)} available.";
+            return;
+        }
+
         _activeOpCts?.Dispose();
         _activeOpCts = new CancellationTokenSource();
         IsTransferActive = true;
         IsTransferPaused = false;
+        ShowReadyToInstallPanel = false;
+        ReadyToInstallItems.Clear();
+        DownloadQueue.Clear();
+
+        foreach (var packGroup in plan.UniquePackages)
+        {
+            foreach (var drv in packGroup.Drivers)
+            {
+                DownloadQueue.Add(new DriverDownloadQueueRow(
+                    drv, packGroup.PackageIdentityKey, packGroup.DriverPackName,
+                    packGroup.ExpectedSizeBytes, packGroup.IsAlreadyCached));
+            }
+        }
+        NotifyTransferButtonStates();
+
+        var batchSw = Stopwatch.StartNew();
+        int packIdx = 0;
+        int verifiedReadyCount = 0;
 
         try
         {
-            string? stagedInfPath = null;
-            string dlMsg;
-
-            if (item.AvailablePackage.RequiresPeerToPeerTransfer &&
-                _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiProv)
+            foreach (var packGroup in plan.UniquePackages)
             {
-                string stageDir = Path.Combine(DefaultCacheDirectory, "staging", Guid.NewGuid().ToString("N"));
-                var tProg = new Progress<SdiTorrentTransferProgress>(p =>
-                {
-                    DownloadProgressPercent = p.PercentComplete;
-                    string eta = p.EstimatedRemaining.HasValue ? $" · ETA {p.EstimatedRemaining.Value:mm\\:ss}" : "";
-                    DownloadStatusText = $"{p.StatusMessage} · {p.DownloadSpeedBytesPerSecond / 1024.0:F0} KB/s{eta}";
-                });
+                _activeOpCts.Token.ThrowIfCancellationRequested();
+                packIdx++;
+                var packRows = DownloadQueue.Where(r => r.PackageIdentityKey == packGroup.PackageIdentityKey).ToList();
+                string primaryDevice = packRows.Count == 1 ? packRows[0].DeviceName : $"{packRows[0].DeviceName} (+{packRows.Count - 1} more)";
 
-                var (ok, infPath, msg) = await sdiProv.DownloadAndExtractDriverPackAsync(
-                    item.AvailablePackage,
-                    userExplicitlyConsentedP2p: AllowPeerToPeerOptIn || userConfirmed,
-                    stageDir,
-                    tProg,
-                    _activeOpCts.Token);
-                stagedInfPath = ok ? infPath : null;
-                dlMsg = msg;
+                TransferRevisionDisplay = packGroup.CatalogRevision;
+                TransferPackFileDisplay = packGroup.DriverPackName;
+                TransferPayloadDisplay = DriverDisplayFormatting.FormatIecBytes(packGroup.ExpectedSizeBytes);
+                ActiveTransferHeadline = packGroup.IsAlreadyCached
+                    ? $"Verifying cached package for {primaryDevice}"
+                    : $"Downloading {primaryDevice}";
+                ActiveOperationState = packGroup.IsAlreadyCached ? DriverQueueItemState.Extracting : DriverQueueItemState.Connecting;
+
+                foreach (var row in packRows)
+                    row.State = ActiveOperationState;
+
+                foreach (var row in packRows)
+                {
+                    _activeOpCts.Token.ThrowIfCancellationRequested();
+                    var pkg = row.Evaluation.AvailablePackage!;
+                    string stageDir = Path.Combine(DefaultCacheDirectory, "staging", $"{row.QueueId}");
+                    string? stagedInfPath = null;
+                    string dlMsg;
+
+                    if (pkg.RequiresPeerToPeerTransfer &&
+                        _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiProv)
+                    {
+                        var tProg = new Progress<SdiTorrentTransferProgress>(p =>
+                        {
+                            IsTransferIndeterminate = p.TotalSelectedBytes <= 0;
+                            DownloadProgressPercent = p.PercentComplete;
+                            ActiveTransferPercentDisplay = $"{p.PercentComplete:F1}%";
+                            ActiveTransferSizeSummary = p.TotalSelectedBytes > 0
+                                ? $"{DriverDisplayFormatting.FormatIecBytes(p.BytesDownloaded)} / {DriverDisplayFormatting.FormatIecBytes(p.TotalSelectedBytes)}"
+                                : DriverDisplayFormatting.FormatIecBytes(p.BytesDownloaded);
+                            ActiveTransferMetaLine = $"{DriverDisplayFormatting.FormatIecSpeed(p.DownloadSpeedBytesPerSecond)} · {DriverDisplayFormatting.FormatEta(p.EstimatedRemaining)} · Package {packIdx} of {plan.UniquePackageCount}";
+                            TransferPeersDisplay = $"{p.ConnectedPeers} connected / {p.AvailablePeers} discovered";
+                            TransferUploadSpeedDisplay = DriverDisplayFormatting.FormatIecSpeed(p.UploadSpeedBytesPerSecond);
+                            TransferDurationDisplay = batchSw.Elapsed.ToString(@"mm\:ss");
+                            TransferHashFailsDisplay = p.HashFailCount.ToString();
+
+                            var mappedState = p.State switch
+                            {
+                                SdiTorrentTransferState.Paused => DriverQueueItemState.Paused,
+                                SdiTorrentTransferState.Verifying => DriverQueueItemState.Verifying,
+                                SdiTorrentTransferState.Downloading => p.ConnectedPeers == 0 && p.BytesDownloaded == 0 ? DriverQueueItemState.WaitingForPeers : DriverQueueItemState.Downloading,
+                                _ => DriverQueueItemState.Connecting
+                            };
+                            ActiveOperationState = mappedState;
+                            foreach (var pr in packRows)
+                            {
+                                pr.ProgressPercent = p.PercentComplete;
+                                pr.State = mappedState;
+                            }
+                            UpdateTrayDownloadStatus($"Downloading {primaryDevice}: {p.PercentComplete:F0}% ({DriverDisplayFormatting.FormatIecSpeed(p.DownloadSpeedBytesPerSecond)})");
+                        });
+
+                        var (ok, infPath, msg) = await sdiProv.DownloadAndExtractDriverPackAsync(
+                            pkg,
+                            userExplicitlyConsentedP2p: AllowPeerToPeerOptIn || userExplicitlyConsentedP2p,
+                            stageDir,
+                            tProg,
+                            _activeOpCts.Token);
+                        stagedInfPath = ok ? infPath : null;
+                        dlMsg = msg;
+                    }
+                    else
+                    {
+                        var hProg = new Progress<DriverDownloadProgress>(p =>
+                        {
+                            IsTransferIndeterminate = p.TotalBytes <= 0;
+                            double pct = p.TotalBytes > 0 ? Math.Clamp(p.BytesReceived * 100.0 / p.TotalBytes, 0, 100) : 0;
+                            DownloadProgressPercent = pct;
+                            ActiveTransferPercentDisplay = $"{pct:F1}%";
+                            ActiveTransferSizeSummary = p.TotalBytes > 0
+                                ? $"{DriverDisplayFormatting.FormatIecBytes(p.BytesReceived)} / {DriverDisplayFormatting.FormatIecBytes(p.TotalBytes)}"
+                                : DriverDisplayFormatting.FormatIecBytes(p.BytesReceived);
+                            ActiveTransferMetaLine = $"{DriverDisplayFormatting.FormatIecSpeed((long)p.BytesPerSecond)} · {DriverDisplayFormatting.FormatEta(p.EstimatedRemaining)} · Package {packIdx} of {plan.UniquePackageCount}";
+                            ActiveOperationState = DriverQueueItemState.Downloading;
+                            row.ProgressPercent = pct;
+                            row.State = DriverQueueItemState.Downloading;
+                        });
+
+                        string downloadDir = Path.Combine(DefaultCacheDirectory, "downloads");
+                        var (ok, path, msg) = await _downloadService.DownloadOrStagePackageAsync(
+                            pkg, downloadDir, userExplicitlyConsentedP2p, AllowPeerToPeerOptIn, hProg, _activeOpCts.Token);
+                        stagedInfPath = ok ? path : null;
+                        dlMsg = msg;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(stagedInfPath))
+                    {
+                        row.State = DriverQueueItemState.Failed;
+                        row.DetailMessage = dlMsg;
+                        continue;
+                    }
+
+                    // Genuine post-download Windows Authenticode + Catalog + [SourceDisksFiles] verification
+                    ActiveOperationState = DriverQueueItemState.Verifying;
+                    row.State = DriverQueueItemState.Verifying;
+                    string stagedDir = Path.GetDirectoryName(stagedInfPath)!;
+                    string infName = Path.GetFileName(stagedInfPath);
+                    var sig = _signatureVerifier.VerifyStagedPackage(stagedDir, infName);
+                    row.SignatureVerification = sig;
+                    row.Evaluation.DownloadedPackageVerification = sig;
+                    row.StagedInfPath = stagedInfPath;
+                    row.ProgressPercent = 100;
+
+                    if (!sig.IsValid)
+                    {
+                        row.State = DriverQueueItemState.Failed;
+                        row.DetailMessage = $"Blocked — Signature verification failed: {sig.Summary}";
+                        continue;
+                    }
+
+                    if (prepareForInstall)
+                    {
+                        row.State = DriverQueueItemState.ReadyToInstall;
+                        row.DetailMessage = $"Verified ({sig.SignerName}) — ready for installation";
+                        ReadyToInstallItems.Add(row);
+                        verifiedReadyCount++;
+                    }
+                    else
+                    {
+                        row.State = DriverQueueItemState.Completed;
+                        row.DetailMessage = $"Downloaded & verified ({sig.SignerName}) — not installed";
+                        verifiedReadyCount++;
+                    }
+                }
+            }
+
+            if (prepareForInstall && verifiedReadyCount > 0)
+            {
+                ReadyToInstallSummary = $"{verifiedReadyCount} driver package(s) downloaded and signature-verified. Review and click Install Verified Drivers to proceed.";
+                ShowReadyToInstallPanel = true;
+                StatusNotice = ReadyToInstallSummary;
+            }
+            else if (!prepareForInstall)
+            {
+                StatusNotice = $"Download complete: {verifiedReadyCount} package(s) verified and staged. No drivers were installed.";
             }
             else
             {
-                var prog = new Progress<DriverDownloadProgress>(p =>
-                {
-                    DownloadStatusText = p.StatusText;
-                    DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
-                });
-
-                string downloadDir = Path.Combine(DefaultCacheDirectory, "downloads");
-                var (dlOk, stagedPath, msg) = await _downloadService.DownloadOrStagePackageAsync(
-                    item.AvailablePackage, downloadDir, userConfirmed, AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
-                stagedInfPath = dlOk ? stagedPath : null;
-                dlMsg = msg;
+                StatusNotice = "Transfer finished, but no packages passed signature verification.";
             }
+        }
+        catch (OperationCanceledException)
+        {
+            foreach (var q in DownloadQueue.Where(x => x.State is DriverQueueItemState.Queued or DriverQueueItemState.Connecting or DriverQueueItemState.Downloading or DriverQueueItemState.Paused))
+                q.State = DriverQueueItemState.Cancelled;
+            StatusNotice = "Driver download cancelled. P2P session closed.";
+        }
+        finally
+        {
+            IsTransferActive = false;
+            IsTransferPaused = false;
+            IsTransferIndeterminate = false;
+            ActiveOperationState = DriverQueueItemState.Completed;
+            UpdateTrayDownloadStatus(null);
+            RefreshCacheSize();
+            _operationGate.Release();
+        }
+    }
 
-            if (string.IsNullOrWhiteSpace(stagedInfPath))
+    [RelayCommand]
+    public async Task InstallVerifiedDriversAsync(bool highRiskConfirmed = false)
+    {
+        if (ReadyToInstallItems.Count == 0) return;
+        if (!await _operationGate.WaitAsync(0))
+        {
+            StatusNotice = "An installation is already in progress.";
+            return;
+        }
+
+        ShowReadyToInstallPanel = false;
+        IsTransferActive = true;
+        ActiveOperationState = DriverQueueItemState.Installing;
+        var items = ReadyToInstallItems.ToList();
+        int succeeded = 0, restartReq = 0, failed = 0;
+
+        try
+        {
+            foreach (var row in items)
             {
-                StatusNotice = dlMsg;
-                return;
+                if (string.IsNullOrWhiteSpace(row.StagedInfPath)) continue;
+                ActiveTransferHeadline = $"Installing {row.DeviceName}";
+                ActiveTransferMetaLine = "Backing up current driver and invoking Windows pnputil...";
+                row.State = DriverQueueItemState.Installing;
+
+                var result = await _installationService.InstallDriverAsync(
+                    new DriverInstallRequest(
+                        row.Evaluation,
+                        Path.GetDirectoryName(row.StagedInfPath)!,
+                        CreateBackup: true,
+                        CreateRestorePoint: true,
+                        UserExplicitlyConfirmed: true,
+                        HighRiskExplicitlyConfirmed: highRiskConfirmed || !row.Evaluation.IsHighRisk),
+                    CancellationToken.None);
+
+                if (result.Outcome == DriverInstallOutcomeState.RestartPending)
+                {
+                    row.State = DriverQueueItemState.RestartRequired;
+                    restartReq++;
+                }
+                else if (result.Outcome is DriverInstallOutcomeState.Active or DriverInstallOutcomeState.Staged)
+                {
+                    row.State = DriverQueueItemState.Completed;
+                    succeeded++;
+                }
+                else
+                {
+                    row.State = DriverQueueItemState.Failed;
+                    failed++;
+                }
+                row.DetailMessage = $"[{result.Outcome}] {result.Details}";
             }
 
-            var result = await _installationService.InstallDriverAsync(
-                new DriverInstallRequest(item, Path.GetDirectoryName(stagedInfPath)!, createBackup, CreateRestorePoint: true, userConfirmed, highRiskConfirmed),
-                _activeOpCts.Token);
-
-            StatusNotice = $"[{result.Outcome}] {result.Details}";
+            ReadyToInstallItems.Clear();
+            StatusNotice = $"Installation complete: {succeeded} updated, {restartReq} restart required, {failed} failed.";
             await LoadBackupsAndHistoryAsync();
             await ScanDriversAsync();
         }
         finally
         {
             IsTransferActive = false;
-            IsTransferPaused = false;
-            RefreshCacheSize();
+            ActiveOperationState = DriverQueueItemState.Completed;
+            _operationGate.Release();
         }
+    }
+
+    public Task ExecuteInstallForDriverAsync(DriverEvaluationResult item, bool createBackup, bool userConfirmed, bool highRiskConfirmed)
+        => StartBatchDownloadAsync([item], prepareForInstall: true, userExplicitlyConsentedP2p: userConfirmed);
+
+    private void UpdateTrayDownloadStatus(string? text)
+    {
+        ActiveTrayDownloadSummary = text;
+        ActiveDownloadStatusChanged?.Invoke(text);
     }
 
     private void ApplyFilters()
@@ -456,9 +877,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         IEnumerable<DriverEvaluationResult> q = _allResults;
 
         if (!string.IsNullOrWhiteSpace(SelectedCategoryFilter) && SelectedCategoryFilter != "All Categories")
-        {
             q = q.Where(r => CategoryDisplay(r.Device.Category).Equals(SelectedCategoryFilter, StringComparison.OrdinalIgnoreCase));
-        }
 
         if (!string.IsNullOrWhiteSpace(SearchQuery))
         {
@@ -473,20 +892,24 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         var list = q.ToList();
         FilteredDrivers.Clear();
         AvailableUpdatesList.Clear();
+        ManualReviewList.Clear();
         MissingDriversList.Clear();
         ProblemDriversList.Clear();
 
         foreach (var item in list)
         {
             FilteredDrivers.Add(item);
-            if (item.Status is DriverStatus.UpdateAvailable or DriverStatus.RecommendedUpdate or DriverStatus.OptionalUpdate or DriverStatus.ReviewRequired or DriverStatus.Downgraded)
+            if (item.Status is DriverStatus.RecommendedUpdate or DriverStatus.UpdateAvailable or DriverStatus.OptionalUpdate or DriverStatus.Downgraded)
                 AvailableUpdatesList.Add(item);
+            else if (item.Status == DriverStatus.ReviewRequired)
+                ManualReviewList.Add(item);
             if (item.Status == DriverStatus.MissingDriver)
                 MissingDriversList.Add(item);
             if (item.Status is DriverStatus.DriverProblem or DriverStatus.Incompatible or DriverStatus.RestartRequired or DriverStatus.DisabledDevice)
                 ProblemDriversList.Add(item);
         }
 
+        OnPropertyChanged(nameof(HasManualReviewItems));
         if (SelectedDriver is null && FilteredDrivers.Count > 0)
             SelectedDriver = FilteredDrivers[0];
     }
@@ -505,10 +928,10 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     private void RefreshCacheSize()
     {
         long bytes = _downloadService.GetCacheSizeBytes(DefaultCacheDirectory);
-        CacheSizeDisplay = $"{bytes / (1024.0 * 1024.0):F1} MB";
+        CacheSizeDisplay = DriverDisplayFormatting.FormatIecBytes(bytes);
     }
 
-    private static string CategoryDisplay(DriverDeviceCategory c) => c switch
+    private static string CategoryDisplay(DriverDeviceCategory cat) => cat switch
     {
         DriverDeviceCategory.WiFi => "Wi-Fi",
         DriverDeviceCategory.StorageControllers => "Storage Controllers",
@@ -516,6 +939,6 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         DriverDeviceCategory.KeyboardAndMouse => "Keyboard & Mouse",
         DriverDeviceCategory.SystemDevices => "System Devices",
         DriverDeviceCategory.OtherDevices => "Other Devices",
-        _ => c.ToString()
+        _ => cat.ToString()
     };
 }

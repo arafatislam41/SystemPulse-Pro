@@ -147,6 +147,26 @@ public sealed record DriverEvaluationResult
     public string CompatibilityDetails { get; init; } = string.Empty;
     public string? ConfirmedPreviousNewerVersion { get; init; }
     public bool IsSelectedForInstall { get; set; }
+    public DriverSignatureVerificationResult? DownloadedPackageVerification { get; set; }
+
+    // Human-readable UI display properties (never raw enum names)
+    public string StatusDisplay => Drivers.DriverDisplayFormatting.FormatStatusLabel(Status);
+    public string ActionDisplay => Drivers.DriverDisplayFormatting.FormatActionLabel(Status);
+    public string MatchTierDisplay => Drivers.DriverDisplayFormatting.FormatMatchTierLabel(MatchTier);
+    public string DownloadSizeDisplay => AvailablePackage is null
+        ? "N/A"
+        : Drivers.DriverDisplayFormatting.FormatIecBytes(
+            AvailablePackage.FullDriverPackBytes > 0 ? AvailablePackage.FullDriverPackBytes : AvailablePackage.RequiredDownloadBytes);
+    public string InstalledDateDisplay => Device.DriverDateUtc?.ToString("yyyy-MM-dd") ?? "N/A";
+    public string AvailableDateDisplay => AvailablePackage?.ReleaseDateUtc?.ToString("yyyy-MM-dd") ?? "N/A";
+    public string InstalledSignatureDisplay => string.IsNullOrWhiteSpace(Device.SignerName)
+        ? (Device.IsSigned ? "Signed (publisher unavailable)" : "Unsigned / Unverified")
+        : Device.SignerName;
+    public string IndexSignatureDisplay => Drivers.DriverDisplayFormatting.FormatIndexReportedSignature(AvailablePackage);
+    public string PackageVerificationDisplay => Drivers.DriverDisplayFormatting.FormatDownloadedPackageVerification(DownloadedPackageVerification);
+    public bool IsEligibleForBulkSelect =>
+        !IsHighRisk && !IsIgnoredVersion &&
+        Status is DriverStatus.RecommendedUpdate or DriverStatus.UpdateAvailable or DriverStatus.OptionalUpdate or DriverStatus.MissingDriver or DriverStatus.Downgraded;
 }
 
 public sealed record DriverHealthSummary
@@ -157,6 +177,10 @@ public sealed record DriverHealthSummary
     public DateTime? LastSuccessfulScanUtc { get; init; }
     public int TotalPresentDevices { get; init; }
     public int UpToDateCount { get; init; }
+    public int RecommendedUpdatesCount { get; init; }
+    public int OptionalUpdatesCount { get; init; }
+    public int ManualReviewCount { get; init; }
+    public int CurrentDriverNewerCount { get; init; }
     public int UpdatesAvailableCount { get; init; }
     public int MissingDriversCount { get; init; }
     public int DowngradedCount { get; init; }
@@ -164,6 +188,11 @@ public sealed record DriverHealthSummary
     public int DisabledDevicesCount { get; init; }
     public int UnknownUpdateStatusCount { get; init; }
     public string StatusHeadline { get; init; } = "Not scanned";
+    public string CompactDashboardSummary => !HasCompletedScan
+        ? "Not scanned"
+        : !IsIndexAvailable
+            ? $"{TotalPresentDevices} devices · Index unavailable"
+            : $"{RecommendedUpdatesCount} Recommended · {OptionalUpdatesCount} Optional · {MissingDriversCount} Missing";
 }
 
 public sealed record DriverBackupRecord
