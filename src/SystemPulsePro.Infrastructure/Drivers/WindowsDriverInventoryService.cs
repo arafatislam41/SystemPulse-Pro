@@ -134,6 +134,8 @@ public sealed class WindowsDriverInventoryService : IDriverInventoryService
                     string? version = signed?.Version;
                     string? infName = signed?.InfName;
                     bool hasDriver = !string.IsNullOrWhiteSpace(version) || !string.IsNullOrWhiteSpace(infName);
+                    string rawStatus = obj["Status"]?.ToString() ?? "OK";
+                    bool isStatusOk = rawStatus.Equals("OK", StringComparison.OrdinalIgnoreCase) && cmErr == 0;
                     bool isDisabled = cmErr == 22;
                     bool isInbox = string.Equals(provider, "Microsoft", StringComparison.OrdinalIgnoreCase)
                                 || (!string.IsNullOrWhiteSpace(infName) && !infName.StartsWith("oem", StringComparison.OrdinalIgnoreCase));
@@ -156,6 +158,7 @@ public sealed class WindowsDriverInventoryService : IDriverInventoryService
                         IsSigned = signed?.IsSigned ?? false,
                         IsInboxMicrosoftDriver = isInbox,
                         IsPresent = present,
+                        IsStatusOk = isStatusOk,
                         IsDisabled = isDisabled,
                         ProblemCode = cmErr,
                         ProblemDescription = cmErr != 0 ? DescribeProblemCode(cmErr) : null,

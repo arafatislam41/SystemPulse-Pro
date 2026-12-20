@@ -117,11 +117,6 @@
                         <TextBlock Text="{Binding DriverHealth.StatusHeadline}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
                     <WrapPanel>
-                        <Button Command="{Binding OpenDriverInstalledAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
-                            <TextBlock>
-                                <Run Text="{DynamicResource Loc.Drivers.Stat.UpToDate}"/><Run Text=": "/><Run Text="{Binding DriverHealth.UpToDateCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}"/>
-                            </TextBlock>
-                        </Button>
                         <Button Command="{Binding OpenDriverUpdatesAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
                             <TextBlock>
                                 <Run Text="{DynamicResource Loc.Drivers.Stat.Updates}"/><Run Text=": "/><Run Text="{Binding DriverHealth.UpdatesAvailableCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
@@ -132,14 +127,14 @@
                                 <Run Text="{DynamicResource Loc.Drivers.Stat.Missing}"/><Run Text=": "/><Run Text="{Binding DriverHealth.MissingDriversCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusCriticalBrush}"/>
                             </TextBlock>
                         </Button>
-                        <Button Command="{Binding OpenDriverUpdatesAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
-                            <TextBlock>
-                                <Run Text="{DynamicResource Loc.Drivers.Stat.Downgraded}"/><Run Text=": "/><Run Text="{Binding DriverHealth.DowngradedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}"/>
-                            </TextBlock>
-                        </Button>
                         <Button Command="{Binding OpenDriverProblemsAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
                             <TextBlock>
                                 <Run Text="{DynamicResource Loc.Drivers.Stat.Problems}"/><Run Text=": "/><Run Text="{Binding DriverHealth.DriverProblemsCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}"/>
+                            </TextBlock>
+                        </Button>
+                        <Button Command="{Binding OpenDriverUpdatesAsync}" Style="{StaticResource SubtleButton}" Padding="8,3" FontSize="11" Margin="0,0,6,2">
+                            <TextBlock>
+                                <Run Text="{DynamicResource Loc.Drivers.Stat.Downgraded}"/><Run Text=": "/><Run Text="{Binding DriverHealth.DowngradedCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}"/>
                             </TextBlock>
                         </Button>
                     </WrapPanel>

@@ -162,24 +162,58 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
         if ((File.GetAttributes(fullInf) & FileAttributes.ReparsePoint) != 0)
             return new(false, false, false, "None", "Rejected INF file: symbolic link detected.");
 
-        // Parse CatalogFile= from INF [Version] section
+        // Parse CatalogFile= and [SourceDisksFiles] from INF to validate full package membership (not just .cat cert!)
         string? catName = null;
+        var referencedFiles = new List<string>();
+        bool inSourceDisksFiles = false;
         foreach (var line in File.ReadLines(fullInf))
         {
             var t = line.Trim();
-            if (t.StartsWith("CatalogFile", StringComparison.OrdinalIgnoreCase) && t.Contains('='))
+            if (t.Length == 0 || t.StartsWith(';')) continue;
+            if (t.StartsWith('[') && t.EndsWith(']'))
+            {
+                inSourceDisksFiles = t.StartsWith("[SourceDisksFiles", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+            if (catName is null && t.StartsWith("CatalogFile", StringComparison.OrdinalIgnoreCase) && t.Contains('='))
             {
                 catName = t[(t.IndexOf('=') + 1)..].Split(';')[0].Trim();
-                break;
+                continue;
+            }
+            if (inSourceDisksFiles && t.Contains('='))
+            {
+                string fileName = t[..t.IndexOf('=')].Trim().Trim('"');
+                if (!string.IsNullOrWhiteSpace(fileName) && SdiTextIndexParser.IsSafeRelativePath(fileName))
+                    referencedFiles.Add(fileName);
             }
         }
 
         if (string.IsNullOrWhiteSpace(catName) || !SdiTextIndexParser.IsSafeRelativePath(catName))
             return new(false, false, false, "Unsigned", "INF does not declare a valid signed CatalogFile (.cat).");
 
-        string catPath = Path.Combine(Path.GetDirectoryName(fullInf)!, catName);
+        string infDir = Path.GetDirectoryName(fullInf)!;
+        string catPath = Path.Combine(infDir, catName);
         if (!File.Exists(catPath))
             return new(false, false, false, "Missing Catalog", $"Declared catalog file '{catName}' is missing.");
+
+        // Verify all INF-referenced driver binaries exist inside the staged package and are not symlinks
+        foreach (var refFile in referencedFiles)
+        {
+            string fullRef = Path.Combine(infDir, refFile);
+            if (!File.Exists(fullRef))
+                return new(false, true, false, "Incomplete Package", $"INF-referenced driver file '{refFile}' is missing from staged package.");
+            if ((File.GetAttributes(fullRef) & FileAttributes.ReparsePoint) != 0)
+                return new(false, true, false, "Unsafe Link", $"Rejected INF-referenced file '{refFile}': symbolic link detected.");
+        }
+
+        // Verify catalog references the INF filename (UTF-16LE or ASCII member entry inside PKCS#7 catalog)
+        byte[] catBytes = File.ReadAllBytes(catPath);
+        string infNameOnly = Path.GetFileName(fullInf);
+        bool infListedInCat = ContainsBytes(catBytes, Encoding.Unicode.GetBytes(infNameOnly.ToLowerInvariant()))
+                           || ContainsBytes(catBytes, Encoding.Unicode.GetBytes(infNameOnly))
+                           || ContainsBytes(catBytes, Encoding.ASCII.GetBytes(infNameOnly));
+        if (!infListedInCat)
+            return new(false, true, false, "Catalog Mismatch", $"Catalog '{catName}' does not list INF member '{infNameOnly}'.");
 
         try
         {
@@ -189,13 +223,28 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
             bool trusted = chain.Build(cert);
             string signer = cert.GetNameInfo(X509NameType.SimpleName, false) ?? cert.Subject;
             return trusted
-                ? new(true, true, true, signer, $"Verified Windows-trusted catalog signature ({signer}).")
+                ? new(true, true, true, signer, $"Verified Windows-trusted catalog signature & package membership ({signer}, {referencedFiles.Count} file(s)).")
                 : new(false, true, false, signer, $"Catalog signature is untrusted or self-signed ({signer}).");
         }
         catch (Exception ex)
         {
             return new(false, true, false, "Invalid", $"Catalog signature verification failed: {ex.Message}");
         }
+    }
+
+    private static bool ContainsBytes(byte[] haystack, byte[] needle)
+    {
+        if (needle.Length == 0 || haystack.Length < needle.Length) return false;
+        for (int i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            bool match = true;
+            for (int j = 0; j < needle.Length; j++)
+            {
+                if (haystack[i + j] != needle[j]) { match = false; break; }
+            }
+            if (match) return true;
+        }
+        return false;
     }
 }
 
@@ -445,9 +494,23 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         if (exitCode != 0 && exitCode != 3010)
             return await RecordAndReturnAsync(stubDev, "Restore", backup.Version, DriverInstallOutcomeState.Failed, false, false, false, $"Restore failed (exit {exitCode}): {output}", cancellationToken);
 
-        bool restartPending = exitCode == 3010;
-        var outcome = restartPending ? DriverInstallOutcomeState.RestartPending : DriverInstallOutcomeState.Installed;
-        return await RecordAndReturnAsync(stubDev, "Restore", backup.Version, outcome, false, false, restartPending, $"Restored backup {backup.BackupId} ({backup.Version}).", cancellationToken);
+        // Post-rollback live re-enumeration: NEVER assume pnputil /add-driver activated the older version!
+        var postDevices = await _inventory.EnumerateDevicesAsync(includeHiddenDevices: false, cancellationToken).ConfigureAwait(false);
+        var postTarget = postDevices.FirstOrDefault(d => d.DeviceInstanceId.Equals(backup.DeviceInstanceId, StringComparison.OrdinalIgnoreCase));
+        bool restartPending = exitCode == 3010 || (postTarget?.IsRestartRequired == true);
+        bool versionActivated = postTarget is not null && string.Equals(postTarget.DriverVersion, backup.Version, StringComparison.OrdinalIgnoreCase);
+
+        var outcome = restartPending
+            ? DriverInstallOutcomeState.RestartPending
+            : (versionActivated ? DriverInstallOutcomeState.Active : DriverInstallOutcomeState.Staged);
+
+        string details = outcome switch
+        {
+            DriverInstallOutcomeState.Active => $"Rollback verified active: device now running {postTarget!.DriverVersion} from backup {backup.BackupId}.",
+            DriverInstallOutcomeState.RestartPending => $"Backup {backup.BackupId} ({backup.Version}) installed; restart required to activate.",
+            _ => $"Backup {backup.BackupId} ({backup.Version}) was staged in Driver Store, but Windows kept active version {postTarget?.DriverVersion ?? "Unknown"} (use Device Manager > Roll Back Driver if Windows ranks a newer driver higher)."
+        };
+        return await RecordAndReturnAsync(stubDev, "Restore", backup.Version, outcome, false, false, restartPending, details, cancellationToken);
     }
 
     private async Task<DriverInstallHistoryRecord> RecordAndReturnAsync(

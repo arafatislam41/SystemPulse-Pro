@@ -79,6 +79,7 @@ public sealed record InstalledDriverDevice
     public bool IsSigned { get; init; }
     public bool IsInboxMicrosoftDriver { get; init; }
     public bool IsPresent { get; init; } = true;
+    public bool IsStatusOk { get; init; } = true;
     public bool IsDisabled { get; init; }
     public int ProblemCode { get; init; }
     public string? ProblemDescription { get; init; }

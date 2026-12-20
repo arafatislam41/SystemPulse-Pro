@@ -128,17 +128,19 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     {
         if (IsScanning) return;
         IsScanning = true;
-        StatusNotice = "Scanning local Windows devices and comparing against SDI index...";
         try
         {
+            StatusNotice = "Stage 1/5: Reading devices...";
             var devices = await _inventoryService.EnumerateDevicesAsync(ShowHiddenDevices);
             await _historyService.RecordDeviceVersionsAsync(devices, "LocalScan");
 
+            StatusNotice = "Stage 2/5: Checking driver database...";
             var meta = await _indexProvider.GetMetadataAsync();
             IndexMetadata = meta;
             var entries = meta.IsAvailable ? await _indexProvider.LoadEntriesAsync() : [];
             var ignored = await _historyService.GetIgnoredKeysAsync();
 
+            StatusNotice = "Stage 3/5: Matching drivers...";
             var histMap = new Dictionary<string, IReadOnlyList<DriverVersionHistoryRecord>>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in devices)
             {
@@ -146,6 +148,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                 if (h.Count > 0) histMap[d.DeviceInstanceId] = h;
             }
 
+            StatusNotice = "Stage 4/5: Checking compatibility...";
             string arch = RuntimeInformation.OSArchitecture.ToString().Equals("Arm64", StringComparison.OrdinalIgnoreCase) ? "ARM64" : "x64";
             var (results, summary) = _matchingService.EvaluateInventory(
                 devices,
@@ -158,6 +161,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                 osBuildNumber: Environment.OSVersion.Version.Build,
                 osArchitecture: arch);
 
+            StatusNotice = "Stage 5/5: Preparing results...";
             _allResults = results.ToList();
             HealthSummary = summary;
             LastScanDisplay = summary.LastSuccessfulScanUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Not scanned";

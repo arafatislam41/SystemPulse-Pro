@@ -77,12 +77,18 @@ public sealed class DriverMatchingService
                 status = DriverStatus.DisabledDevice;
                 recReason = "Device is disabled in Windows Device Manager (Problem Code 22).";
             }
-            else if (!device.HasDriverInstalled || device.ProblemCode == 28)
+            else if (device.ProblemCode == 28 || (!device.HasDriverInstalled && (!device.IsStatusOk || device.ProblemCode == 1)))
             {
                 status = DriverStatus.MissingDriver;
                 recReason = bestCandidate is not null
-                    ? $"No driver installed. Compatible package {bestCandidate.Version} ({bestCandidate.Provider}) found via {bestTier}."
-                    : "No driver installed for this device.";
+                    ? $"No driver installed (Code {device.ProblemCode}). Compatible package {bestCandidate.Version} ({bestCandidate.Provider}) found via {bestTier}."
+                    : $"No driver installed for this device (Windows Problem Code {device.ProblemCode}).";
+            }
+            else if (!device.HasDriverInstalled && device.IsStatusOk && device.ProblemCode == 0)
+            {
+                // Healthy bus/service enumerator (e.g. Bluetooth SPP profile) managed by parent stack — NOT a missing driver!
+                status = isIndexAvailable ? DriverStatus.UpToDate : DriverStatus.Unknown;
+                recReason = "Managed by Windows parent driver stack (Status: OK, Problem Code 0).";
             }
             else if (device.ProblemCode != 0)
             {

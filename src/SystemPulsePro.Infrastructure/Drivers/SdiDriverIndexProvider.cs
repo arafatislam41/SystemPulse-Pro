@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Http;
 using System.Text.Json;
 using SystemPulsePro.Core.Drivers;
 using SystemPulsePro.Core.Models;
@@ -8,23 +9,25 @@ namespace SystemPulsePro.Infrastructure.Drivers;
 
 /// <summary>
 /// Clean-room MIT Snappy Driver Installer (SDI) compatible index provider.
-/// Reads SDI text index dumps (indexes\SDI\txt\DP_*.txt), SDI-compatible JSON manifests,
-/// and scans locally imported DP_*.7z driverpacks without copying any GPL v3 SDI source code.
-/// Optional external SDI Lite CLI integration runs strictly out-of-process with explicit user P2P disclosure.
+/// Fetches official https://sdi-tool.org/releases/SDI_Update.torrent over HTTPS (zero P2P) for exact index/pack sizes,
+/// validates SDI .bin headers (SdiBinaryIndexReader), reads SDI text index dumps (DP_*.txt) and JSON manifests,
+/// and supports optional out-of-process external SDI Lite CLI integration with explicit P2P disclosure.
 /// </summary>
 public sealed class SdiDriverIndexProvider : IDriverIndexProvider
 {
     private readonly string _cacheRoot;
     private readonly string _indexDir;
     private readonly string _driverPacksDir;
+    private readonly HttpClient _http;
     private string? _externalSdiExecutablePath;
 
     public string ProviderName => "Snappy Driver Installer (SDI) Compatible Index";
     public string CacheRoot => _cacheRoot;
     public string IndexDirectory => _indexDir;
     public string DriverPacksDirectory => _driverPacksDir;
+    public SdiOfficialCatalogSummary? OfficialCatalog { get; private set; }
 
-    public SdiDriverIndexProvider(string? cacheRoot = null, string? externalSdiExecutablePath = null)
+    public SdiDriverIndexProvider(string? cacheRoot = null, string? externalSdiExecutablePath = null, HttpClient? httpClient = null)
     {
         _cacheRoot = string.IsNullOrWhiteSpace(cacheRoot)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SystemPulsePro", "DriverCache")
@@ -32,6 +35,41 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         _indexDir = Path.Combine(_cacheRoot, "indexes", "SDI");
         _driverPacksDir = Path.Combine(_cacheRoot, "drivers");
         _externalSdiExecutablePath = externalSdiExecutablePath;
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+    }
+
+    public async Task<(SdiOfficialCatalogSummary? Catalog, string StatusMessage)> FetchOfficialCatalogMetadataAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            Directory.CreateDirectory(_cacheRoot);
+            string cachedTorrent = Path.Combine(_cacheRoot, "SDI_Update.torrent");
+            byte[] bytes = await _http.GetByteArrayAsync(SdiTorrentCatalogParser.OfficialUpdateTorrentUrl, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(cachedTorrent, bytes, cancellationToken).ConfigureAwait(false);
+
+            var (catalog, err) = SdiTorrentCatalogParser.ParseTorrentBytes(bytes, DateTime.UtcNow);
+            if (catalog is null)
+                return (null, err ?? "Invalid SDI_Update.torrent metadata.");
+
+            OfficialCatalog = catalog;
+            double idxMb = catalog.TotalIndexBytes / (1024.0 * 1024.0);
+            double packsGb = catalog.TotalDriverPackBytes / (1024.0 * 1024.0 * 1024.0);
+            return (catalog, $"Official SDI catalog ({catalog.RevisionLabel}): {catalog.IndexFileCount} index files ({idxMb:F1} MB index-only; {catalog.DriverPackCount} packs totaling {packsGb:F1} GB via selective download).");
+        }
+        catch (Exception ex)
+        {
+            string cachedTorrent = Path.Combine(_cacheRoot, "SDI_Update.torrent");
+            if (File.Exists(cachedTorrent))
+            {
+                var (cached, _) = SdiTorrentCatalogParser.ParseTorrentBytes(await File.ReadAllBytesAsync(cachedTorrent, cancellationToken).ConfigureAwait(false), File.GetLastWriteTimeUtc(cachedTorrent));
+                if (cached is not null)
+                {
+                    OfficialCatalog = cached;
+                    return (cached, $"Using cached SDI catalog ({cached.RevisionLabel}, {cached.IndexFileCount} indexes, {cached.TotalIndexBytes / (1024.0 * 1024.0):F1} MB). Online fetch unavailable: {ex.Message}");
+                }
+            }
+            return (null, $"Could not reach official SDI catalog over HTTPS: {ex.Message}");
+        }
     }
 
     public void SetExternalSdiExecutable(string? exePath) => _externalSdiExecutablePath = exePath;
@@ -87,23 +125,26 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         Directory.CreateDirectory(_indexDir);
         Directory.CreateDirectory(_driverPacksDir);
 
+        // First fetch official SDI_Update.torrent over plain HTTPS (zero P2P) to know exact index-only size & revision
+        var (cat, catMsg) = await FetchOfficialCatalogMetadataAsync(cancellationToken).ConfigureAwait(false);
+
         // If user configured an external official SDI Lite executable and explicitly opted into P2P index sync,
         // invoke it strictly out-of-process with documented switches (never auto-downloading driverpacks or seeding).
         if (!string.IsNullOrWhiteSpace(_externalSdiExecutablePath) && File.Exists(_externalSdiExecutablePath))
         {
             if (!allowPeerToPeerOptIn)
             {
-                return BuildCurrentMetadata("External SDI Lite requires explicit BitTorrent/P2P network opt-in before refreshing online indexes.");
+                return BuildCurrentMetadata($"{catMsg} External SDI Lite P2P download requires explicit user opt-in.");
             }
 
-            progress?.Report(new DriverDownloadProgress("sdi-index", 0, 0, 0, null, "Invoking external SDI Lite to export local text indexes..."));
+            progress?.Report(new DriverDownloadProgress("sdi-index", 0, cat?.TotalIndexBytes ?? 0, 0, null, "Exporting human-readable SDI indexes via external SDI Lite (-index_hr)..."));
             string txtOut = Path.Combine(_indexDir, "txt");
             Directory.CreateDirectory(txtOut);
 
             var psi = new ProcessStartInfo
             {
                 FileName = _externalSdiExecutablePath,
-                Arguments = $"-nogui -license -nologfile -nosnapshot -index_dir:\"{_indexDir}\" -drp_dir:\"{_driverPacksDir}\" -output_dir:\"{txtOut}\"",
+                Arguments = $"-nogui -license -disableinstall -norestorepnt -nologfile -nosnapshot -index_hr -index_dir:\"{_indexDir}\" -drp_dir:\"{_driverPacksDir}\" -output_dir:\"{txtOut}\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
@@ -120,11 +161,11 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             }
             catch (Exception ex)
             {
-                return BuildCurrentMetadata($"External SDI Lite index refresh failed: {ex.Message}");
+                return BuildCurrentMetadata($"External SDI Lite index export failed: {ex.Message}");
             }
         }
 
-        return BuildCurrentMetadata();
+        return BuildCurrentMetadata(cat is not null ? catMsg : null);
     }
 
     public Task<DriverIndexMetadata> ImportLocalDriverPacksAsync(string folderPath, CancellationToken cancellationToken = default)

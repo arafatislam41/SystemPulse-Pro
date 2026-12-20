@@ -253,6 +253,100 @@ public sealed class V140DriverManagerTests : IDisposable
         }
     }
 
+    [Fact]
+    public void FalsePositiveMissingDriver_HealthyBluetoothSppBusNode_NotFlaggedMissing()
+    {
+        var matcher = new DriverMatchingService();
+        var sppNode = new InstalledDriverDevice
+        {
+            DeviceInstanceId = @"BTHENUM\{df21fe2c-2515-4fdb-8886-f12c4d67927c}_LOCALMFG&000a",
+            DeviceName = "SPP",
+            HasDriverInstalled = false,
+            IsStatusOk = true,
+            ProblemCode = 0,
+            HardwareIds = [@"BTHENUM\{df21fe2c-2515-4fdb-8886-f12c4d67927c}_LOCALMFG&000a"]
+        };
+
+        var (results, summary) = matcher.EvaluateInventory([sppNode], [], isIndexAvailable: false);
+        Assert.NotEqual(DriverStatus.MissingDriver, results[0].Status);
+        Assert.Equal(0, summary.MissingDriversCount);
+    }
+
+    [Fact]
+    public void SdiTorrentCatalogParser_AndSdiBinaryHeaderValidator_VerifyRealFormats()
+    {
+        // Verify official SDI_Update.torrent path layout ("Index/SDI/DP_*.bin") as well as "indexes/" layout
+        string bencode = "d8:announce24:https://sdi-tool.org/ann4:infod5:filesl" +
+            "d6:lengthi2048e4:pathl5:Index3:SDI16:DP_LAN_26111.binee" +
+            "d6:lengthi1024e4:pathl7:indexes3:SDI16:DP_USB_26111.binee" +
+            "d6:lengthi1048576e4:pathl7:drivers15:DP_LAN_26111.7zee" +
+            "d6:lengthi500000e4:pathl17:SDI_x64_R2611.exeee4:name3:SDIee";
+
+        var (cat, err) = SdiTorrentCatalogParser.ParseTorrentBytes(Encoding.ASCII.GetBytes(bencode));
+        Assert.Null(err);
+        Assert.NotNull(cat);
+        Assert.Equal("SDI_x64_R2611", cat!.RevisionLabel);
+        Assert.Equal(2, cat.IndexFileCount);
+        Assert.Equal(3072, cat.TotalIndexBytes);
+        Assert.Equal(1, cat.DriverPackCount);
+        Assert.Equal(1048576, cat.TotalDriverPackBytes);
+        Assert.Equal(40, cat.InfoHashHex.Length);
+
+        // Corrupted torrent rejected
+        var (badCat, badErr) = SdiTorrentCatalogParser.ParseTorrentBytes(Encoding.ASCII.GetBytes("not-a-torrent"));
+        Assert.Null(badCat);
+        Assert.NotNull(badErr);
+
+        // Valid SDW v0x205 LZMA86 binary header
+        byte[] validBin = new byte[32];
+        validBin[0] = (byte)'S'; validBin[1] = (byte)'D'; validBin[2] = (byte)'W';
+        BitConverter.GetBytes(0x205).CopyTo(validBin, 3);
+        validBin[7] = 1; // LZMA86 filter flag
+        BitConverter.GetBytes((ulong)65536).CopyTo(validBin, 13);
+        var hdr = SdiBinaryIndexReader.InspectBinaryHeader(validBin);
+        Assert.True(hdr.IsValid);
+        Assert.Equal(0x205, hdr.FormatVersion);
+        Assert.True(hdr.IsLzma86Compressed);
+        Assert.Equal(65536UL, hdr.UnpackedSizeBytes);
+
+        // Invalid magic rejected
+        validBin[0] = (byte)'X';
+        Assert.False(SdiBinaryIndexReader.InspectBinaryHeader(validBin).IsValid);
+    }
+
+    [Fact]
+    public async Task DriverSignatureVerifier_RejectsMissingReferencedBinary_AndRollbackDetectsStagedVsActive()
+    {
+        string stageDir = Path.Combine(_tempDir, "pkg_missing_sys");
+        Directory.CreateDirectory(stageDir);
+        File.WriteAllText(Path.Combine(stageDir, "drv.inf"), "[Version]\r\nCatalogFile=drv.cat\r\n[SourceDisksFiles]\r\nmissing_driver.sys=1\r\n");
+        File.WriteAllBytes(Path.Combine(stageDir, "drv.cat"), Encoding.Unicode.GetBytes("drv.inf"));
+
+        var sig = new DriverSignatureVerifier().VerifyStagedPackage(stageDir, "drv.inf");
+        Assert.False(sig.IsValid);
+        Assert.Contains("missing_driver.sys", sig.Summary);
+
+        // Rollback re-enumeration: if Windows kept newer version 2.0.0.0 active after staging 1.0.0.0 -> Staged (NOT Active!)
+        string bkpDir = Path.Combine(_tempDir, "bkp_1");
+        Directory.CreateDirectory(bkpDir);
+        File.WriteAllText(Path.Combine(bkpDir, "old.inf"), "[Version]\r\n");
+        string sha = DriverBackupService.ComputeDirectorySha256(bkpDir, out long sz);
+        var bkp = new DriverBackupRecord { BackupId = "BKP1", DeviceInstanceId = "PCI\\DEV1", DeviceName = "Test Dev", Version = "1.0.0.0", BackupDirectory = bkpDir, ManifestSha256 = sha, SizeBytes = sz, IsRestorable = true };
+
+        var liveStillNewer = new InstalledDriverDevice { DeviceInstanceId = "PCI\\DEV1", DeviceName = "Test Dev", DriverVersion = "2.0.0.0", HasDriverInstalled = true };
+        var history = new SqliteDriverHistoryService(Path.Combine(_tempDir, "rb.db"));
+        var svc = new DriverInstallationService(
+            new StubInventoryService([liveStillNewer]),
+            new StubSignatureVerifier(true),
+            new DriverBackupService(),
+            history,
+            elevatedPnpUtilRunner: (_, _) => Task.FromResult((0, "OK")));
+
+        var rbResult = await svc.RestoreBackupAsync(bkp, userExplicitlyConfirmed: true);
+        Assert.Equal(DriverInstallOutcomeState.Staged, rbResult.Outcome);
+        Assert.Contains("2.0.0.0", rbResult.Details);
+    }
+
     private sealed class StubHttpHandler(byte[] body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
