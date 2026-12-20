@@ -662,9 +662,15 @@ public sealed class V140DriverManagerTests : IDisposable
         string packCache = Path.Combine(_tempDir, "pack_dedup_cache");
         Directory.CreateDirectory(packCache);
 
-        // Pre-cache DP_LAN_Realtek-NT_26111.7z with exact expected size (2048 bytes)
+        // Pre-cache DP_LAN_Realtek-NT_26111.7z with exact expected size AND valid 7z magic header (37 7A BC AF 27 1C)
         string cachedLan = Path.Combine(packCache, "DP_LAN_Realtek-NT_26111.7z");
-        File.WriteAllBytes(cachedLan, new byte[2048]);
+        byte[] validHeaderBytes = new byte[2048];
+        new byte[] { 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C }.CopyTo(validHeaderBytes, 0);
+        File.WriteAllBytes(cachedLan, validHeaderBytes);
+
+        // Preallocated zero-filled sparse file must NOT be treated as cached!
+        string sparseChipset = Path.Combine(packCache, "DP_Chipset_26111.7z");
+        File.WriteAllBytes(sparseChipset, new byte[64]);
 
         DriverEvaluationResult MakeItem(string name, string pack, long sz, DriverStatus st, DriverDeviceCategory cat = DriverDeviceCategory.Chipset, bool highRisk = false) => new()
         {
@@ -730,6 +736,60 @@ public sealed class V140DriverManagerTests : IDisposable
         Assert.Equal(DriverStatus.ReviewRequired, psp.Status);
         Assert.False(psp.IsEligibleForBulkSelect);
         Assert.Contains("Pending download", psp.CompatibilityDetails);
+    }
+
+    [Fact]
+    public async Task DriverInstallationService_ResolvesStrippedInfPath_RejectsSparse7z_AndHandlesPnpUtil259()
+    {
+        // 1. Preallocated zero-filled sparse file of exact expected size must be rejected by IsValidSevenZipArchiveFile & deduplicator
+        string sparseDir = Path.Combine(_tempDir, "sparse_check");
+        Directory.CreateDirectory(sparseDir);
+        string sparsePack = Path.Combine(sparseDir, "DP_Sparse_26111.7z");
+        File.WriteAllBytes(sparsePack, new byte[4096]);
+        Assert.False(SdiDriverIndexProvider.IsValidSevenZipArchiveFile(sparsePack));
+
+        var sparseEval = new DriverEvaluationResult
+        {
+            Device = new InstalledDriverDevice { DeviceName = "Test NIC" },
+            Status = DriverStatus.RecommendedUpdate,
+            AvailablePackage = new DriverIndexEntry { DriverPackName = "DP_Sparse_26111.7z", FullDriverPackBytes = 4096, RequiredDownloadBytes = 4096 }
+        };
+        var plan = DriverPackDeduplicator.BuildBatchPlan([sparseEval], "SDI_x64_R2611", sparseDir);
+        Assert.Equal(0, plan.CachedPackageCount);
+        Assert.Equal(4096, plan.TotalUniqueDownloadBytes);
+
+        // 2. Stripped-prefix INF path in staging dir (as produced by ExtractSelectiveInfPackage) resolves cleanly for pnputil,
+        //    and pnputil exit code 259 (ERROR_NO_MORE_ITEMS) maps to Staged when Windows retains existing driver version
+        string stagedDir = Path.Combine(_tempDir, "staged_flat");
+        Directory.CreateDirectory(stagedDir);
+        File.WriteAllText(Path.Combine(stagedDir, "rt68cx21x64.inf"), "[Version]\r\n");
+
+        var dev = new InstalledDriverDevice { DeviceInstanceId = "PCI\\VEN_10EC&DEV_8168", DeviceName = "Realtek LAN", DriverVersion = "1168.29.50.202", HasDriverInstalled = true, IsInboxMicrosoftDriver = true };
+        var eval = new DriverEvaluationResult
+        {
+            Device = dev,
+            Status = DriverStatus.RecommendedUpdate,
+            AvailablePackage = new DriverIndexEntry
+            {
+                DriverPackName = "DP_LAN_Realtek-NT_26111.7z",
+                InfRelativePath = @"Realtek\matchver\FORCED\11x64\22000\rt68cx21x64.inf",
+                Version = "1168.31.50.603"
+            }
+        };
+
+        string? capturedArgs = null;
+        var hist = new SqliteDriverHistoryService(Path.Combine(_tempDir, "inst259.db"));
+        var svc = new DriverInstallationService(
+            new StubInventoryService([dev]),
+            new StubSignatureVerifier(true),
+            new DriverBackupService(),
+            hist,
+            elevatedPnpUtilRunner: (args, _) => { capturedArgs = args; return Task.FromResult((259, "No matching devices needed update")); });
+
+        var rec = await svc.InstallDriverAsync(new DriverInstallRequest(eval, stagedDir, CreateBackup: false, CreateRestorePoint: false, UserExplicitlyConfirmed: true, HighRiskExplicitlyConfirmed: false));
+        Assert.NotNull(capturedArgs);
+        Assert.Contains(Path.Combine(stagedDir, "rt68cx21x64.inf"), capturedArgs!, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(DriverInstallOutcomeState.Staged, rec.Outcome);
     }
 
     private static byte[] BuildSyntheticSdwV205Lzma86Binary(

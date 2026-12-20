@@ -98,8 +98,11 @@ public static class DriverPackDeduplicator
                 if (File.Exists(candidate))
                 {
                     long actualLen = new FileInfo(candidate).Length;
-                    // Revalidate cached file size against expected catalog length when known
-                    if (kv.Value.Size <= 0 || actualLen == kv.Value.Size)
+                    bool sizeOk = kv.Value.Size <= 0 || actualLen == kv.Value.Size;
+                    bool hasValidHeader = HasValidSevenZipMagicHeader(candidate);
+                    bool hasVerifiedSidecar = File.Exists(candidate + ".verified.json");
+                    // Never trust preallocated sparse zero-filled files: require valid 7z magic header (or verified sidecar)
+                    if (sizeOk && (hasValidHeader || hasVerifiedSidecar))
                     {
                         isCached = true;
                         cachedPath = candidate;
@@ -144,6 +147,21 @@ public static class DriverPackDeduplicator
             IncludesManualReviewDrivers: eligible.Any(d => d.Status == DriverStatus.ReviewRequired),
             IncludesHighRiskDrivers: eligible.Any(d => d.IsHighRisk),
             UniquePackages: uniquePacks);
+    }
+
+    private static bool HasValidSevenZipMagicHeader(string filePath)
+    {
+        try
+        {
+            byte[] sig = new byte[6];
+            using var fs = File.OpenRead(filePath);
+            if (fs.Read(sig, 0, 6) != 6) return false;
+            return sig[0] == 0x37 && sig[1] == 0x7A && sig[2] == 0xBC && sig[3] == 0xAF && sig[4] == 0x27 && sig[5] == 0x1C;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static long GetAvailableDiskSpace(string path)

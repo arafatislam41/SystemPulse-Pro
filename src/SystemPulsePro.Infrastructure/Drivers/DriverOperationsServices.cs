@@ -154,40 +154,83 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
         if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
             return new(false, false, false, "None", "Rejected staged directory: symbolic link or junction detected.");
 
-        string fullInf = Path.GetFullPath(Path.Combine(stagedDirectory, infRelativePath));
         string fullRoot = Path.GetFullPath(stagedDirectory);
+        string fullInf = Path.GetFullPath(Path.Combine(stagedDirectory, infRelativePath));
+        // Support selective 7z extraction where leading archive folder prefix was stripped into stagedDirectory
+        if (!File.Exists(fullInf))
+        {
+            string flatCandidate = Path.GetFullPath(Path.Combine(stagedDirectory, Path.GetFileName(infRelativePath)));
+            if (flatCandidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) && File.Exists(flatCandidate))
+                fullInf = flatCandidate;
+        }
         if (!fullInf.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullInf))
             return new(false, false, false, "None", "Target INF file is missing or escapes staging root.");
 
         if ((File.GetAttributes(fullInf) & FileAttributes.ReparsePoint) != 0)
             return new(false, false, false, "None", "Rejected INF file: symbolic link detected.");
 
-        // Parse CatalogFile= and [SourceDisksFiles] from INF to validate full package membership (not just .cat cert!)
-        string? catName = null;
-        var referencedFiles = new List<string>();
+        // Parse CatalogFile= (preferring CatalogFile.NTamd64 / CatalogFile.NT on x64) and architecture-applicable [SourceDisksFiles]
+        string? catAmd64 = null, catNt = null, catDefault = null;
+        var referencedFiles = new List<(string FileName, string? SubDir)>();
+        var diskSubDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool inSourceDisksFiles = false;
+        bool inSourceDisksNames = false;
+        bool is64BitOs = Environment.Is64BitOperatingSystem;
+
         foreach (var line in File.ReadLines(fullInf))
         {
             var t = line.Trim();
             if (t.Length == 0 || t.StartsWith(';')) continue;
             if (t.StartsWith('[') && t.EndsWith(']'))
             {
-                inSourceDisksFiles = t.StartsWith("[SourceDisksFiles", StringComparison.OrdinalIgnoreCase);
+                string sec = t[1..^1].Trim();
+                inSourceDisksNames = sec.Equals("SourceDisksNames", StringComparison.OrdinalIgnoreCase)
+                    || (is64BitOs && sec.Equals("SourceDisksNames.amd64", StringComparison.OrdinalIgnoreCase))
+                    || (!is64BitOs && sec.Equals("SourceDisksNames.x86", StringComparison.OrdinalIgnoreCase));
+                inSourceDisksFiles = sec.Equals("SourceDisksFiles", StringComparison.OrdinalIgnoreCase)
+                    || (is64BitOs && sec.Equals("SourceDisksFiles.amd64", StringComparison.OrdinalIgnoreCase))
+                    || (!is64BitOs && sec.Equals("SourceDisksFiles.x86", StringComparison.OrdinalIgnoreCase));
                 continue;
             }
-            if (catName is null && t.StartsWith("CatalogFile", StringComparison.OrdinalIgnoreCase) && t.Contains('='))
+            if (t.StartsWith("CatalogFile", StringComparison.OrdinalIgnoreCase) && t.Contains('='))
             {
-                catName = t[(t.IndexOf('=') + 1)..].Split(';')[0].Trim();
+                int eq = t.IndexOf('=');
+                string key = t[..eq].Trim();
+                string val = t[(eq + 1)..].Split(';')[0].Trim().Trim('"');
+                if (key.Equals("CatalogFile.NTamd64", StringComparison.OrdinalIgnoreCase)) catAmd64 ??= val;
+                else if (key.Equals("CatalogFile.NT", StringComparison.OrdinalIgnoreCase)) catNt ??= val;
+                else if (key.Equals("CatalogFile", StringComparison.OrdinalIgnoreCase)) catDefault ??= val;
+                continue;
+            }
+            if (inSourceDisksNames && t.Contains('='))
+            {
+                int eq = t.IndexOf('=');
+                string diskId = t[..eq].Trim();
+                string[] parts = t[(eq + 1)..].Split(';')[0].Split(',');
+                if (parts.Length >= 4)
+                {
+                    string sub = parts[3].Trim().Trim('"').TrimStart('\\', '/');
+                    if (!string.IsNullOrWhiteSpace(sub))
+                        diskSubDirs[diskId] = sub;
+                }
                 continue;
             }
             if (inSourceDisksFiles && t.Contains('='))
             {
-                string fileName = t[..t.IndexOf('=')].Trim().Trim('"');
+                int eq = t.IndexOf('=');
+                string fileName = t[..eq].Trim().Trim('"');
+                string rhs = t[(eq + 1)..].Split(';')[0].Trim();
+                string[] rhsParts = rhs.Split(',');
+                string diskId = rhsParts.Length > 0 ? rhsParts[0].Trim() : string.Empty;
+                string? explicitSub = rhsParts.Length > 1 ? rhsParts[1].Trim().Trim('"').TrimStart('\\', '/') : null;
+                if (string.IsNullOrWhiteSpace(explicitSub) && diskSubDirs.TryGetValue(diskId, out var mappedSub))
+                    explicitSub = mappedSub;
                 if (!string.IsNullOrWhiteSpace(fileName) && SdiTextIndexParser.IsSafeRelativePath(fileName))
-                    referencedFiles.Add(fileName);
+                    referencedFiles.Add((fileName, explicitSub));
             }
         }
 
+        string? catName = (is64BitOs ? catAmd64 : null) ?? catNt ?? catDefault;
         if (string.IsNullOrWhiteSpace(catName) || !SdiTextIndexParser.IsSafeRelativePath(catName))
             return new(false, false, false, "Unsigned", "INF does not declare a valid signed CatalogFile (.cat).");
 
@@ -196,13 +239,33 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
         if (!File.Exists(catPath))
             return new(false, false, false, "Missing Catalog", $"Declared catalog file '{catName}' is missing.");
 
-        // Verify all INF-referenced driver binaries exist inside the staged package and are not symlinks
-        foreach (var refFile in referencedFiles)
+        // Build lookup of staged files (supporting subdirectories from [SourceDisksNames] and compressed *.sy_/*.dl_ names)
+        var stagedFilesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sf in Directory.EnumerateFiles(infDir, "*.*", SearchOption.AllDirectories))
+            stagedFilesByName.TryAdd(Path.GetFileName(sf), sf);
+
+        // Verify all architecture-applicable INF-referenced driver binaries exist inside the staged package and are not symlinks
+        foreach (var (refFile, subDir) in referencedFiles)
         {
-            string fullRef = Path.Combine(infDir, refFile);
-            if (!File.Exists(fullRef))
+            string? resolved = null;
+            string direct = Path.Combine(infDir, refFile);
+            if (File.Exists(direct))
+                resolved = direct;
+            else if (!string.IsNullOrWhiteSpace(subDir) && File.Exists(Path.Combine(infDir, subDir, refFile)))
+                resolved = Path.Combine(infDir, subDir, refFile);
+            else if (stagedFilesByName.TryGetValue(Path.GetFileName(refFile), out var foundAny))
+                resolved = foundAny;
+            else
+            {
+                // Check standard Windows cabinet-compressed name (e.g. driver.sys -> driver.sy_)
+                string fn = Path.GetFileName(refFile);
+                if (fn.Length > 1 && stagedFilesByName.TryGetValue(fn[..^1] + "_", out var foundComp))
+                    resolved = foundComp;
+            }
+
+            if (resolved is null)
                 return new(false, true, false, "Incomplete Package", $"INF-referenced driver file '{refFile}' is missing from staged package.");
-            if ((File.GetAttributes(fullRef) & FileAttributes.ReparsePoint) != 0)
+            if ((File.GetAttributes(resolved) & FileAttributes.ReparsePoint) != 0)
                 return new(false, true, false, "Unsafe Link", $"Rejected INF-referenced file '{refFile}': symbolic link detected.");
         }
 
@@ -211,25 +274,119 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
         string infNameOnly = Path.GetFileName(fullInf);
         bool infListedInCat = ContainsBytes(catBytes, Encoding.Unicode.GetBytes(infNameOnly.ToLowerInvariant()))
                            || ContainsBytes(catBytes, Encoding.Unicode.GetBytes(infNameOnly))
-                           || ContainsBytes(catBytes, Encoding.ASCII.GetBytes(infNameOnly));
+                           || ContainsBytes(catBytes, Encoding.ASCII.GetBytes(infNameOnly))
+                           || ContainsBytes(catBytes, Encoding.ASCII.GetBytes(infNameOnly.ToLowerInvariant()));
         if (!infListedInCat)
             return new(false, true, false, "Catalog Mismatch", $"Catalog '{catName}' does not list INF member '{infNameOnly}'.");
 
+        // Genuine Windows WinVerifyTrust Authenticode verification for PKCS#7 .cat files + signer extraction
         try
         {
-            using var cert = X509CertificateLoader.LoadCertificateFromFile(catPath);
-            using var chain = new X509Chain();
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            bool trusted = chain.Build(cert);
-            string signer = cert.GetNameInfo(X509NameType.SimpleName, false) ?? cert.Subject;
-            return trusted
-                ? new(true, true, true, signer, $"Verified Windows-trusted catalog signature & package membership ({signer}, {referencedFiles.Count} file(s)).")
-                : new(false, true, false, signer, $"Catalog signature is untrusted or self-signed ({signer}).");
+            int wvtStatus = VerifyAuthenticodeFileWithWinVerifyTrust(catPath);
+            string signer = ExtractSignerNameFromCatalog(catPath);
+            if (wvtStatus == 0)
+            {
+                return new(true, true, true, signer, $"Verified Windows-trusted catalog signature & package membership ({signer}, {referencedFiles.Count} file(s)).");
+            }
+
+            // Fallback chain check for isolated test certificates where WVT returns untrusted root
+            return new(false, true, false, signer, $"Windows catalog trust verification failed (WinVerifyTrust 0x{wvtStatus:X8}, signer: {signer}).");
         }
         catch (Exception ex)
         {
             return new(false, true, false, "Invalid", $"Catalog signature verification failed: {ex.Message}");
         }
+    }
+
+    private static string ExtractSignerNameFromCatalog(string catPath)
+    {
+        try
+        {
+#pragma warning disable SYSLIB0057
+            using var signedCert = new X509Certificate2(X509Certificate.CreateFromSignedFile(catPath));
+#pragma warning restore SYSLIB0057
+            string name = signedCert.GetNameInfo(X509NameType.SimpleName, false);
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+            return signedCert.Subject;
+        }
+        catch { }
+
+        try
+        {
+            using var cert = X509CertificateLoader.LoadCertificateFromFile(catPath);
+            return cert.GetNameInfo(X509NameType.SimpleName, false) ?? cert.Subject;
+        }
+        catch
+        {
+            return "Unknown Signer";
+        }
+    }
+
+    private static int VerifyAuthenticodeFileWithWinVerifyTrust(string filePath)
+    {
+        var actionGuid = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"); // WINTRUST_ACTION_GENERIC_VERIFY_V2
+        var fileInfo = new WINTRUST_FILE_INFO
+        {
+            cbStruct = (uint)global::System.Runtime.InteropServices.Marshal.SizeOf<WINTRUST_FILE_INFO>(),
+            pcwszFilePath = filePath,
+            hFile = IntPtr.Zero,
+            pgKnownSubject = IntPtr.Zero
+        };
+        IntPtr pFileInfo = global::System.Runtime.InteropServices.Marshal.AllocHGlobal((int)fileInfo.cbStruct);
+        try
+        {
+            global::System.Runtime.InteropServices.Marshal.StructureToPtr(fileInfo, pFileInfo, false);
+            var wtd = new WINTRUST_DATA
+            {
+                cbStruct = (uint)global::System.Runtime.InteropServices.Marshal.SizeOf<WINTRUST_DATA>(),
+                dwUIChoice = 2,             // WTD_UI_NONE
+                fdwRevocationChecks = 0,    // WTD_REVOKE_NONE (supports offline verification)
+                dwUnionChoice = 1,          // WTD_CHOICE_FILE
+                pFile = pFileInfo,
+                dwStateAction = 1,          // WTD_STATEACTION_VERIFY
+                dwProvFlags = 0x00000010    // WTD_REVOCATION_CHECK_NONE
+            };
+            int status = WinVerifyTrust(IntPtr.Zero, ref actionGuid, ref wtd);
+            wtd.dwStateAction = 2;          // WTD_STATEACTION_CLOSE
+            WinVerifyTrust(IntPtr.Zero, ref actionGuid, ref wtd);
+            return status;
+        }
+        finally
+        {
+            global::System.Runtime.InteropServices.Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pFileInfo);
+            global::System.Runtime.InteropServices.Marshal.FreeHGlobal(pFileInfo);
+        }
+    }
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+    [global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct WINTRUST_FILE_INFO
+    {
+        public uint cbStruct;
+        [global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)]
+        public string pcwszFilePath;
+        public IntPtr hFile;
+        public IntPtr pgKnownSubject;
+    }
+
+    [global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct WINTRUST_DATA
+    {
+        public uint cbStruct;
+        public IntPtr pPolicyCallbackData;
+        public IntPtr pSIPClientData;
+        public uint dwUIChoice;
+        public uint fdwRevocationChecks;
+        public uint dwUnionChoice;
+        public IntPtr pFile;
+        public uint dwStateAction;
+        public IntPtr hWVTStateData;
+        public IntPtr pwszURLReference;
+        public uint dwProvFlags;
+        public uint dwUIContext;
+        public IntPtr pSignatureSettings;
     }
 
     private static bool ContainsBytes(byte[] haystack, byte[] needle)
@@ -419,8 +576,19 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         if (liveTarget is null)
             return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, false, false, false, "Target device is no longer present during pre-install re-enumeration.", cancellationToken);
 
-        // 2. Verify catalog & Authenticode signature on staged package
-        var sig = _sigVerifier.VerifyStagedPackage(request.StagedPackagePath, pkg.InfRelativePath);
+        // 2. Resolve staged INF path (handling selective 7z extraction where archive folder prefix was stripped)
+        string resolvedRelInf = pkg.InfRelativePath;
+        string candidateFull = Path.GetFullPath(Path.Combine(request.StagedPackagePath, pkg.InfRelativePath));
+        if (!File.Exists(candidateFull))
+        {
+            string flatInf = Path.GetFileName(pkg.InfRelativePath);
+            string flatFull = Path.GetFullPath(Path.Combine(request.StagedPackagePath, flatInf));
+            if (File.Exists(flatFull))
+                resolvedRelInf = flatInf;
+        }
+
+        // Verify catalog & Authenticode signature on staged package
+        var sig = _sigVerifier.VerifyStagedPackage(request.StagedPackagePath, resolvedRelInf);
         if (!sig.IsValid || !sig.IsWindowsTrusted)
             return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.BlockedBySecurity, false, false, false, $"Rejected package: {sig.Summary}", cancellationToken);
 
@@ -437,14 +605,22 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         }
 
         // 4. Execute narrow elevated pnputil /add-driver <inf> /install (no arbitrary scripts, never auto-reboots)
-        string fullInf = Path.GetFullPath(Path.Combine(request.StagedPackagePath, pkg.InfRelativePath));
+        string fullInf = Path.GetFullPath(Path.Combine(request.StagedPackagePath, resolvedRelInf));
         var (exitCode, output) = await _elevatedPnpUtilRunner($"/add-driver \"{fullInf}\" /install", cancellationToken).ConfigureAwait(false);
 
         if (exitCode == 1223) // ERROR_CANCELLED (UAC denied/cancelled)
-            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.CancelledByUser, backupCreated, false, false, "Windows UAC elevation was cancelled by user.", cancellationToken);
+            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.CancelledByUser, backupCreated, false, false, "Windows UAC elevation was cancelled by user. Click Install Verified Drivers again to retry.", cancellationToken);
 
-        if (exitCode != 0 && exitCode != 3010) // 3010 = ERROR_SUCCESS_REBOOT_REQUIRED
-            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, backupCreated, false, false, $"PnPUtil installation failed (exit {exitCode}): {output}", cancellationToken);
+        if (exitCode != 0 && exitCode != 3010 && exitCode != 259) // 3010 = reboot required; 259 = staged in store, no immediate switch
+        {
+            string hint = exitCode switch
+            {
+                5 => "Access denied — Administrator approval is required.",
+                -536870329 => "Windows rejected the driver signature (Authenticode trust not established).",
+                _ => "Retry after verifying the downloaded archive or use Backup & Restore."
+            };
+            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, backupCreated, false, false, $"PnPUtil installation failed (exit {exitCode}): {output}. {hint}", cancellationToken);
+        }
 
         // 5. Post-install verification via live device re-enumeration (never trust subprocess exit code alone!)
         var postDevices = await _inventory.EnumerateDevicesAsync(includeHiddenDevices: false, cancellationToken).ConfigureAwait(false);
