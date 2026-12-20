@@ -1,57 +1,58 @@
 # SystemPulse Pro
 
-Offline Windows desktop utility for hardware telemetry, SMART storage diagnostics, crash correlation, and non-destructive system benchmarking. Built with C#, .NET 10, and WPF.
+Offline Windows desktop utility for hardware telemetry, SMART storage diagnostics, crash correlation, used-PC inspection, and non-destructive system benchmarking. Built with C#, .NET 10, and WPF.
 
 ## Screenshots
 
-All screenshots are privacy-audited and contain no hostnames, drive serial numbers, or local user paths.
+All screenshots are privacy-audited and contain no private hostnames, drive serial numbers, or local user paths.
 
-| Dark Mode | Light Mode |
+| Dashboard (Dark) | Dashboard (Light) |
 |---|---|
 | ![Dashboard Dark](docs/images/dashboard-dark.png) | ![Dashboard Light](docs/images/dashboard-light.png) |
 
-| Bengali (`বাংলা`) Localization | Hardware Access Panel |
+| Storage Health History | PC Black Box & Crash Analyzer |
 |---|---|
-| ![Dashboard Bengali](docs/images/dashboard-bengali.png) | ![Hardware Access Panel](docs/images/access-panel-dark.png) |
+| ![Storage Health History](docs/images/storage-history-v130.png) | ![PC Black Box and Crash Analyzer](docs/images/crash-analyzer-v130.png) |
 
-| SSD & NVMe Diagnostics | Disk Benchmark Read-Only Consent |
+| Used PC & Laptop Inspection | Bengali (`বাংলা`) Interface |
 |---|---|
-| ![SSD and NVMe](docs/images/ssd-nvme-dark.png) | ![Disk Benchmark Consent](docs/images/benchmark-readonly-consent-dark.png) |
+| ![Used PC Inspection](docs/images/pc-inspection-v130.png) | ![Used PC Inspection Bengali](docs/images/pc-inspection-bn-v130.png) |
 
 ## Download
 
-Published releases, portable ZIP packages, SHA-256 checksums, and SBOM files are distributed via [GitHub Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases).
+Latest public pre-release: **[`v1.3.0-beta`](https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.3.0-beta)** ([All Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases))
 
-- Latest public pre-release: [`v1.2.2-beta`](https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.2.2-beta)
-- Current development branch: `dev/v1.3.0` (`1.3.0-beta`)
+- **Windows Installer (x64, ~127.5 MiB):** [SystemPulsePro-Setup-1.3.0-beta-win-x64.exe](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-Setup-1.3.0-beta-win-x64.exe)
+- **Portable Edition (x64, ~65.5 MiB):** [SystemPulsePro-1.3.0-beta-win-x64-portable.zip](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-1.3.0-beta-win-x64-portable.zip)
+- **SHA-256 Checksums:** [SHA256SUMS-1.3.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SHA256SUMS-1.3.0-beta.txt)
 
 > **Beta & Signing Notice:** Binaries are currently unsigned (`Pending Developer Certificate`). Windows SmartScreen may display an unknown-publisher warning, and the built-in updater blocks automatic installation of unsigned packages.
 
 ## Features
 
-- **Hardware Monitoring:** Real-time CPU, GPU (LibreHardwareMonitor + NVML), Memory, Motherboard SuperIO thermals/fans/voltages, Battery/UPS, and Hardware Topology (`hwloc`-derived CPU/cache/NUMA/PCIe/USB tree).
-- **Storage Diagnostics & History:** Native NVMe IOCTL and SMART (`smartctl`) health inspection, GPT/MBR partition layout, persistent SQLite per-drive SMART health history (`Storage > Health History`), and delta-based failure early warnings. Unavailable metrics always report `N/A`; HDD lifespan percentages are never fabricated.
-- **Benchmarks & Stability Tools:** Isolated worker-process CPU, GPU (Direct3D 11 / DirectCompute 5.0), Memory, and Disk benchmarks; controlled CPU/GPU stress tests and RAM/VRAM testers protected by a unified thermal and unhealthy-drive safety supervisor.
-- **PC Black Box & Crash Analyzer:** Rolling in-memory hardware telemetry buffer with safe checkpointing and read-only Windows System Event Log correlation (`Kernel-Power`, `BugCheck`, `WHEA-Logger`, `disk`/`stornvme`, Display TDR).
-- **Used PC & Laptop Inspection:** Read-only hardware verification mode, optional user-confirmed interactive peripheral checks (Display Pixel Test, focused-window Keyboard Test without global hooks, Mouse, Audio), and privacy-redacted native A4 PDF, HTML, and JSON reports.
-- **System Tray Live Monitor:** Close-to-tray background monitoring, live telemetry tooltip, single-click hardware overview flyout, optional sensor icon modes, and opt-in Standard Mode Windows startup.
+- **Native System Tray Live Monitor:** Close-to-tray background monitoring (default ON), normal taskbar minimize, double-click & single-instance restore, live telemetry tooltip, single-click Quick Hardware Overview flyout, optional sensor icon modes (`AppLogo`, CPU/GPU temp, CPU/RAM load with `N/A` fallback), automatic 5s tray refresh (`0.02%` avg CPU while hidden), and opt-in Standard Mode Windows startup.
+- **Storage Health History:** Stable physical-drive identity independent of drive letters, SQLite schema v2 persistence, live historical drive temperature chart, time-range filtering (`24h / 7d / 30d / 90d / 1y`), and Previous vs. Current SMART comparison. Unavailable metrics always display `N/A`; HDD lifespan percentages are never fabricated.
+- **Hardware Failure Early Warning:** Explainable delta-based rule engine separating active media degradation from unchanged historical sector errors, cable CRC errors, thermal throttling, WHEA/ECC errors, and laptop battery wear, with deduplication, cooldown, Acknowledge, Snooze, and Clear Resolved controls.
+- **PC Black Box & Crash Analyzer:** Bounded rolling RAM flight recorder (`5 / 10 / 15 / 30 min`, default `10 min`) with safe checkpointing (RAM-only fallback on unhealthy drives), read-only native `wevtapi.dll` Windows Event Log & Minidump correlation (`Kernel-Power`, `BugCheck`, `WHEA-Logger`, `disk`/`stornvme`, Display TDR), pre-incident thermal chart, and sanitized incident JSON export.
+- **Used PC & Laptop Inspection:** Safe read-only Quick & Detailed modes, Windows Activation / TPM / UEFI Secure Boot check, interactive Display Pixel Test, focused-window Keyboard Test (zero global hooks), Mouse test, Left/Right stereo speaker test, live Win32 Microphone level meter, local Win32 Webcam preview, live USB arrival/removal test, and privacy-redacted Unicode A4 PDF (English & Bengali), HTML, JSON, and CSV reports.
+- **Hardware Monitoring & Benchmarks (30 Modules):** Real-time CPU, GPU (LibreHardwareMonitor + NVML), Memory, Motherboard SuperIO, Battery/UPS, Hardware Topology (`hwloc`-derived), isolated worker-process CPU/GPU/Memory/Disk benchmarks, and controlled stress/memory testers with thermal and unhealthy-drive safety enforcement.
 - **Themes & Localization:** Native Dark and Light themes with runtime English and Bengali (`বাংলা`) switching.
 
 ## System Requirements
 
 - **OS:** Windows 10 (64-bit, 1903+) or Windows 11 (64-bit)
 - **Architecture:** x64
-- **Runtime:** Self-contained in installer/portable packages; `.NET 10 SDK` required to build from source
+- **Runtime:** Self-contained in Installer and Portable packages; `.NET 10 SDK` required to build from source
 - **Privileges:** Standard user account by default (Administrator optional for low-level sensors)
 
 ## Installation
 
-1. Download either the Windows installer (`SystemPulsePro-Setup-*-win-x64.exe`) or the portable archive (`SystemPulsePro-*-win-x64-portable.zip`) from [GitHub Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases).
-2. Verify the download against `SHA256SUMS-*.txt` using PowerShell:
+1. Download the [Windows Installer](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-Setup-1.3.0-beta-win-x64.exe) or [Portable ZIP](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-1.3.0-beta-win-x64-portable.zip).
+2. Verify the download against [SHA256SUMS-1.3.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SHA256SUMS-1.3.0-beta.txt):
    ```powershell
-   Get-FileHash .\SystemPulsePro-Setup-1.2.2-beta-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\SystemPulsePro-Setup-1.3.0-beta-win-x64.exe -Algorithm SHA256
    ```
-3. Run the installer (per-user by default) or extract the portable ZIP to a writable folder.
+3. Run the installer (per-user by default; upgrades from `v1.2.2-beta` preserve settings and SQLite history) or extract the portable ZIP to a writable folder.
 
 ## Hardware Monitoring Permissions
 
@@ -72,14 +73,14 @@ Optional PawnIO kernel driver setup requires explicit user approval and standard
 
 - **Offline by design:** No hardware telemetry, crash data, or personal identifiers are uploaded.
 - **Network use:** Network connections occur only when the user checks for updates (GitHub Releases HTTPS) or explicitly approves official PawnIO driver download.
-- **Report redaction:** Serial numbers, computer names, and local user paths are redacted by default in exported reports.
+- **Report redaction:** Serial numbers, computer names, and local user paths are redacted by default in exported reports and sanitized error dialogs.
 - **Local storage:** Settings and SQLite monitoring history remain exclusively on the local machine.
 
 ## Known Limitations
 
 - Binaries are unsigned (`Pending Developer Certificate`); automatic update installation is blocked for unsigned builds.
-- Physical hardware validation does not cover every CPU generation, motherboard SuperIO controller, or laptop OEM EC sensor.
-- Bengali localization covers the application shell, navigation, and primary views; some inner technical diagnostic tables remain in English.
+- Physical hardware validation does not cover every CPU generation, motherboard SuperIO controller, laptop OEM EC, or Media Foundation-only webcam.
+- Unicode Bengali PDF shaping uses pre-installed Windows Edge (`Nirmala UI`); if Edge is unavailable, PDF export falls back to the pure MIT ASCII PDF 1.4 writer (HTML/JSON/CSV remain full UTF-8 Bengali).
 - Intensive storage benchmarks are intentionally blocked on drives reporting SMART caution/critical media errors.
 
 ## Building from Source
@@ -91,11 +92,6 @@ git clone https://github.com/arafatislam41/SystemPulse-Pro.git
 cd SystemPulse-Pro
 dotnet build SystemPulsePro.sln -c Release
 dotnet test tests/SystemPulsePro.Tests/SystemPulsePro.Tests.csproj -c Release --filter "Category!=PhysicalHardware"
-```
-
-To build the Setup project:
-
-```powershell
 dotnet build installer/SystemPulsePro.Setup/SystemPulsePro.Setup.csproj -c Release
 ```
 
@@ -105,14 +101,15 @@ Bug reports, hardware compatibility notes, and pull requests are welcome. See [C
 
 ## Third-Party Licenses
 
-SystemPulse Pro incorporates third-party open-source components under their respective licenses, including LibreHardwareMonitorLib (MPL-2.0), Smartmontools `smartctl` (GPL-2.0), Microsoft.Data.Sqlite (MIT), and CommunityToolkit.Mvvm (MIT). See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for complete license texts and source distribution notices.
+SystemPulse Pro incorporates third-party open-source components under their respective licenses, including LibreHardwareMonitorLib (MPL-2.0), Smartmontools `smartctl` (GPL-2.0), Microsoft.Data.Sqlite (MIT), and CommunityToolkit.Mvvm (MIT). See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full notices and source obligations.
 
 ## Developer
 
 - **Name:** Md. Arafat Islam
 - **Email:** [iamarafatislam41@gmail.com](mailto:iamarafatislam41@gmail.com)
 - **Country:** Bangladesh
-- **Academic Affiliation:** Department of Computer Science and Engineering, United International University (UIU), Bangladesh
+- **Academic Affiliation:** Student, Department of Computer Science and Engineering, United International University (UIU), Bangladesh
+- **Copyright:** © 2026 Md. Arafat Islam
 
 *United International University is listed solely as the developer's academic affiliation and does not sponsor or endorse this software.*
 
