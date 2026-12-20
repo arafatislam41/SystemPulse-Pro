@@ -1,18 +1,17 @@
 # SystemPulse Pro v1.3.0 — Test Results
 
 ## Automated Test Suite (CI-Safe: `Category!=PhysicalHardware`)
-- **Total Executed:** 187
-- **Passed:** 187
+- **Total Executed:** 194
+- **Passed:** 194
 - **Failed:** 0
 - **Skipped:** 0
 - **Prior Baseline (v1.2.2-beta):** 166 CI-safe tests
-- **New v1.3.0 Tests Added:** +21 tests
-  - `V123NativeSystemTrayTests` (13 tests): close-to-tray policy, tooltip truncation (`<= 127` chars), tray icon badge `N/A` fallback, background refresh interval clamping, HKCU startup registry store, single-instance activation.
-  - `V130StorageHistoryAndWarningTests` (4 tests): physical-drive identity stability across drive-letter changes, SQLite schema v2 migration & retention, delta-based media degradation vs. unchanged historical errors, desktop-without-battery & HDD non-fabrication rules.
-  - `V130BlackBoxAndCrashTests` (2 tests): bounded rolling RAM ring buffer eviction, unhealthy-drive RAM-only checkpoint fallback, Kernel-Power 41 non-overclaiming evidence rules.
-  - `V130PcInspectionAndPdfTests` (2 tests): critical storage blocking healthy overall verdict, desktop-without-battery = `NotApplicable`, privacy redaction defaults, pure native PDF 1.4 `%PDF-1.4` / `%%EOF` structure and HTML/JSON export integrity.
+- **New v1.3.0 Tests Added:** +28 tests across 4 dedicated test suites:
+  - `V123NativeSystemTrayTests` (13 tests)
+  - `V130StorageHistoryAndWarningTests` (4 tests)
+  - `V130BlackBoxAndCrashTests` (2 tests)
+  - `V130PcInspectionAndPdfTests` (2 tests)
+  - `V130ComprehensiveAuditTests` (7 tests: 100 close/restore cycles, identical-model multi-drive SQLite restart persistence, full 11-scenario Early Warning + Ack/Snooze/Cooldown/ClearResolved, Black Box checkpoint recovery, Platform Security Activation/TPM/Secure Boot + 4-format PDF/HTML/JSON/CSV export, `SensitiveTextSanitizer`, and 40+ EN/BN localization key parity)
 
-## Build Verification
-- `SystemPulsePro.sln` (6 projects): Debug & Release — **0 Warnings, 0 Errors**
-- `SystemPulsePro.Setup.csproj` (7th project): Debug & Release — **0 Warnings, 0 Errors**
-- Fresh isolated `git worktree` verification: Verified clean build & full 187/187 CI-safe test suite on committed HEAD.
+## Independent Verification Commands (Detached `git worktree`)
+- Every step executed independently (restore, Debug sln, Release sln, Debug Setup, Release Setup, TRX CI-safe tests, Screenshot capture) with individual exit codes recorded (`0` across all builds, tests, and screenshots).

@@ -1,22 +1,26 @@
 # SystemPulse Pro v1.3.0 — Performance Results
 
-## Live Passive Monitoring Validation (v1.3.0 Release Build)
-- **Date:** 2026-12-19 UTC (2026-12-20 local)
-- **Run Mode:** Live passive monitoring (`--passive-soak-minutes 2`, `PollingIntervalMs=2000`, `LogicalCPUs=12`, Standard Mode)
-- **Exit Code:** `0` (clean shutdown, zero orphaned processes)
-- **Important Honesty Disclosure:** This v1.3.0 validation is a 2-minute live run verifying zero regression over the v1.2.2 30-minute uninterrupted passive soak baseline. A full 30-minute or 60-minute v1.3.0 soak has not yet been executed.
+## Live 4-Phase Passive Monitoring Soak (v1.3.0 Release Build @ `1f6d44d`)
+- **Date:** 2026-12-20 UTC (`04:41:29Z`)
+- **Schedule:** 60-minute 4-phase run (`15m Foreground / 15m Minimized / 15m TrayHidden / 15m RestoredNav`), `PollingIntervalMs=2000` (5000ms auto-throttle when TrayHidden), `LogicalCPUs=12`, Standard Mode
+- **Actual Recorded Duration:** **49 consecutive minutes** (Minutes 1–15 Foreground complete, Minutes 16–30 Minimized complete, Minutes 31–45 TrayHidden complete, Minutes 46–49 RestoredNav recorded; host server restart terminated the background task during Minute 50 — zero application crashes or unhandled exceptions).
+- **Raw CSV Evidence:** `scratch/v130_passive_soak_60m.csv`
 
-| Metric | v1.2.2 (30-min Baseline) | v1.3.0 (2-min Live Check) | Status |
+| Phase / Metric | v1.2.2 (30-min Baseline) | v1.3.0 (49-min Live 4-Phase Soak) | Status |
 |---|---|---|---|
-| Startup / Init Time | 2,410 ms | 2,333 ms | Improved |
-| Active Avg CPU (%) | 0.50% | 0.36% (Peak 0.59%) | Improved |
-| Private Memory (MB) | 142.7 MB | 124.8 -> 125.8 MB (Delta +1.0 MB, Peak 134.5 MB) | Improved |
-| Working Set (MB) | 222.7 MB | 183.8 -> 206.3 MB (Peak 208.3 MB) | Improved |
-| Managed Heap (MB) | ~10 MB | 8.2 -> 8.2 MB (Delta 0.0 MB) | Stable |
-| Handle Count | 998 | 891 -> 862 | Improved |
-| Thread Count | 26 | 38 -> 27 | Comparable |
-| Avg Poll Latency (ms) | ~85 ms | 77.5 ms (59 organic polls) | Improved |
-| UI Ping Latency (ms) | < 1 ms | 0.10 ms avg / 0.15 ms max | Responsive |
-| Hidden/Minimized Chart Frames Delta | 0 (after fix) | 0 | Verified |
-| Lingering `smartctl` Processes | 0 | 0 | Clean |
-| Unhandled Exceptions | 0 | 0 | Clean |
+| Startup / Init Time | 2,410 ms | 2,393 ms | Improved |
+| Foreground Avg CPU (Min 01–15) | 0.50% | **0.13%** (Peak 0.62% at Min 1) | Improved |
+| Minimized Avg CPU (Min 16–30) | ~0.10% | **0.05%** | Improved |
+| TrayHidden Avg CPU (Min 31–45) | N/A (new) | **0.02%** (0.01%–0.04%; 5s auto-polling) | Verified |
+| RestoredNav CPU (Min 46–49) | ~0.50% | **0.09%–0.27%** | Improved |
+| Private Memory (MB) | 142.7 MB | 125.2 -> **115.4 MB** (Peak 129.5 MB) | Improved (-9.8 MB net) |
+| Working Set (MB) | 222.7 MB | 184.4 -> **168.6 MB** (Peak 222.5 MB) | Improved (-15.8 MB net) |
+| Managed Heap (MB) | ~10 MB | 8.2 -> **11.0 MB** (bounded GC sawtooth 9–25 MB) | Stable |
+| Handle Count | 998 | 892 -> **823** (dropped cleanly in TrayHidden) | Improved |
+| Thread Count | 26 | 37 -> **26** | Stable |
+| Avg Poll Latency (ms) | ~85 ms | **73.9 ms** (1,160 organic polls) | Improved |
+| UI Ping Latency (ms) | < 1 ms | **0.03–0.91 ms** (typical 0.04–0.06 ms) | Responsive |
+| Minimized & TrayHidden Chart Frames Delta | 0 | **0** (`384 -> 384` across all 30 hidden minutes) | Verified |
+| SQLite DB + WAL Growth (49 min) | Controlled | 1,064.4 -> 1,904.8 KB (+840.4 KB, 1,160 polls) | Bounded |
+| Black Box Ring Buffer | N/A (new) | Capped cleanly at **300 frames** (10 min window) | Bounded |
+| Lingering `smartctl` / Unhandled Errors | 0 / 0 | **0 / 0** | Clean |
