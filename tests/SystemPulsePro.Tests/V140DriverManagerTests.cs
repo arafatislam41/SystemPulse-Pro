@@ -789,7 +789,84 @@ public sealed class V140DriverManagerTests : IDisposable
         var rec = await svc.InstallDriverAsync(new DriverInstallRequest(eval, stagedDir, CreateBackup: false, CreateRestorePoint: false, UserExplicitlyConfirmed: true, HighRiskExplicitlyConfirmed: false));
         Assert.NotNull(capturedArgs);
         Assert.Contains(Path.Combine(stagedDir, "rt68cx21x64.inf"), capturedArgs!, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(DriverInstallOutcomeState.Staged, rec.Outcome);
+        // Microsoft pnputil exit 259 must NOT automatically mean Staged: since active version remained 1168.29.50.202, outcome is Skipped!
+        Assert.Equal(DriverInstallOutcomeState.Skipped, rec.Outcome);
+
+        // When active version ALREADY equals target version and pnputil returns 259 -> AlreadyCurrent!
+        var alreadyDev = dev with { DriverVersion = "1168.31.50.603" };
+        var svc2 = new DriverInstallationService(
+            new StubInventoryService([alreadyDev]),
+            new StubSignatureVerifier(true),
+            new DriverBackupService(),
+            hist,
+            elevatedPnpUtilRunner: (_, _) => Task.FromResult((259, "Already current")));
+        var rec2 = await svc2.InstallDriverAsync(new DriverInstallRequest(eval with { Device = alreadyDev }, stagedDir, CreateBackup: false, CreateRestorePoint: false, UserExplicitlyConfirmed: true, HighRiskExplicitlyConfirmed: false));
+        Assert.Equal(DriverInstallOutcomeState.AlreadyCurrent, rec2.Outcome);
+    }
+
+    [Fact]
+    public void SdiTorrentPieceVerifier_AndDriverCacheManager_VerifyInteriorPiecesAndPreserveBackups()
+    {
+        // Build a valid torrent with piece length 16384 and a 32768-byte pack (2 exact interior SHA-1 pieces)
+        int pieceLen = 16384;
+        byte[] packData = new byte[32768];
+        new byte[] { 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C }.CopyTo(packData, 0);
+        for (int i = 6; i < packData.Length; i++) packData[i] = (byte)(i & 0xFF);
+
+        byte[] sha1_0 = System.Security.Cryptography.SHA1.HashData(packData.AsSpan(0, pieceLen));
+        byte[] sha1_1 = System.Security.Cryptography.SHA1.HashData(packData.AsSpan(pieceLen, pieceLen));
+        byte[] pieces = new byte[40];
+        sha1_0.CopyTo(pieces, 0);
+        sha1_1.CopyTo(pieces, 20);
+
+        using var ms = new MemoryStream();
+        void W(string s) { byte[] b = Encoding.ASCII.GetBytes(s); ms.Write(b, 0, b.Length); }
+        W($"d8:announce24:https://sdi-tool.org/ann4:infod5:filesld6:lengthi{packData.Length}e4:pathl7:Drivers16:DP_Test_26111.7zeee4:name3:SDI12:piece lengthi{pieceLen}e6:pieces40:");
+        ms.Write(pieces, 0, pieces.Length);
+        W("ee");
+        byte[] torrentBytes = ms.ToArray();
+
+        string cacheRoot = Path.Combine(_tempDir, "cache_audit_test");
+        string driversDir = Path.Combine(cacheRoot, "drivers");
+        string dupDir = Path.Combine(cacheRoot, "SDI", "Drivers");
+        string stagingDir = Path.Combine(cacheRoot, "staging", "tmp1");
+        Directory.CreateDirectory(driversDir);
+        Directory.CreateDirectory(dupDir);
+        Directory.CreateDirectory(stagingDir);
+
+        string goodPack = Path.Combine(driversDir, "DP_Test_26111.7z");
+        File.WriteAllBytes(goodPack, packData);
+        File.WriteAllBytes(Path.Combine(dupDir, "DP_Test_26111.7z"), packData);
+        File.WriteAllBytes(Path.Combine(stagingDir, "temp.bin"), new byte[1024]);
+
+        // 1. Valid interior pieces pass SHA-1 verification
+        var okRes = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(goodPack, torrentBytes);
+        Assert.True(okRes.IsVerified, okRes.Summary);
+        Assert.Equal(2, okRes.InteriorPiecesChecked);
+        Assert.Equal(2, okRes.InteriorPiecesPassed);
+
+        // 2. Cache audit detects 1 verified pack, 1 duplicate, 1 temp file
+        var audit = DriverCacheManager.InspectCache(cacheRoot, torrentBytes);
+        Assert.Equal(1, audit.VerifiedPackageCount);
+        Assert.Equal(1, audit.DuplicateFileCount);
+        Assert.Equal(1, audit.TemporaryFileCount);
+        Assert.Equal(packData.Length + 1024, audit.ReclaimableBytes);
+
+        // 3. Remove duplicates & temp files while keeping verified primary pack intact
+        var (dels, _) = DriverCacheManager.RemoveVerifiedDuplicates(cacheRoot, isTransferActive: false, torrentBytes);
+        Assert.Equal(1, dels);
+        Assert.True(File.Exists(goodPack));
+
+        var (tDels, _) = DriverCacheManager.CleanTemporaryFiles(cacheRoot, isTransferActive: false);
+        Assert.Equal(1, tDels);
+        Assert.True(File.Exists(goodPack));
+
+        // 4. Flip a single interior byte -> SHA-1 piece check MUST catch corruption even though size & 7z header match!
+        packData[20000] ^= 0xFF;
+        File.WriteAllBytes(goodPack, packData);
+        var badRes = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(goodPack, torrentBytes);
+        Assert.False(badRes.IsVerified);
+        Assert.Equal(1, badRes.InteriorPiecesFailed);
     }
 
     private static byte[] BuildSyntheticSdwV205Lzma86Binary(

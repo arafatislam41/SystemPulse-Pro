@@ -40,6 +40,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
     private readonly string _driverPacksDir;
     private readonly HttpClient _http;
     private readonly Func<ISdiTorrentDownloadService> _torrentServiceFactory;
+    private readonly SemaphoreSlim _extractionGate = new(1, 1);
     private ISdiTorrentDownloadService? _torrentService;
     private string? _externalSdiExecutablePath;
 
@@ -407,25 +408,24 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         string targetPackFile = Path.GetFileName(entry.DriverPackName);
         string localPackPath = Path.Combine(_driverPacksDir, targetPackFile);
 
-        bool cachedValid = File.Exists(localPackPath) && IsValidSevenZipArchiveFile(localPackPath);
+        byte[]? officialTorrentBytes = LoadCachedOrBundledTorrentBytes();
+        bool cachedValid = File.Exists(localPackPath)
+                           && IsValidSevenZipArchiveFile(localPackPath)
+                           && (officialTorrentBytes is null || SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(localPackPath, officialTorrentBytes, cancellationToken).IsVerified);
+
         if (!cachedValid)
         {
             if (!userExplicitlyConsentedP2p)
                 return (false, null, $"Downloading {entry.DriverPackName} requires explicit peer-to-peer consent.");
 
-            string cachedTorrentPath = Path.Combine(_cacheRoot, "SDI_Update.torrent");
-            string bundledTorrentPath = Path.Combine(_bundledIndexDir, "SDI_Update.torrent");
-            if (!File.Exists(cachedTorrentPath) && File.Exists(bundledTorrentPath))
+            if (officialTorrentBytes is null)
             {
-                Directory.CreateDirectory(_cacheRoot);
-                File.Copy(bundledTorrentPath, cachedTorrentPath, overwrite: true);
-            }
-            if (!File.Exists(cachedTorrentPath))
                 await FetchOfficialCatalogMetadataAsync(cancellationToken).ConfigureAwait(false);
-            if (!File.Exists(cachedTorrentPath))
+                officialTorrentBytes = LoadCachedOrBundledTorrentBytes();
+            }
+            if (officialTorrentBytes is null)
                 return (false, null, "Official SDI torrent metadata unavailable; cannot download driverpack.");
 
-            byte[] torrentBytes = await File.ReadAllBytesAsync(cachedTorrentPath, cancellationToken).ConfigureAwait(false);
             var torrentSvc = GetOrCreateTorrentService();
 
             // Isolate P2P download in a temp dir so unrequested shared-boundary neighbor files are cleaned up
@@ -435,7 +435,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             try
             {
                 var dl = await torrentSvc.DownloadSelectedFilesAsync(
-                    torrentBytes,
+                    officialTorrentBytes,
                     isolatedDlDir,
                     relPath => Path.GetFileName(relPath).Equals(targetPackFile, StringComparison.OrdinalIgnoreCase),
                     new SdiTorrentDownloadOptions(UserExplicitlyConsentedP2p: true),
@@ -446,8 +446,12 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     return (false, null, dl.Summary);
 
                 string downloaded = dl.DownloadedFilePaths[0];
+                var pieceCheck = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(downloaded, officialTorrentBytes, cancellationToken);
+                if (!pieceCheck.IsVerified)
+                    return (false, null, $"Downloaded archive '{targetPackFile}' failed torrent SHA-1 piece verification: {pieceCheck.Summary}");
+
                 if (!IsValidSevenZipArchiveFile(downloaded))
-                    return (false, null, $"Downloaded archive '{targetPackFile}' failed 7-Zip integrity validation (incomplete or corrupted transfer).");
+                    return (false, null, $"Downloaded archive '{targetPackFile}' failed 7-Zip archive integrity validation.");
 
                 File.Move(downloaded, localPackPath, overwrite: true);
                 WritePackVerifiedSidecar(localPackPath, OfficialCatalog?.InfoHashHex ?? dl.RevisionLabel);
@@ -458,7 +462,25 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             }
         }
 
-        return await Task.Run(() => ExtractSelectiveInfPackage(localPackPath, entry.InfRelativePath, stagingDirectory, cancellationToken), cancellationToken).ConfigureAwait(false);
+        // Serialize 7-Zip solid-block extraction to bound peak memory and prevent UI freezes
+        await _extractionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => ExtractSelectiveInfPackage(localPackPath, entry.InfRelativePath, stagingDirectory, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _extractionGate.Release();
+        }
+    }
+
+    public byte[]? LoadCachedOrBundledTorrentBytes()
+    {
+        string cached = Path.Combine(_cacheRoot, "SDI_Update.torrent");
+        if (File.Exists(cached)) return File.ReadAllBytes(cached);
+        string bundled = Path.Combine(_bundledIndexDir, "SDI_Update.torrent");
+        if (File.Exists(bundled)) return File.ReadAllBytes(bundled);
+        return null;
     }
 
     public static bool IsValidSevenZipArchiveFile(string filePath)
@@ -518,9 +540,27 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         try
         {
             using var archive = SevenZipArchive.OpenArchive(sevenZipPath);
-            foreach (var archiveEntry in archive.Entries)
+            // Pre-count matching files from 7z header metadata (instant) so we break out of solid-block decompression
+            // the moment all target INF + payload files are extracted instead of decompressing the rest of a 1-2 GB pack!
+            int expectedMatches = 0;
+            foreach (var metaEntry in archive.Entries)
+            {
+                if (metaEntry.IsDirectory || string.IsNullOrWhiteSpace(metaEntry.Key)) continue;
+                string k = metaEntry.Key.Replace('/', '\\').TrimStart('\\');
+                bool m = string.IsNullOrEmpty(normalizedPrefix)
+                    ? k.Equals(normalizedInf, StringComparison.OrdinalIgnoreCase)
+                    : k.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase);
+                if (m) expectedMatches++;
+            }
+
+            if (expectedMatches == 0)
+                return (false, null, $"Target INF '{infRelativePath}' was not found inside {Path.GetFileName(sevenZipPath)}.");
+
+            using var reader = archive.ExtractAllEntries();
+            while (reader.MoveToNextEntry())
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var archiveEntry = reader.Entry;
                 if (archiveEntry.IsDirectory || string.IsNullOrWhiteSpace(archiveEntry.Key))
                     continue;
 
@@ -539,13 +579,16 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     return (false, null, $"Blocked unsafe archive path traversal entry: {archiveEntry.Key}");
 
                 Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                using var entryStream = archiveEntry.OpenEntryStream();
+                using var entryStream = reader.OpenEntryStream();
                 using var outStream = File.Create(destPath);
                 entryStream.CopyTo(outStream);
                 extractedCount++;
 
                 if (key.Equals(normalizedInf, StringComparison.OrdinalIgnoreCase))
                     stagedInf = destPath;
+
+                if (extractedCount >= expectedMatches)
+                    break;
             }
         }
         catch (OperationCanceledException) { throw; }

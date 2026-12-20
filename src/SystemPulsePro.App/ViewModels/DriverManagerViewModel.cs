@@ -68,6 +68,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [ObservableProperty] private DriverIndexMetadata _indexMetadata = new();
     [ObservableProperty] private string _statusNotice = "Ready — click Check for Updates to scan local hardware drivers.";
     [ObservableProperty] private string _cacheSizeDisplay = "0.0 MiB";
+    [ObservableProperty] private DriverCacheAuditReport _cacheAudit = new(0, 0, 0, 0, 0, 0, 0, 0, 0, [], []);
     [ObservableProperty] private string _lastScanDisplay = "Not scanned";
     [ObservableProperty] private bool _showFirstRunInitPanel;
     [ObservableProperty] private string _pendingDatabaseSizeDisplay = "Checking size...";
@@ -438,15 +439,33 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         await ScanDriversAsync();
     }
 
-    [RelayCommand]
-    private void ClearDownloadedCache()
+    public void ExecuteCleanTemporaryFiles()
     {
-        // Never delete retained driver backups (DefaultBackupDirectory is separate from DefaultCacheDirectory)
-        _downloadService.ClearCache(Path.Combine(DefaultCacheDirectory, "downloads"));
-        _downloadService.ClearCache(Path.Combine(DefaultCacheDirectory, "staging"));
+        if (IsTransferActive) { StatusNotice = "Cannot clean temporary files while a transfer is active."; return; }
+        var (cnt, bytes) = DriverCacheManager.CleanTemporaryFiles(DefaultCacheDirectory, IsTransferActive);
         RefreshCacheSize();
-        StatusNotice = "Cleared downloaded driver cache (driver backups preserved).";
+        StatusNotice = $"Cleaned {cnt} temporary file(s) ({DriverDisplayFormatting.FormatIecBytes(bytes)} reclaimed; driver backups preserved).";
     }
+
+    public void ExecuteRemoveVerifiedDuplicates()
+    {
+        if (IsTransferActive) { StatusNotice = "Cannot remove duplicates while a transfer is active."; return; }
+        byte[]? torrentBytes = _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdi ? sdi.LoadCachedOrBundledTorrentBytes() : null;
+        var (cnt, bytes) = DriverCacheManager.RemoveVerifiedDuplicates(DefaultCacheDirectory, IsTransferActive, torrentBytes);
+        RefreshCacheSize();
+        StatusNotice = $"Removed {cnt} verified duplicate archive(s) ({DriverDisplayFormatting.FormatIecBytes(bytes)} reclaimed; driver backups preserved).";
+    }
+
+    public void ExecuteClearAllDownloadCache()
+    {
+        if (IsTransferActive) { StatusNotice = "Cannot clear download cache while a transfer is active."; return; }
+        var (cnt, bytes) = DriverCacheManager.ClearDownloadCache(DefaultCacheDirectory, IsTransferActive);
+        RefreshCacheSize();
+        StatusNotice = $"Cleared {cnt} cached download file(s) ({DriverDisplayFormatting.FormatIecBytes(bytes)} reclaimed; driver backups and indexes preserved).";
+    }
+
+    [RelayCommand]
+    private void ClearDownloadedCache() => ExecuteCleanTemporaryFiles();
 
     [RelayCommand]
     private async Task BackupSelectedDriverAsync()
@@ -820,6 +839,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                 if (string.IsNullOrWhiteSpace(row.StagedInfPath)) continue;
                 ActiveTransferHeadline = $"Installing {row.DeviceName}";
                 ActiveTransferMetaLine = "Backing up current driver and invoking Windows pnputil...";
+                row.State = DriverQueueItemState.BackingUp;
                 row.State = DriverQueueItemState.Installing;
 
                 var result = await _installationService.InstallDriverAsync(
@@ -832,14 +852,23 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                         HighRiskExplicitlyConfirmed: highRiskConfirmed || !row.Evaluation.IsHighRisk),
                     CancellationToken.None);
 
+                row.State = DriverQueueItemState.VerifyingInstallation;
                 if (result.Outcome == DriverInstallOutcomeState.RestartPending)
                 {
                     row.State = DriverQueueItemState.RestartRequired;
                     restartReq++;
                 }
+                else if (result.Outcome == DriverInstallOutcomeState.AlreadyCurrent)
+                {
+                    row.State = DriverQueueItemState.AlreadyCurrent;
+                }
+                else if (result.Outcome == DriverInstallOutcomeState.Skipped)
+                {
+                    row.State = DriverQueueItemState.Skipped;
+                }
                 else if (result.Outcome is DriverInstallOutcomeState.Active or DriverInstallOutcomeState.Staged)
                 {
-                    row.State = DriverQueueItemState.Completed;
+                    row.State = DriverQueueItemState.Installed;
                     succeeded++;
                 }
                 else
@@ -929,6 +958,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     {
         long bytes = _downloadService.GetCacheSizeBytes(DefaultCacheDirectory);
         CacheSizeDisplay = DriverDisplayFormatting.FormatIecBytes(bytes);
+        CacheAudit = DriverCacheManager.InspectCache(DefaultCacheDirectory);
     }
 
     private static string CategoryDisplay(DriverDeviceCategory cat) => cat switch

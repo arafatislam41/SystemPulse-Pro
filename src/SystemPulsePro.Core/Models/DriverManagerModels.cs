@@ -50,6 +50,8 @@ public enum DriverInstallOutcomeState
     Staged,
     Installed,
     Active,
+    AlreadyCurrent,
+    Skipped,
     RestartPending,
     CancelledByUser,
     BlockedBySecurity,

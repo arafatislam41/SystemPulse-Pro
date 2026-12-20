@@ -30,16 +30,21 @@ public sealed partial class DriverDownloadQueueRow : ObservableObject
         DriverQueueItemState.Paused => "Paused",
         DriverQueueItemState.Verifying => "Verifying",
         DriverQueueItemState.Extracting => "Extracting",
+        DriverQueueItemState.BackingUp => "Backing Up",
         DriverQueueItemState.ReadyToInstall => "Ready to Install",
         DriverQueueItemState.Installing => "Installing",
-        DriverQueueItemState.Completed => "Completed",
+        DriverQueueItemState.VerifyingInstallation => "Verifying Installation",
+        DriverQueueItemState.Installed => "Installed",
+        DriverQueueItemState.Completed => "Installed",
+        DriverQueueItemState.AlreadyCurrent => "Already Current",
+        DriverQueueItemState.Skipped => "Skipped",
         DriverQueueItemState.RestartRequired => "Restart Required",
         DriverQueueItemState.Failed => "Failed",
         DriverQueueItemState.Cancelled => "Cancelled",
         _ => State.ToString()
     };
 
-    public bool CanRemove => State is DriverQueueItemState.Queued or DriverQueueItemState.Failed or DriverQueueItemState.Cancelled or DriverQueueItemState.Completed;
+    public bool CanRemove => State is DriverQueueItemState.Queued or DriverQueueItemState.Failed or DriverQueueItemState.Cancelled or DriverQueueItemState.Completed or DriverQueueItemState.Installed or DriverQueueItemState.AlreadyCurrent or DriverQueueItemState.Skipped;
     public bool CanRetry => State is DriverQueueItemState.Failed or DriverQueueItemState.Cancelled;
 
     partial void OnStateChanged(DriverQueueItemState value)

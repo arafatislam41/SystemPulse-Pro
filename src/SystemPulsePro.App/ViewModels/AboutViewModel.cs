@@ -35,7 +35,29 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
 
     // Official Immutable Identity & Academic Affiliation (Zero Fabricated Links or Photos)
     public string ProductName => AppIdentity.ProductName;
-    public string AppVersion => $"v{AppIdentity.Version}";
+    public string AppVersion => ResolveVersionWithBuildCommit();
+    public string BuildCommitDisplay => ResolveBuildCommitOnly();
+
+    private static string ResolveBuildCommitOnly()
+    {
+        var infoAttr = typeof(AboutViewModel).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(infoAttr) && infoAttr.Contains('+'))
+        {
+            string commit = infoAttr[(infoAttr.IndexOf('+') + 1)..].Trim();
+            if (commit.Length > 7) commit = commit[..7];
+            return commit;
+        }
+        return "local";
+    }
+
+    private static string ResolveVersionWithBuildCommit()
+    {
+        string commit = ResolveBuildCommitOnly();
+        return commit == "local" ? $"v{AppIdentity.Version}-beta" : $"v{AppIdentity.Version}-beta ({commit})";
+    }
     public string DeveloperName => AppIdentity.DeveloperName;
     public string DeveloperEmail => AppIdentity.DeveloperEmail;
     public string DeveloperCountry => AppIdentity.DeveloperCountry;
@@ -66,6 +88,8 @@ public sealed partial class AboutViewModel : ModuleViewModelBase
         new("Smartmontools (smartctl)", "7.5 (r5714)", "GPLv2", "Smartmontools Project", "Bundled unmodified out-of-process CLI (with COPYING & SOURCE_OFFER)"),
         new("Microsoft.Data.Sqlite / SQLitePCLRaw / SQLite", "10.0.16 / 2.1.14 / Public Domain", "MIT / Apache-2.0 / Public Domain", "Microsoft, Eric Sink & SQLite Authors", "Local WAL telemetry, energy history & native e_sqlite3.dll"),
         new("CommunityToolkit.Mvvm", "8.4.2", "MIT", ".NET Foundation", "Source-generated MVVM framework"),
+        new("SharpCompress", "0.50.12", "MIT", "Adam Hathcock & Contributors", "Pure-C# LZMA1/LZMA2 decompression and selective 7z extraction"),
+        new("MonoTorrent", "3.0.2", "MIT", "Alan McGovern & Contributors", "Isolated on-demand BitTorrent client for opt-in SDI index & driverpack transfers"),
         new("SharpGen.Runtime & SharpGen.Runtime.COM", "2.4.2-beta", "MIT", "Alexandre Mutel / SharpGenTools", "Transitive COM interop runtime used by Vortice.Windows in isolated worker"),
         new("HidSharp / DiskInfoToolkit / BlackSharp.Core / RAMSPDToolkit-NDD", "2.6.4 / 1.1.2 / 1.0.7 / 1.4.2", "Apache-2.0 / MIT", "Transitive LibreHardwareMonitor Dependencies", "USB HID, storage & SMBus helper libraries consumed via LibreHardwareMonitorLib"),
         new("PawnIO Driver (Optional External)", "2.2.0", "Freeware binary / GPLv2 source", "namazso (pawnio.eu)", "NOT bundled; optional user-approved Microsoft-signed kernel driver"),

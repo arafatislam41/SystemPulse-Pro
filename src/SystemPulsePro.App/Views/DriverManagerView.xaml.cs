@@ -152,6 +152,30 @@ public partial class DriverManagerView : UserControl
             await Vm.RestoreSelectedBackupCommand.ExecuteAsync(null);
     }
 
+    private void OnCleanTempCacheClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var c = MessageBox.Show($"Remove temporary staging files ({Vm.CacheAudit.TemporaryDisplay})?\n\nDriver backups and verified DriverPacks will NOT be deleted.",
+            "Clean Temporary Files", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (c == MessageBoxResult.Yes) Vm.ExecuteCleanTemporaryFiles();
+    }
+
+    private void OnRemoveDuplicateCacheClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var c = MessageBox.Show($"Remove duplicate DriverPack copies ({Vm.CacheAudit.DuplicateDisplay})?\n\nVerified primary archives and driver backups will NOT be deleted.",
+            "Remove Verified Duplicates", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (c == MessageBoxResult.Yes) Vm.ExecuteRemoveVerifiedDuplicates();
+    }
+
+    private void OnClearDownloadCacheClick(object sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var c = MessageBox.Show($"Clear all downloaded DriverPacks and temporary files ({Vm.CacheSizeDisplay})?\n\nDriver backups and offline SDI indexes will NOT be deleted.",
+            "Clear Download Cache", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (c == MessageBoxResult.Yes) Vm.ExecuteClearAllDownloadCache();
+    }
+
     private async void OnDeleteBackupClick(object sender, RoutedEventArgs e)
     {
         if (Vm?.SelectedBackup is null) return;

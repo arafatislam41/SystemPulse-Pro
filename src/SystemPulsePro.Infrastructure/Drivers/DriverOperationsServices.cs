@@ -611,18 +611,23 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         if (exitCode == 1223) // ERROR_CANCELLED (UAC denied/cancelled)
             return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.CancelledByUser, backupCreated, false, false, "Windows UAC elevation was cancelled by user. Click Install Verified Drivers again to retry.", cancellationToken);
 
-        if (exitCode != 0 && exitCode != 3010 && exitCode != 259) // 3010 = reboot required; 259 = staged in store, no immediate switch
+        if (exitCode != 0 && exitCode != 3010 && exitCode != 259) // 3010 = reboot required; 259 = ERROR_NO_MORE_ITEMS
         {
             string hint = exitCode switch
             {
-                5 => "Access denied — Administrator approval is required.",
-                -536870329 => "Windows rejected the driver signature (Authenticode trust not established).",
-                _ => "Retry after verifying the downloaded archive or use Backup & Restore."
+                5 => "Driver Store error (Access Denied): Administrator approval is required.",
+                -536870329 => "Signature verification failure (0xE0000247): Windows rejected the Authenticode catalog signature.",
+                -2146762496 => "Signature verification failure (TRUST_E_NOSIGNATURE): Driver package is unsigned.",
+                1603 or 1618 => "Driver Store transaction failure: another Windows installation is currently running.",
+                _ => "Driver Store installation failed. Verify the downloaded archive or use Backup & Restore."
             };
-            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, backupCreated, false, false, $"PnPUtil installation failed (exit {exitCode}): {output}. {hint}", cancellationToken);
+            var failOutcome = exitCode is -536870329 or -2146762496
+                ? DriverInstallOutcomeState.BlockedBySecurity
+                : DriverInstallOutcomeState.Failed;
+            return await RecordAndReturnAsync(dev, "Install", pkg.Version, failOutcome, backupCreated, false, false, $"PnPUtil installation failed (exit {exitCode}): {output}. {hint}", cancellationToken);
         }
 
-        // 5. Post-install verification via live device re-enumeration (never trust subprocess exit code alone!)
+        // 5. Post-install verification via live device re-enumeration (compare Instance ID, INF, Provider, Version — NEVER trust exit code alone!)
         var postDevices = await _inventory.EnumerateDevicesAsync(includeHiddenDevices: false, cancellationToken).ConfigureAwait(false);
         var postTarget = postDevices.FirstOrDefault(d => d.DeviceInstanceId.Equals(dev.DeviceInstanceId, StringComparison.OrdinalIgnoreCase));
         bool restartPending = exitCode == 3010 || (postTarget?.IsRestartRequired == true);
@@ -631,16 +636,39 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
             return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, backupCreated, false, restartPending, $"Post-install verification detected device problem code {postTarget.ProblemCode}.", cancellationToken);
 
         bool activeMatch = postTarget is not null && string.Equals(postTarget.DriverVersion, pkg.Version, StringComparison.OrdinalIgnoreCase);
-        var outcome = restartPending
-            ? DriverInstallOutcomeState.RestartPending
-            : (activeMatch ? DriverInstallOutcomeState.Active : DriverInstallOutcomeState.Staged);
 
-        string details = outcome switch
+        DriverInstallOutcomeState outcome;
+        string details;
+        if (exitCode == 259)
         {
-            DriverInstallOutcomeState.Active => $"Verified active driver version {postTarget!.DriverVersion} ({postTarget.DriverProvider}).",
-            DriverInstallOutcomeState.RestartPending => $"Driver installed; Windows requires a restart to activate {pkg.Version}.",
-            _ => $"Driver package staged in Driver Store (active version currently {postTarget?.DriverVersion ?? "Unknown"})."
-        };
+            // Microsoft pnputil exit 259 (ERROR_NO_MORE_ITEMS): do NOT automatically claim Staged!
+            // Re-enumeration proves whether the intended version is already active or Windows skipped switching.
+            if (activeMatch)
+            {
+                outcome = DriverInstallOutcomeState.AlreadyCurrent;
+                details = $"Already current: device is already running version {postTarget!.DriverVersion} ({postTarget.DriverProvider}, {postTarget.InfFileName ?? "N/A"}).";
+            }
+            else
+            {
+                outcome = DriverInstallOutcomeState.Skipped;
+                details = $"Skipped (pnputil exit 259): Windows kept active driver {postTarget?.DriverVersion ?? "Unknown"} ({postTarget?.DriverProvider ?? "Unknown"}, {postTarget?.InfFileName ?? "N/A"}) because no matching device needed update or the current driver ranked higher.";
+            }
+        }
+        else if (restartPending)
+        {
+            outcome = DriverInstallOutcomeState.RestartPending;
+            details = $"Driver installed; Windows requires a restart to activate {pkg.Version} (current active: {postTarget?.DriverVersion ?? "Unknown"}).";
+        }
+        else if (activeMatch)
+        {
+            outcome = DriverInstallOutcomeState.Active;
+            details = $"Verified active driver version {postTarget!.DriverVersion} (Provider: {postTarget.DriverProvider}, INF: {postTarget.InfFileName ?? "N/A"}).";
+        }
+        else
+        {
+            outcome = DriverInstallOutcomeState.Staged;
+            details = $"Package added to Windows Driver Store, but Windows kept active version {postTarget?.DriverVersion ?? "Unknown"} ({postTarget?.DriverProvider ?? "Unknown"}, INF: {postTarget?.InfFileName ?? "N/A"}).";
+        }
 
         return await RecordAndReturnAsync(dev, "Install", pkg.Version, outcome, backupCreated, false, restartPending, details, cancellationToken);
     }
