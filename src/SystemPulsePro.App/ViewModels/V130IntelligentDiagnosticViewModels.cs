@@ -379,9 +379,10 @@ public sealed partial class PcInspectionViewModel : ModuleViewModelBase
         if (LatestReport is null) return;
         string dir = _settingsService.Current.DefaultExportDirectory;
         Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, $"SystemPulsePro-Inspection-{LatestReport.InspectionId}.pdf");
-        await InspectionPdfReportWriter.ExportPdfAsync(path, LatestReport);
-        ExportStatusText = $"PDF exported: {Path.GetFileName(path)}";
+        string lang = _localization.CurrentLanguageCode;
+        string path = Path.Combine(dir, $"SystemPulsePro-Inspection-{LatestReport.InspectionId}-{lang}.pdf");
+        var (_, shaped) = await UnicodeInspectionPdfExporter.ExportA4PdfAsync(path, LatestReport, lang);
+        ExportStatusText = shaped ? $"Unicode A4 PDF exported: {Path.GetFileName(path)}" : $"PDF exported: {Path.GetFileName(path)}";
     }
 
     [RelayCommand]
@@ -391,8 +392,9 @@ public sealed partial class PcInspectionViewModel : ModuleViewModelBase
         if (LatestReport is null) return;
         string dir = _settingsService.Current.DefaultExportDirectory;
         Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, $"SystemPulsePro-Inspection-{LatestReport.InspectionId}.html");
-        await InspectionPdfReportWriter.ExportHtmlAsync(path, LatestReport);
+        string lang = _localization.CurrentLanguageCode;
+        string path = Path.Combine(dir, $"SystemPulsePro-Inspection-{LatestReport.InspectionId}-{lang}.html");
+        await InspectionPdfReportWriter.ExportHtmlAsync(path, LatestReport, languageCode: lang);
         ExportStatusText = $"HTML exported: {Path.GetFileName(path)}";
     }
 

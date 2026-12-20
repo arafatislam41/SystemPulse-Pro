@@ -24,7 +24,7 @@
                 <TextBlock Text="{Binding ExportIncidentStatusText}" FontSize="11.5" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,0,0,4"
                            Visibility="{Binding ExportIncidentStatusText, Converter={StaticResource BoolToVis}}"/>
 
-                <TextBlock Text="Read-only correlation of Windows System Event Log entries (Kernel-Power, BugCheck, WHEA-Logger, Disk/NVMe, Display TDR) with pre-incident Black Box telemetry. Kernel-Power 41 alone never proves a specific hardware fault."
+                <TextBlock Text="{DynamicResource Loc.Crash.IntroNotice}"
                            FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>

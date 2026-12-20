@@ -89,23 +89,60 @@ public static class InspectionPdfReportWriter
         return ms.ToArray();
     }
 
-    public static async Task<string> ExportHtmlAsync(string filePath, PcInspectionReport report, CancellationToken ct = default)
+    public static async Task<string> ExportHtmlAsync(string filePath, PcInspectionReport report, CancellationToken ct = default, string languageCode = "en")
     {
         EnsureParentDir(filePath);
+        bool bn = languageCode.StartsWith("bn", StringComparison.OrdinalIgnoreCase);
         var sb = new StringBuilder();
-        sb.AppendLine("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"/><title>SystemPulse Pro Inspection Report</title>");
-        sb.AppendLine("<style>body{font-family:'Segoe UI',sans-serif;max-width:920px;margin:24px auto;color:#111827;line-height:1.5;}h1{margin-bottom:4px;}table{width:100%;border-collapse:collapse;margin:14px 0;}th,td{border:1px solid #d1d5db;padding:8px;text-align:left;font-size:13px;}th{background:#f3f4f6;}.crit{color:#b91c1c;font-weight:700;}.warn{color:#b45309;font-weight:700;}.pass{color:#15803d;font-weight:700;}</style></head><body>");
-        sb.AppendLine($"<h1>SystemPulse Pro v{WebUtility.HtmlEncode(report.AppVersion)} — PC Inspection Report</h1>");
-        sb.AppendLine($"<p><strong>ID:</strong> {WebUtility.HtmlEncode(report.InspectionId)} · <strong>Date (UTC):</strong> {report.GeneratedUtc:yyyy-MM-dd HH:mm} · <strong>Overall Status:</strong> {report.OverallStatus}</p>");
-        sb.AppendLine($"<p>{WebUtility.HtmlEncode(report.OverallSummary)}</p>");
-        sb.AppendLine("<table><thead><tr><th>Category</th><th>Component</th><th>Status</th><th>Summary</th></tr></thead><tbody>");
+        sb.AppendLine($"<!DOCTYPE html><html lang=\"{(bn ? "bn" : "en")}\"><head><meta charset=\"utf-8\"/><title>{(bn ? "SystemPulse Pro পিসি ইনস্পেকশন রিপোর্ট" : "SystemPulse Pro Inspection Report")}</title>");
+        sb.AppendLine("<style>@page{size:A4;margin:14mm;}body{font-family:'Nirmala UI','Segoe UI',sans-serif;max-width:920px;margin:0 auto;color:#111827;line-height:1.45;font-size:12px;}h1{font-size:18px;margin:0 0 4px 0;}h2{font-size:13.5px;margin:14px 0 6px 0;border-bottom:1px solid #d1d5db;padding-bottom:3px;}.meta{color:#374151;font-size:11.5px;margin-bottom:8px;}.verdict{padding:8px 10px;border:1px solid #d1d5db;border-radius:4px;background:#f9fafb;margin:8px 0 12px 0;}table{width:100%;border-collapse:collapse;margin:8px 0 12px 0;page-break-inside:auto;}tr{page-break-inside:avoid;}th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left;font-size:11.5px;vertical-align:top;}th{background:#f3f4f6;font-weight:600;}.crit{color:#b91c1c;font-weight:700;}.warn{color:#b45309;font-weight:700;}.pass{color:#15803d;font-weight:700;}.footer{font-size:10.5px;color:#4b5563;margin-top:14px;border-top:1px solid #e5e7eb;padding-top:6px;}</style></head><body>");
+        sb.AppendLine(bn
+            ? $"<h1>SystemPulse Pro v{WebUtility.HtmlEncode(report.AppVersion)} — ব্যবহৃত পিসি ও ল্যাপটপ ইনস্পেকশন রিপোর্ট</h1>"
+            : $"<h1>SystemPulse Pro v{WebUtility.HtmlEncode(report.AppVersion)} — Used PC &amp; Laptop Inspection Report</h1>");
+        sb.AppendLine(bn
+            ? $"<div class=\"meta\"><strong>ইনস্পেকশন আইডি:</strong> {WebUtility.HtmlEncode(report.InspectionId)} · <strong>তারিখ (UTC):</strong> {report.GeneratedUtc:yyyy-MM-dd HH:mm} · <strong>সিস্টেম:</strong> {WebUtility.HtmlEncode(report.SystemIdentitySummary)}</div>"
+            : $"<div class=\"meta\"><strong>Inspection ID:</strong> {WebUtility.HtmlEncode(report.InspectionId)} · <strong>Date (UTC):</strong> {report.GeneratedUtc:yyyy-MM-dd HH:mm} · <strong>System:</strong> {WebUtility.HtmlEncode(report.SystemIdentitySummary)}</div>");
+        string verdictLabel = bn ? "সামগ্রিক ফলাফল" : "Overall Verdict";
+        string coverageLine = bn
+            ? $"সম্পন্ন: {report.ChecksCompleted} · অনুপলব্ধ: {report.ChecksUnavailable} · ম্যানুয়াল নিশ্চিতকরণ বাকি: {report.ChecksRequiringManualConfirmation}"
+            : $"Completed: {report.ChecksCompleted} · Unavailable: {report.ChecksUnavailable} · Manual Pending: {report.ChecksRequiringManualConfirmation}";
+        sb.AppendLine($"<div class=\"verdict\"><strong>{verdictLabel}: {report.OverallStatus.ToString().ToUpperInvariant()}</strong> — {WebUtility.HtmlEncode(report.OverallSummary)}<br/><span>{coverageLine}</span></div>");
+
+        if (report.CriticalProblems.Count > 0)
+        {
+            sb.AppendLine($"<h2>{(bn ? "গুরুতর সমস্যা" : "Critical Problems")}</h2><ul>");
+            foreach (var cp in report.CriticalProblems)
+                sb.AppendLine($"<li class=\"crit\">{WebUtility.HtmlEncode(cp)}</li>");
+            sb.AppendLine("</ul>");
+        }
+
+        sb.AppendLine($"<h2>{(bn ? "কম্পোনেন্ট ইনস্পেকশন ফলাফল" : "Component Inspection Results")}</h2>");
+        sb.AppendLine(bn
+            ? "<table><thead><tr><th>বিভাগ</th><th>কম্পোনেন্ট</th><th>অবস্থা</th><th>সারাংশ</th><th>পরামর্শ</th></tr></thead><tbody>"
+            : "<table><thead><tr><th>Category</th><th>Component</th><th>Status</th><th>Summary</th><th>Recommendation</th></tr></thead><tbody>");
         foreach (var c in report.Components)
         {
             string cls = c.Status == InspectionComponentStatus.Critical ? "crit" : (c.Status == InspectionComponentStatus.Warning ? "warn" : (c.Status == InspectionComponentStatus.Pass ? "pass" : ""));
-            sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(c.Category)}</td><td>{WebUtility.HtmlEncode(c.ComponentName)}</td><td class=\"{cls}\">{c.Status}</td><td>{WebUtility.HtmlEncode(c.Summary)}</td></tr>");
+            sb.AppendLine($"<tr><td>{WebUtility.HtmlEncode(c.Category)}</td><td>{WebUtility.HtmlEncode(c.ComponentName)}</td><td class=\"{cls}\">{c.Status}</td><td>{WebUtility.HtmlEncode(c.Summary)}</td><td>{WebUtility.HtmlEncode(c.Recommendation)}</td></tr>");
         }
         sb.AppendLine("</tbody></table>");
-        sb.AppendLine($"<p style=\"font-size:11px;color:#6b7280;\">{WebUtility.HtmlEncode(AppIdentity.DeveloperDescription)} · {WebUtility.HtmlEncode(AppIdentity.Copyright)}</p></body></html>");
+
+        if (report.RecommendedNextActions.Count > 0)
+        {
+            sb.AppendLine($"<h2>{(bn ? "প্রস্তাবিত পরবর্তী পদক্ষেপ" : "Recommended Next Actions")}</h2><ul>");
+            foreach (var a in report.RecommendedNextActions)
+                sb.AppendLine($"<li>{WebUtility.HtmlEncode(a)}</li>");
+            sb.AppendLine("</ul>");
+        }
+
+        sb.AppendLine($"<h2>{(bn ? "সীমাবদ্ধতা ও গোপনীয়তা তথ্য" : "Disclosures &amp; Privacy")}</h2><ul>");
+        foreach (var cav in report.Caveats)
+            sb.AppendLine($"<li>{WebUtility.HtmlEncode(cav)}</li>");
+        if (bn)
+            sb.AppendLine("<li>গোপনীয়তা সুরক্ষা: সিরিয়াল নম্বর, কম্পিউটারের নাম ও ব্যক্তিগত ফাইল পাথ ডিফল্টভাবে গোপন রাখা হয়েছে।</li>");
+        sb.AppendLine("</ul>");
+
+        sb.AppendLine($"<div class=\"footer\">{WebUtility.HtmlEncode(AppIdentity.DeveloperDescription)} · {WebUtility.HtmlEncode(AppIdentity.Copyright)}</div></body></html>");
         await File.WriteAllTextAsync(filePath, sb.ToString(), Encoding.UTF8, ct).ConfigureAwait(false);
         return filePath;
     }

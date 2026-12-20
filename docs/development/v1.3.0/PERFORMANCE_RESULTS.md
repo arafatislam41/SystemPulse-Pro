@@ -1,5 +1,10 @@
 # SystemPulse Pro v1.3.0 — Performance Results
 
+## Developer-Reported Manual Stability Validation
+- **Source:** Developer-reported manual validation (2026-12-20)
+- **Duration:** Full uninterrupted **60-minute** manual stability test completed successfully on live hardware.
+- **Note:** Preserved separately from the 49-minute automated CSV (`scratch/v130_passive_soak_60m.csv`); no automated samples were fabricated for minutes 50–60.
+
 ## Live 4-Phase Passive Monitoring Soak (v1.3.0 Release Build @ `1f6d44d`)
 - **Date:** 2026-12-20 UTC (`04:41:29Z`)
 - **Schedule:** 60-minute 4-phase run (`15m Foreground / 15m Minimized / 15m TrayHidden / 15m RestoredNav`), `PollingIntervalMs=2000` (5000ms auto-throttle when TrayHidden), `LogicalCPUs=12`, Standard Mode

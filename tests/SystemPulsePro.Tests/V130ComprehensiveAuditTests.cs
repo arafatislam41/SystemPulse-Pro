@@ -250,4 +250,29 @@ public sealed class V130ComprehensiveAuditTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace(bn[key]), $"Blank Bengali translation for key: {key}");
         }
     }
+
+    [Fact]
+    public async Task PcInspection_BengaliHtmlExport_PreservesComplexScriptAndPrivacyRedaction()
+    {
+        var snap = new HardwareSnapshot
+        {
+            Cpu = new CpuMetrics { Name = "Sample CPU", PhysicalCores = 6, LogicalProcessors = 12, PackageTemperatureC = 44 },
+            Ram = new RamMetrics { TotalPhysicalGb = 16, UsedPhysicalGb = 6, UsagePercent = 37.5 },
+            Battery = new BatteryMetrics { HasBattery = false },
+            StorageDrives = [new StorageDriveInfo { Model = "Sample NVMe SSD", SerialNumber = "SECRET-BN-SERIAL", MediaKind = StorageMediaKind.NvmeSsd, HealthState = HealthState.Healthy }]
+        };
+        var inv = new HardwareInventory { ComputerName = "PRIVATE-BN-HOST", Manufacturer = "Sample OEM", Model = "Ref14", OsName = "Windows 11" };
+        var report = PcInspectionEvaluator.Evaluate(snap, inv);
+
+        string bnHtmlPath = Path.Combine(_tempDir, "insp_bn.html");
+        await InspectionPdfReportWriter.ExportHtmlAsync(bnHtmlPath, report, languageCode: "bn");
+        string html = await File.ReadAllTextAsync(bnHtmlPath, Encoding.UTF8);
+
+        Assert.Contains("lang=\"bn\"", html);
+        Assert.Contains("Nirmala UI", html);
+        Assert.Contains("ব্যবহৃত পিসি ও ল্যাপটপ ইনস্পেকশন রিপোর্ট", html);
+        Assert.Contains("কম্পোনেন্ট ইনস্পেকশন ফলাফল", html);
+        Assert.DoesNotContain("PRIVATE-BN-HOST", html);
+        Assert.DoesNotContain("SECRET-BN-SERIAL", html);
+    }
 }

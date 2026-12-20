@@ -17,7 +17,7 @@
                     </StackPanel>
                 </Grid>
 
-                <TextBlock Text="Safe read-only inspection for used PCs and laptops. Never automatically runs stress tests or disk write benchmarks. Critical storage health warnings always block a healthy overall verdict."
+                <TextBlock Text="{DynamicResource Loc.Insp.IntroNotice}"
                            FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                 <!-- Privacy Redaction & Export Bar -->
@@ -54,7 +54,7 @@
         <Border Style="{StaticResource PulseCard}" Padding="14,12">
             <Expander Header="{DynamicResource Loc.Insp.ManualTitle}" IsExpanded="True" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="SemiBold">
                 <StackPanel Margin="0,10,0,0">
-                    <TextBlock Text="All peripheral tests require explicit user action. No global keyboard hooks, no text logging, and no background camera/microphone activation."
+                    <TextBlock Text="{DynamicResource Loc.Insp.ManualNotice}"
                                FontSize="11.5" FontWeight="Normal" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                     <WrapPanel>

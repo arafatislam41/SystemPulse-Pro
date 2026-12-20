@@ -303,17 +303,23 @@ public partial class PcInspectionView : UserControl
 
     private void OnMicCheckClick(object sender, RoutedEventArgs e)
     {
-        PromptManualCheck("mic", "Microphone Check", "Did you verify microphone input in Windows Sound Settings (no background capture performed)?");
+        var r = InteractivePeripheralTestDialogs.RunMicrophoneTest(Window.GetWindow(this));
+        if (r.Confirmed)
+            Vm?.RecordManualCheckResult("mic", r.Passed ? InspectionComponentStatus.Pass : InspectionComponentStatus.Attention, r.Notes);
     }
 
     private void OnWebcamCheckClick(object sender, RoutedEventArgs e)
     {
-        PromptManualCheck("webcam", "Webcam Check", "Did you verify webcam operation (opt-in manual confirmation only)?");
+        var r = InteractivePeripheralTestDialogs.RunWebcamTest(Window.GetWindow(this));
+        if (r.Confirmed)
+            Vm?.RecordManualCheckResult("webcam", r.Passed ? InspectionComponentStatus.Pass : InspectionComponentStatus.Attention, r.Notes);
     }
 
     private void OnUsbCheckClick(object sender, RoutedEventArgs e)
     {
-        PromptManualCheck("usb", "USB Ports Check", "Did all tested USB ports detect connected devices cleanly?");
+        var r = InteractivePeripheralTestDialogs.RunUsbPortTest(Window.GetWindow(this));
+        if (r.Confirmed)
+            Vm?.RecordManualCheckResult("usb", r.Passed ? InspectionComponentStatus.Pass : InspectionComponentStatus.Attention, r.Notes);
     }
 
     private void PromptManualCheck(string key, string title, string question)
