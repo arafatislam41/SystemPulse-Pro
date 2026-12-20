@@ -568,6 +568,71 @@ public sealed class V140DriverManagerTests : IDisposable
         Assert.Contains("older release date", res[0].RecommendationReason, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task SdiDriverIndexProvider_LoadsBundledOfflineDatabase_AndSkipsRedundantP2pWhenUpToDate()
+    {
+        string userCache = Path.Combine(_tempDir, "empty_user_cache");
+        string bundledDir = Path.Combine(_tempDir, "bundled_offline_db");
+        Directory.CreateDirectory(bundledDir);
+
+        // Build a matching bencoded torrent so we know its exact InfoHash
+        string bencode = "d8:announce24:https://sdi-tool.org/ann4:infod5:filesl" +
+            "d6:lengthi2048e4:pathl5:Index3:SDI16:DP_LAN_26111.binee" +
+            "d6:lengthi1048576e4:pathl7:drivers15:DP_LAN_26111.7zee" +
+            "d6:lengthi500000e4:pathl17:SDI_x64_R2611.exeee4:name3:SDIee";
+        byte[] torrentBytes = Encoding.ASCII.GetBytes(bencode);
+        var (parsedCat, _) = SdiTorrentCatalogParser.ParseTorrentBytes(torrentBytes);
+        Assert.NotNull(parsedCat);
+
+        // Place genuine SDW v0x206 .bin + index_manifest.json + SDI_Update.torrent in bundledDir
+        byte[] sdw206 = BuildSyntheticSdwBinary(
+            formatVersion: SdiBinaryIndexReader.SupportedVersion206,
+            infDir: "Realtek\\LAN",
+            infFile: "rt68cx21x64.inf",
+            provider: "Realtek",
+            catAmd64: "rt68cx21x64.cat",
+            desc: "Realtek PCIe GbE Family Controller",
+            sections: "NTamd64.10.0",
+            primaryHwid: "PCI\\VEN_10EC&DEV_8168&SUBSYS_86771043&REV_15",
+            compatHwid: "PCI\\VEN_10EC&DEV_8168",
+            year: 2026, month: 6, day: 3, v1: 1168, v2: 31, v3: 50, v4: 603);
+        await File.WriteAllBytesAsync(Path.Combine(bundledDir, "DP_LAN_26111.bin"), sdw206);
+        await File.WriteAllBytesAsync(Path.Combine(bundledDir, "SDI_Update.torrent"), torrentBytes);
+        await File.WriteAllTextAsync(
+            Path.Combine(bundledDir, "index_manifest.json"),
+            System.Text.Json.JsonSerializer.Serialize(new SdiIndexManifest(
+                parsedCat!.RevisionLabel, parsedCat.InfoHashHex, 1, DateTime.UtcNow, IsBundled: true)));
+
+        var provider = new SdiDriverIndexProvider(
+            cacheRoot: userCache,
+            httpClient: new HttpClient(new StubHttpHandler(torrentBytes)),
+            torrentServiceFactory: () => new StubFailingTorrentService(),
+            bundledIndexDirectory: bundledDir);
+
+        // 1. Metadata immediately reports bundled offline database available without user cache or P2P
+        var meta = await provider.GetMetadataAsync();
+        Assert.True(meta.IsAvailable);
+        Assert.Equal("SDI_x64_R2611", meta.IndexVersion);
+        Assert.Contains("Built-in offline SDI database", meta.StatusMessage);
+
+        // 2. Streaming offline decode works immediately from bundled DB and enriches pack size from offline torrent
+        var entries = await provider.LoadEntriesForHwidsAsync(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PCI\\VEN_10EC&DEV_8168&SUBSYS_86771043&REV_15" });
+        Assert.Single(entries);
+        Assert.Equal("1168.31.50.603", entries[0].Version);
+        Assert.Equal(1048576, entries[0].FullDriverPackBytes);
+
+        // 3. Direct automatic update check detects InfoHash match -> skips P2P completely!
+        var (updateAvail, _, msg) = await provider.CheckForIndexUpdateAsync();
+        Assert.False(updateAvail);
+        Assert.Contains("up to date", msg, StringComparison.OrdinalIgnoreCase);
+
+        var refreshMeta = await provider.RefreshIndexAsync(allowPeerToPeerOptIn: true);
+        Assert.True(refreshMeta.IsAvailable);
+        Assert.Contains("No P2P download needed", refreshMeta.StatusMessage);
+        Assert.False(provider.IsTorrentEngineInitialized);
+    }
+
     private static byte[] BuildSyntheticSdwV205Lzma86Binary(
         string infDir, string infFile, string provider, string catAmd64,
         string desc, string sections, string primaryHwid, string compatHwid,

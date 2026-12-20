@@ -63,6 +63,8 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [ObservableProperty] private string _cacheSizeDisplay = "0.0 MB";
     [ObservableProperty] private double _downloadProgressPercent;
     [ObservableProperty] private string _downloadStatusText = string.Empty;
+    [ObservableProperty] private bool _isTransferActive;
+    [ObservableProperty] private bool _isTransferPaused;
     [ObservableProperty] private string _lastScanDisplay = "Not scanned";
     [ObservableProperty] private bool _showFirstRunInitPanel;
     [ObservableProperty] private string _pendingDatabaseSizeDisplay = "Checking size...";
@@ -254,18 +256,28 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         _activeOpCts?.Cancel();
         _activeOpCts?.Dispose();
         _activeOpCts = new CancellationTokenSource();
+        IsTransferActive = true;
+        IsTransferPaused = false;
 
-        StatusNotice = "Refreshing SDI driver index...";
-        var prog = new Progress<DriverDownloadProgress>(p =>
+        try
         {
-            DownloadStatusText = p.StatusText;
-            DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
-        });
-        IndexMetadata = await _indexProvider.RefreshIndexAsync(AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
-        IndexLastUpdatedDisplay = IndexMetadata.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
-        StatusNotice = IndexMetadata.StatusMessage;
-        RefreshCacheSize();
-        await ScanDriversAsync();
+            StatusNotice = "Checking for SDI driver database updates...";
+            var prog = new Progress<DriverDownloadProgress>(p =>
+            {
+                DownloadStatusText = p.StatusText;
+                DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
+            });
+            IndexMetadata = await _indexProvider.RefreshIndexAsync(AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
+            IndexLastUpdatedDisplay = IndexMetadata.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
+            StatusNotice = IndexMetadata.StatusMessage;
+            RefreshCacheSize();
+            await ScanDriversAsync();
+        }
+        finally
+        {
+            IsTransferActive = false;
+            IsTransferPaused = false;
+        }
     }
 
     public async Task ImportLocalDriverPacksAsync(string folderPath)
@@ -337,6 +349,28 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     }
 
     [RelayCommand]
+    private async Task PauseTransferAsync()
+    {
+        if (_indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdi)
+        {
+            await sdi.PauseActiveTransferAsync();
+            IsTransferPaused = true;
+            DownloadStatusText = "Transfer paused.";
+        }
+    }
+
+    [RelayCommand]
+    private async Task ResumeTransferAsync()
+    {
+        if (_indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdi)
+        {
+            await sdi.ResumeActiveTransferAsync();
+            IsTransferPaused = false;
+            DownloadStatusText = "Resuming transfer...";
+        }
+    }
+
+    [RelayCommand]
     private void CancelActiveOperation()
     {
         _activeOpCts?.Cancel();
@@ -352,29 +386,69 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
         }
         _activeOpCts?.Dispose();
         _activeOpCts = new CancellationTokenSource();
-        var prog = new Progress<DriverDownloadProgress>(p =>
-        {
-            DownloadStatusText = p.StatusText;
-            DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
-        });
+        IsTransferActive = true;
+        IsTransferPaused = false;
 
-        string downloadDir = Path.Combine(DefaultCacheDirectory, "downloads");
-        var (dlOk, stagedPath, dlMsg) = await _downloadService.DownloadOrStagePackageAsync(
-            item.AvailablePackage, downloadDir, userConfirmed, AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
-
-        if (!dlOk || string.IsNullOrWhiteSpace(stagedPath))
+        try
         {
-            StatusNotice = dlMsg;
-            return;
+            string? stagedInfPath = null;
+            string dlMsg;
+
+            if (item.AvailablePackage.RequiresPeerToPeerTransfer &&
+                _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiProv)
+            {
+                string stageDir = Path.Combine(DefaultCacheDirectory, "staging", Guid.NewGuid().ToString("N"));
+                var tProg = new Progress<SdiTorrentTransferProgress>(p =>
+                {
+                    DownloadProgressPercent = p.PercentComplete;
+                    string eta = p.EstimatedRemaining.HasValue ? $" · ETA {p.EstimatedRemaining.Value:mm\\:ss}" : "";
+                    DownloadStatusText = $"{p.StatusMessage} · {p.DownloadSpeedBytesPerSecond / 1024.0:F0} KB/s{eta}";
+                });
+
+                var (ok, infPath, msg) = await sdiProv.DownloadAndExtractDriverPackAsync(
+                    item.AvailablePackage,
+                    userExplicitlyConsentedP2p: AllowPeerToPeerOptIn || userConfirmed,
+                    stageDir,
+                    tProg,
+                    _activeOpCts.Token);
+                stagedInfPath = ok ? infPath : null;
+                dlMsg = msg;
+            }
+            else
+            {
+                var prog = new Progress<DriverDownloadProgress>(p =>
+                {
+                    DownloadStatusText = p.StatusText;
+                    DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
+                });
+
+                string downloadDir = Path.Combine(DefaultCacheDirectory, "downloads");
+                var (dlOk, stagedPath, msg) = await _downloadService.DownloadOrStagePackageAsync(
+                    item.AvailablePackage, downloadDir, userConfirmed, AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
+                stagedInfPath = dlOk ? stagedPath : null;
+                dlMsg = msg;
+            }
+
+            if (string.IsNullOrWhiteSpace(stagedInfPath))
+            {
+                StatusNotice = dlMsg;
+                return;
+            }
+
+            var result = await _installationService.InstallDriverAsync(
+                new DriverInstallRequest(item, Path.GetDirectoryName(stagedInfPath)!, createBackup, CreateRestorePoint: true, userConfirmed, highRiskConfirmed),
+                _activeOpCts.Token);
+
+            StatusNotice = $"[{result.Outcome}] {result.Details}";
+            await LoadBackupsAndHistoryAsync();
+            await ScanDriversAsync();
         }
-
-        var result = await _installationService.InstallDriverAsync(
-            new DriverInstallRequest(item, Path.GetDirectoryName(stagedPath)!, createBackup, CreateRestorePoint: true, userConfirmed, highRiskConfirmed),
-            _activeOpCts.Token);
-
-        StatusNotice = $"[{result.Outcome}] {result.Details}";
-        await LoadBackupsAndHistoryAsync();
-        await ScanDriversAsync();
+        finally
+        {
+            IsTransferActive = false;
+            IsTransferPaused = false;
+            RefreshCacheSize();
+        }
     }
 
     private void ApplyFilters()

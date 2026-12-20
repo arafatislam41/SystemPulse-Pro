@@ -61,6 +61,26 @@
             </StackPanel>
         </Border>
 
+        <!-- Compact Active Transfer Bar (visible only while downloading an SDI index or driverpack) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="14,10"
+                Visibility="{Binding IsTransferActive, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding DownloadStatusText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,5"/>
+                    <ProgressBar Value="{Binding DownloadProgressPercent}" Minimum="0" Maximum="100" Height="6"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Pause" Command="{Binding PauseTransferCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" Margin="0,0,6,0"/>
+                    <Button Content="Resume" Command="{Binding ResumeTransferCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" Margin="0,0,6,0"/>
+                    <Button Content="Cancel" Command="{Binding CancelActiveOperationCommand}" Style="{StaticResource SubtleButton}" Padding="9,4"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- 7 Primary Tabs -->
         <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="12">
             <TabControl SelectedIndex="{Binding SelectedTabIndex}">
