@@ -347,6 +347,290 @@ public sealed class V140DriverManagerTests : IDisposable
         Assert.Contains("2.0.0.0", rbResult.Details);
     }
 
+    [Fact]
+    public async Task MonoTorrentSdiDownloadService_SelectivePlanning_BoundaryPieces_AndConsentGate()
+    {
+        // Build a valid minimal multi-file bencoded torrent with piece length 16384 and 20-byte SHA1 piece hashes
+        int pieceLen = 16384;
+        long idxLen = 10000;
+        long packLen = 30000;
+        long exeLen = 5000;
+        long totalLen = idxLen + packLen + exeLen;
+        int pieceCount = (int)((totalLen + pieceLen - 1) / pieceLen);
+        byte[] fakePieces = new byte[pieceCount * 20];
+
+        using var ms = new MemoryStream();
+        void WriteAscii(string s) { byte[] b = Encoding.ASCII.GetBytes(s); ms.Write(b, 0, b.Length); }
+        WriteAscii("d8:announce24:https://sdi-tool.org/ann4:infod5:filesl");
+        WriteAscii($"d6:lengthi{idxLen}e4:pathl5:Index3:SDI16:DP_LAN_26111.binee");
+        WriteAscii($"d6:lengthi{packLen}e4:pathl7:drivers15:DP_LAN_26111.7zee");
+        WriteAscii($"d6:lengthi{exeLen}e4:pathl17:SDI_x64_R2611.exeeee");
+        WriteAscii($"4:name3:SDI12:piece lengthi{pieceLen}e6:pieces{fakePieces.Length}:");
+        ms.Write(fakePieces, 0, fakePieces.Length);
+        WriteAscii("ee");
+        byte[] torrentBytes = ms.ToArray();
+
+        var mtSvc = new MonoTorrentSdiDownloadService();
+        var plan = mtSvc.PlanSelectiveDownload(torrentBytes, SdiDriverIndexProvider.IsIndexBinaryPath);
+
+        Assert.Equal("SDI_x64_R2611", plan.RevisionLabel);
+        Assert.Equal(1, plan.SelectedFileCount);
+        Assert.Equal(2, plan.ExcludedFileCount);
+        Assert.Equal(idxLen, plan.SelectedPayloadBytes);
+        Assert.Equal(1, plan.SelectedPieceCount);
+        Assert.True(plan.EstimatedWireBytesWithBoundaryPieces >= plan.SelectedPayloadBytes);
+        Assert.Equal(pieceLen - idxLen, plan.BoundaryOverheadBytes);
+
+        // Must refuse immediately without explicit P2P consent
+        var denied = await mtSvc.DownloadSelectedFilesAsync(
+            torrentBytes,
+            Path.Combine(_tempDir, "mt_denied"),
+            SdiDriverIndexProvider.IsIndexBinaryPath,
+            new SdiTorrentDownloadOptions(UserExplicitlyConsentedP2p: false));
+        Assert.False(denied.Succeeded);
+        Assert.Contains("consent", denied.Summary, StringComparison.OrdinalIgnoreCase);
+
+        // Verify lazy initialization: SdiDriverIndexProvider must NOT initialize torrent engine on construction
+        var provider = new SdiDriverIndexProvider(Path.Combine(_tempDir, "lazy_cache"));
+        Assert.False(provider.IsTorrentEngineInitialized);
+    }
+
+    [Fact]
+    public void SdiBinaryIndexReader_FullNativeSdwV205Lzma86Decode_Matching_AndSecurityGuards()
+    {
+        byte[] validSdw = BuildSyntheticSdwV205Lzma86Binary(
+            infDir: "Display\\NVIDIA",
+            infFile: "nv_disp.inf",
+            provider: "NVIDIA",
+            catAmd64: "nv_disp.cat",
+            desc: "NVIDIA GeForce GTX 960",
+            sections: "NTamd64.10.0",
+            primaryHwid: "PCI\\VEN_10DE&DEV_1401&SUBSYS_32051462",
+            compatHwid: "PCI\\VEN_10DE&DEV_1401",
+            year: 2026, month: 4, day: 15, v1: 32, v2: 0, v3: 15, v4: 8253);
+
+        var decoded = SdiBinaryIndexReader.DecodeBinaryIndex(validSdw, "DP_Video_nVIDIA-NT_26111.7z", knownDriverPackBytes: 987654321);
+        Assert.True(decoded.Succeeded, decoded.ErrorMessage);
+        Assert.Equal(SdiBinaryIndexReader.SupportedVersion205, decoded.FormatVersion);
+        Assert.Single(decoded.Entries);
+
+        var entry = decoded.Entries[0];
+        Assert.Equal("DP_Video_nVIDIA-NT_26111.7z", entry.DriverPackName);
+        Assert.Equal("Display\\NVIDIA\\nv_disp.inf", entry.InfRelativePath);
+        Assert.Equal("nv_disp.cat", entry.CatalogFileName);
+        Assert.Equal("NVIDIA", entry.Provider);
+        Assert.Equal("NVIDIA GeForce GTX 960", entry.DeviceDescription);
+        Assert.Equal("32.0.15.8253", entry.Version);
+        Assert.Equal(new DateTime(2026, 4, 15, 0, 0, 0, DateTimeKind.Utc), entry.ReleaseDateUtc);
+        Assert.Equal("x64", entry.Architecture);
+        Assert.Equal(10, entry.MinWindowsMajor);
+        Assert.True(entry.IsSignedWhql);
+        Assert.Equal(987654321, entry.FullDriverPackBytes);
+        Assert.Contains("PCI\\VEN_10DE&DEV_1401&SUBSYS_32051462", entry.HardwareIds);
+        Assert.Contains("PCI\\VEN_10DE&DEV_1401", entry.CompatibleIds);
+
+        // End-to-end matching against a simulated GTX 960 running an older driver
+        var matcher = new DriverMatchingService();
+        var olderDevice = new InstalledDriverDevice
+        {
+            DeviceInstanceId = "PCI\\VEN_10DE&DEV_1401&SUBSYS_32051462&REV_A1\\4&1234",
+            DeviceName = "NVIDIA GeForce GTX 960",
+            Manufacturer = "NVIDIA",
+            DriverProvider = "NVIDIA",
+            DriverVersion = "31.0.15.3623",
+            Category = DriverDeviceCategory.Graphics,
+            HasDriverInstalled = true,
+            IsStatusOk = true,
+            Architecture = "x64",
+            HardwareIds = ["PCI\\VEN_10DE&DEV_1401&SUBSYS_32051462", "PCI\\VEN_10DE&DEV_1401"]
+        };
+        var (results, _) = matcher.EvaluateInventory([olderDevice], decoded.Entries, isIndexAvailable: true);
+        Assert.Single(results);
+        Assert.Equal(DriverStatus.RecommendedUpdate, results[0].Status);
+        Assert.True(results[0].MatchTier >= DriverMatchTier.HardwareIdSubsystem);
+
+        // Security guard 1: Decompression bomb (>128 MiB declared unpack size) rejected before allocation
+        byte[] bomb = (byte[])validSdw.Clone();
+        BitConverter.GetBytes(512UL * 1024UL * 1024UL).CopyTo(bomb, 13);
+        var bombRes = SdiBinaryIndexReader.DecodeBinaryIndex(bomb, "DP_Bomb.7z");
+        Assert.False(bombRes.Succeeded);
+        Assert.Contains("safety limit", bombRes.ErrorMessage ?? "", StringComparison.OrdinalIgnoreCase);
+
+        // Security guard 2: Truncated LZMA86 stream rejected cleanly
+        byte[] truncated = validSdw[..Math.Min(validSdw.Length - 4, 28)];
+        Assert.False(SdiBinaryIndexReader.DecodeBinaryIndex(truncated, "DP_Trunc.7z").Succeeded);
+
+        // Security guard 3: Unsupported version rejected cleanly
+        byte[] badVer = (byte[])validSdw.Clone();
+        BitConverter.GetBytes(0x999).CopyTo(badVer, 3);
+        Assert.False(SdiBinaryIndexReader.DecodeBinaryIndex(badVer, "DP_BadVer.7z").Succeeded);
+
+        // Security guard 4: Cancellation respected
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => SdiBinaryIndexReader.DecodeBinaryIndex(validSdw, "DP_Cancel.7z", cancellationToken: cts.Token));
+    }
+
+    [Fact]
+    public async Task SdiDriverIndexProvider_DecodesNativeLocalBin_AndPreservesDatabaseOnFailedRefresh()
+    {
+        string cacheRoot = Path.Combine(_tempDir, "sdi_native_cache");
+        string indexDir = Path.Combine(cacheRoot, "indexes", "SDI");
+        Directory.CreateDirectory(indexDir);
+
+        byte[] validSdw = BuildSyntheticSdwV205Lzma86Binary(
+            infDir: "LAN\\Realtek",
+            infFile: "rt640x64.inf",
+            provider: "Realtek",
+            catAmd64: "rt640x64.cat",
+            desc: "Realtek PCIe GbE Family Controller",
+            sections: "NTamd64.10.0",
+            primaryHwid: "PCI\\VEN_10EC&DEV_8168",
+            compatHwid: "PCI\\VEN_10EC&CC_0200",
+            year: 2026, month: 3, day: 10, v1: 10, v2: 72, v3: 310, v4: 2026);
+        await File.WriteAllBytesAsync(Path.Combine(indexDir, "DP_LAN_Realtek-NT_26111.bin"), validSdw);
+        await File.WriteAllBytesAsync(Path.Combine(cacheRoot, "SDI_Update.torrent"), Encoding.ASCII.GetBytes("invalid-cached"));
+
+        var failingTorrentSvc = new StubFailingTorrentService();
+        var provider = new SdiDriverIndexProvider(
+            cacheRoot: cacheRoot,
+            httpClient: new HttpClient(new StubFailingHttpHandler()),
+            torrentServiceFactory: () => failingTorrentSvc);
+
+        // Native .bin decoding works offline without any JSON or TXT conversion
+        var loaded = await provider.LoadEntriesAsync();
+        Assert.Single(loaded);
+        Assert.Equal("Realtek PCIe GbE Family Controller", loaded[0].DeviceDescription);
+        Assert.Equal("10.72.310.2026", loaded[0].Version);
+
+        // Failed P2P refresh must preserve the existing working local database
+        var metaAfterFail = await provider.RefreshIndexAsync(allowPeerToPeerOptIn: true);
+        Assert.True(metaAfterFail.IsAvailable);
+        Assert.Equal(1, metaAfterFail.EntryCount);
+    }
+
+    private static byte[] BuildSyntheticSdwV205Lzma86Binary(
+        string infDir, string infFile, string provider, string catAmd64,
+        string desc, string sections, string primaryHwid, string compatHwid,
+        int year, int month, int day, int v1, int v2, int v3, int v4)
+    {
+        var textPool = new MemoryStream();
+        textPool.WriteByte(0); // offset 0 = empty string
+        uint AddStr(string s)
+        {
+            uint off = (uint)textPool.Position;
+            byte[] b = Encoding.UTF8.GetBytes(s);
+            textPool.Write(b, 0, b.Length);
+            textPool.WriteByte(0);
+            return off;
+        }
+
+        uint infDirOff = AddStr(infDir);
+        uint infFileOff = AddStr(infFile);
+        uint provOff = AddStr(provider);
+        uint catOff = AddStr(catAmd64);
+        uint descOff = AddStr(desc);
+        uint sectOff = AddStr(sections);
+        uint hwid1Off = AddStr(primaryHwid);
+        uint hwid2Off = AddStr(compatHwid);
+
+        // Block 1: 1 x data_inffile_t (132 bytes)
+        byte[] infRec = new byte[132];
+        BitConverter.GetBytes(infDirOff).CopyTo(infRec, 0);
+        BitConverter.GetBytes(infFileOff).CopyTo(infRec, 4);
+        BitConverter.GetBytes(provOff).CopyTo(infRec, 8 + 2 * 4);  // FieldProvider
+        BitConverter.GetBytes(catOff).CopyTo(infRec, 8 + 7 * 4);   // FieldCatalogFileNtAmd64
+        BitConverter.GetBytes(day).CopyTo(infRec, 96);
+        BitConverter.GetBytes(month).CopyTo(infRec, 100);
+        BitConverter.GetBytes(year).CopyTo(infRec, 104);
+        BitConverter.GetBytes(v1).CopyTo(infRec, 108);
+        BitConverter.GetBytes(v2).CopyTo(infRec, 112);
+        BitConverter.GetBytes(v3).CopyTo(infRec, 116);
+        BitConverter.GetBytes(v4).CopyTo(infRec, 120);
+
+        // Block 2: 1 x data_manufacturer_t (16 bytes)
+        byte[] mfgRec = new byte[16];
+        BitConverter.GetBytes(0u).CopyTo(mfgRec, 0);       // inffile_index
+        BitConverter.GetBytes(provOff).CopyTo(mfgRec, 4);  // manufacturer
+        BitConverter.GetBytes(sectOff).CopyTo(mfgRec, 8);  // sections
+        BitConverter.GetBytes(1).CopyTo(mfgRec, 12);
+
+        // Block 3: 1 x data_desc_t (24 bytes)
+        byte[] descRec = new byte[24];
+        BitConverter.GetBytes(0u).CopyTo(descRec, 0);       // manufacturer_index
+        BitConverter.GetBytes(descOff).CopyTo(descRec, 8);  // desc
+        BitConverter.GetBytes(sectOff).CopyTo(descRec, 16); // install_picked
+
+        // Block 4: 2 x data_HWID_t (24 bytes: primary inf_pos=0, compat inf_pos=1)
+        byte[] hwidRec = new byte[24];
+        BitConverter.GetBytes(0u).CopyTo(hwidRec, 0);
+        BitConverter.GetBytes(0).CopyTo(hwidRec, 4);
+        BitConverter.GetBytes(hwid1Off).CopyTo(hwidRec, 8);
+        BitConverter.GetBytes(0u).CopyTo(hwidRec, 12);
+        BitConverter.GetBytes(1).CopyTo(hwidRec, 16);
+        BitConverter.GetBytes(hwid2Off).CopyTo(hwidRec, 20);
+
+        byte[] textBytes = textPool.ToArray();
+
+        using var unpackedMs = new MemoryStream();
+        void WriteVector(byte[] data, int elemCount)
+        {
+            unpackedMs.Write(BitConverter.GetBytes(data.Length));
+            unpackedMs.Write(BitConverter.GetBytes(elemCount));
+            unpackedMs.Write(data);
+        }
+        WriteVector(infRec, 1);
+        WriteVector(mfgRec, 1);
+        WriteVector(descRec, 1);
+        WriteVector(hwidRec, 2);
+        WriteVector(textBytes, textBytes.Length);
+        WriteVector([], 0); // empty hash table
+        byte[] unpacked = unpackedMs.ToArray();
+
+        // Compress with SharpCompress LzmaStream (LZMA1) and wrap in SDW v0x205 + LZMA86 header
+        using var compMs = new MemoryStream();
+        var lzmaProps = new SharpCompress.Compressors.LZMA.LzmaEncoderProperties(eos: false, dictionary: 1 << 16, numFastBytes: 32);
+        using (var enc = SharpCompress.Compressors.LZMA.LzmaStream.Create(lzmaProps, isLzma2: false, compMs))
+        {
+            enc.Write(unpacked, 0, unpacked.Length);
+        }
+        byte[] lzmaPropsBytes = new byte[5];
+        using (var tmp = new MemoryStream())
+        using (var encProps = SharpCompress.Compressors.LZMA.LzmaStream.Create(lzmaProps, isLzma2: false, tmp))
+        {
+            Buffer.BlockCopy(encProps.Properties, 0, lzmaPropsBytes, 0, 5);
+        }
+
+        using var outMs = new MemoryStream();
+        outMs.Write(Encoding.ASCII.GetBytes("SDW"));
+        outMs.Write(BitConverter.GetBytes(SdiBinaryIndexReader.SupportedVersion205));
+        outMs.WriteByte(0); // LZMA86 filter flag = 0 (raw LZMA1)
+        outMs.Write(lzmaPropsBytes);
+        outMs.Write(BitConverter.GetBytes((ulong)unpacked.Length));
+        outMs.Write(compMs.ToArray());
+        return outMs.ToArray();
+    }
+
+    private sealed class StubFailingHttpHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new HttpRequestException("Simulated offline network.");
+    }
+
+    private sealed class StubFailingTorrentService : ISdiTorrentDownloadService
+    {
+        public SdiTorrentSelectivePlan PlanSelectiveDownload(byte[] torrentBytes, Func<string, bool> fileSelector)
+            => new("SDI", "00", 0, 0, 0, 16384, 0, 0, 0, []);
+
+        public Task<SdiTorrentDownloadResult> DownloadSelectedFilesAsync(
+            byte[] torrentBytes, string destinationDirectory, Func<string, bool> fileSelector,
+            SdiTorrentDownloadOptions options, IProgress<SdiTorrentTransferProgress>? progress = null, CancellationToken cancellationToken = default)
+            => Task.FromResult(new SdiTorrentDownloadResult(false, false, "SDI", [], 0, 0, 0, TimeSpan.Zero, "Simulated P2P failure.", "No peers"));
+
+        public Task PauseActiveTransferAsync() => Task.CompletedTask;
+        public Task ResumeActiveTransferAsync() => Task.CompletedTask;
+    }
+
     private sealed class StubHttpHandler(byte[] body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

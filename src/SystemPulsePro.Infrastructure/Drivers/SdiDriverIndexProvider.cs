@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Http;
-using System.Text.Json;
+using SharpCompress.Archives;
+using SharpCompress.Archives.SevenZip;
 using SystemPulsePro.Core.Drivers;
 using SystemPulsePro.Core.Models;
 using SystemPulsePro.Core.Services;
@@ -10,8 +11,10 @@ namespace SystemPulsePro.Infrastructure.Drivers;
 /// <summary>
 /// Clean-room MIT Snappy Driver Installer (SDI) compatible index provider.
 /// Fetches official https://sdi-tool.org/releases/SDI_Update.torrent over HTTPS (zero P2P) for exact index/pack sizes,
-/// validates SDI .bin headers (SdiBinaryIndexReader), reads SDI text index dumps (DP_*.txt) and JSON manifests,
-/// and supports optional out-of-process external SDI Lite CLI integration with explicit P2P disclosure.
+/// selectively downloads Index/SDI/DP_*.bin via an isolated, lazy-loaded MonoTorrent engine ONLY after explicit P2P consent,
+/// natively decodes SDW v0x204/v0x205 LZMA86 binary indexes via SdiBinaryIndexReader (MIT + SharpCompress),
+/// selectively extracts required driver packages from DP_*.7z archives with path-traversal protection,
+/// and preserves the last known working database if a refresh fails.
 /// </summary>
 public sealed class SdiDriverIndexProvider : IDriverIndexProvider
 {
@@ -19,6 +22,8 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
     private readonly string _indexDir;
     private readonly string _driverPacksDir;
     private readonly HttpClient _http;
+    private readonly Func<ISdiTorrentDownloadService> _torrentServiceFactory;
+    private ISdiTorrentDownloadService? _torrentService;
     private string? _externalSdiExecutablePath;
 
     public string ProviderName => "Snappy Driver Installer (SDI) Compatible Index";
@@ -26,8 +31,13 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
     public string IndexDirectory => _indexDir;
     public string DriverPacksDirectory => _driverPacksDir;
     public SdiOfficialCatalogSummary? OfficialCatalog { get; private set; }
+    public bool IsTorrentEngineInitialized => _torrentService is not null;
 
-    public SdiDriverIndexProvider(string? cacheRoot = null, string? externalSdiExecutablePath = null, HttpClient? httpClient = null)
+    public SdiDriverIndexProvider(
+        string? cacheRoot = null,
+        string? externalSdiExecutablePath = null,
+        HttpClient? httpClient = null,
+        Func<ISdiTorrentDownloadService>? torrentServiceFactory = null)
     {
         _cacheRoot = string.IsNullOrWhiteSpace(cacheRoot)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SystemPulsePro", "DriverCache")
@@ -36,6 +46,19 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         _driverPacksDir = Path.Combine(_cacheRoot, "drivers");
         _externalSdiExecutablePath = externalSdiExecutablePath;
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        _torrentServiceFactory = torrentServiceFactory ?? (() => new MonoTorrentSdiDownloadService());
+    }
+
+    private ISdiTorrentDownloadService GetOrCreateTorrentService()
+        => _torrentService ??= _torrentServiceFactory();
+
+    public static bool IsIndexBinaryPath(string normalizedPath)
+    {
+        string fileName = Path.GetFileName(normalizedPath);
+        return (normalizedPath.Contains("Index/SDI/", StringComparison.OrdinalIgnoreCase)
+                || normalizedPath.Contains("indexes/", StringComparison.OrdinalIgnoreCase)
+                || fileName.StartsWith("DP_", StringComparison.OrdinalIgnoreCase))
+               && fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<(SdiOfficialCatalogSummary? Catalog, string StatusMessage)> FetchOfficialCatalogMetadataAsync(CancellationToken cancellationToken = default)
@@ -75,9 +98,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
     public void SetExternalSdiExecutable(string? exePath) => _externalSdiExecutablePath = exePath;
 
     public Task<DriverIndexMetadata> GetMetadataAsync(CancellationToken cancellationToken = default)
-    {
-        return Task.Run(() => BuildCurrentMetadata(), cancellationToken);
-    }
+        => Task.Run(() => BuildCurrentMetadata(), cancellationToken);
 
     public Task<IReadOnlyList<DriverIndexEntry>> LoadEntriesAsync(CancellationToken cancellationToken = default)
     {
@@ -87,7 +108,27 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             if (!Directory.Exists(_indexDir))
                 return all;
 
-            // 1. Load SDI-compatible JSON index manifests
+            var packSizes = OfficialCatalog?.DriverPacks
+                .ToDictionary(p => Path.GetFileName(p.RelativePath), p => p.LengthBytes, StringComparer.OrdinalIgnoreCase);
+
+            // 1. Natively decode genuine SDI binary index files (DP_*.bin — SDW v0x204/v0x205 LZMA86)
+            foreach (var binFile in Directory.EnumerateFiles(_indexDir, "DP_*.bin", SearchOption.AllDirectories))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    byte[] raw = File.ReadAllBytes(binFile);
+                    string packName = Path.GetFileNameWithoutExtension(binFile) + ".7z";
+                    long? knownPackBytes = packSizes is not null && packSizes.TryGetValue(packName, out long sz) ? sz : null;
+                    var decoded = SdiBinaryIndexReader.DecodeBinaryIndex(raw, packName, knownPackBytes, cancellationToken);
+                    if (decoded.Succeeded)
+                        all.AddRange(decoded.Entries);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            }
+
+            // 2. Load SDI-compatible JSON index manifests
             foreach (var jsonFile in Directory.EnumerateFiles(_indexDir, "*.json", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -97,10 +138,11 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     var (entries, _) = SdiTextIndexParser.ParseJsonIndex(text);
                     all.AddRange(entries);
                 }
+                catch (OperationCanceledException) { throw; }
                 catch { }
             }
 
-            // 2. Load SDI human-readable text index dumps (indexes\SDI\txt\DP_*.txt)
+            // 3. Load SDI human-readable text index dumps (indexes\SDI\txt\DP_*.txt)
             foreach (var txtFile in Directory.EnumerateFiles(_indexDir, "DP_*.txt", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -110,6 +152,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     string text = File.ReadAllText(txtFile);
                     all.AddRange(SdiTextIndexParser.ParseSdiTextDump(text, packName));
                 }
+                catch (OperationCanceledException) { throw; }
                 catch { }
             }
 
@@ -125,18 +168,73 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         Directory.CreateDirectory(_indexDir);
         Directory.CreateDirectory(_driverPacksDir);
 
-        // First fetch official SDI_Update.torrent over plain HTTPS (zero P2P) to know exact index-only size & revision
+        // Step 1: Fetch official SDI_Update.torrent over plain HTTPS (zero P2P) to discover exact index-only size & revision
         var (cat, catMsg) = await FetchOfficialCatalogMetadataAsync(cancellationToken).ConfigureAwait(false);
+        string cachedTorrentPath = Path.Combine(_cacheRoot, "SDI_Update.torrent");
 
-        // If user configured an external official SDI Lite executable and explicitly opted into P2P index sync,
-        // invoke it strictly out-of-process with documented switches (never auto-downloading driverpacks or seeding).
+        if (!allowPeerToPeerOptIn)
+            return BuildCurrentMetadata($"{catMsg} Peer-to-peer index download requires explicit user approval.");
+
+        // Step 2: Integrated isolated MonoTorrent selective download (Index/SDI/DP_*.bin ONLY — never DP_*.7z)
+        if (File.Exists(cachedTorrentPath))
+        {
+            byte[] torrentBytes = await File.ReadAllBytesAsync(cachedTorrentPath, cancellationToken).ConfigureAwait(false);
+            string stagingDir = Path.Combine(_cacheRoot, $"index_staging_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(stagingDir);
+
+            try
+            {
+                var torrentSvc = GetOrCreateTorrentService();
+                var bridgedProgress = progress is null ? null : new Progress<SdiTorrentTransferProgress>(p =>
+                    progress.Report(new DriverDownloadProgress(
+                        "sdi-index", p.BytesDownloaded, p.TotalSelectedBytes, p.DownloadSpeedBytesPerSecond, p.EstimatedRemaining, p.StatusMessage)));
+
+                var dlResult = await torrentSvc.DownloadSelectedFilesAsync(
+                    torrentBytes,
+                    stagingDir,
+                    IsIndexBinaryPath,
+                    new SdiTorrentDownloadOptions(UserExplicitlyConsentedP2p: true),
+                    bridgedProgress,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (dlResult.Succeeded && dlResult.DownloadedFilePaths.Count > 0)
+                {
+                    int validCount = 0;
+                    var validatedFiles = new List<string>();
+                    foreach (var binPath in dlResult.DownloadedFilePaths)
+                    {
+                        byte[] raw = await File.ReadAllBytesAsync(binPath, cancellationToken).ConfigureAwait(false);
+                        if (SdiBinaryIndexReader.InspectBinaryHeader(raw).IsValid)
+                        {
+                            validatedFiles.Add(binPath);
+                            validCount++;
+                        }
+                    }
+
+                    // Atomic swap: only replace cached .bin files if at least one valid SDW binary index was verified.
+                    // Preserves the last known working database intact if verification fails.
+                    if (validCount > 0)
+                    {
+                        foreach (var src in validatedFiles)
+                            File.Copy(src, Path.Combine(_indexDir, Path.GetFileName(src)), overwrite: true);
+
+                        return BuildCurrentMetadata($"Downloaded and verified {validCount} SDI binary index file(s) ({dlResult.RevisionLabel}). P2P session closed.");
+                    }
+
+                    return BuildCurrentMetadata("Downloaded index files failed SDW header verification; preserved previous local database.");
+                }
+
+                return BuildCurrentMetadata($"{dlResult.Summary} Previous local database preserved.");
+            }
+            finally
+            {
+                try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, recursive: true); } catch { }
+            }
+        }
+
+        // Optional fallback: external official SDI Lite CLI if configured
         if (!string.IsNullOrWhiteSpace(_externalSdiExecutablePath) && File.Exists(_externalSdiExecutablePath))
         {
-            if (!allowPeerToPeerOptIn)
-            {
-                return BuildCurrentMetadata($"{catMsg} External SDI Lite P2P download requires explicit user opt-in.");
-            }
-
             progress?.Report(new DriverDownloadProgress("sdi-index", 0, cat?.TotalIndexBytes ?? 0, 0, null, "Exporting human-readable SDI indexes via external SDI Lite (-index_hr)..."));
             string txtOut = Path.Combine(_indexDir, "txt");
             Directory.CreateDirectory(txtOut);
@@ -168,6 +266,122 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         return BuildCurrentMetadata(cat is not null ? catMsg : null);
     }
 
+    /// <summary>
+    /// Selectively downloads ONLY the single required DP_*.7z driverpack (if not cached) and extracts
+    /// ONLY the target INF's directory + payload files into a protected staging directory with path-traversal guards.
+    /// </summary>
+    public async Task<(bool Succeeded, string? StagedInfPath, string Summary)> DownloadAndExtractDriverPackAsync(
+        DriverIndexEntry entry,
+        bool userExplicitlyConsentedP2p,
+        string stagingDirectory,
+        IProgress<SdiTorrentTransferProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(entry.DriverPackName))
+            return (false, null, "Driver entry does not specify a source driverpack.");
+
+        Directory.CreateDirectory(_driverPacksDir);
+        string localPackPath = Path.Combine(_driverPacksDir, Path.GetFileName(entry.DriverPackName));
+
+        if (!File.Exists(localPackPath))
+        {
+            if (!userExplicitlyConsentedP2p)
+                return (false, null, $"Downloading {entry.DriverPackName} requires explicit peer-to-peer consent.");
+
+            string cachedTorrentPath = Path.Combine(_cacheRoot, "SDI_Update.torrent");
+            if (!File.Exists(cachedTorrentPath))
+                await FetchOfficialCatalogMetadataAsync(cancellationToken).ConfigureAwait(false);
+            if (!File.Exists(cachedTorrentPath))
+                return (false, null, "Official SDI torrent metadata unavailable; cannot download driverpack.");
+
+            byte[] torrentBytes = await File.ReadAllBytesAsync(cachedTorrentPath, cancellationToken).ConfigureAwait(false);
+            string targetPackFile = Path.GetFileName(entry.DriverPackName);
+            var torrentSvc = GetOrCreateTorrentService();
+            var dl = await torrentSvc.DownloadSelectedFilesAsync(
+                torrentBytes,
+                _cacheRoot,
+                relPath => Path.GetFileName(relPath).Equals(targetPackFile, StringComparison.OrdinalIgnoreCase),
+                new SdiTorrentDownloadOptions(UserExplicitlyConsentedP2p: true),
+                progress,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!dl.Succeeded || dl.DownloadedFilePaths.Count == 0)
+                return (false, null, dl.Summary);
+
+            string downloaded = dl.DownloadedFilePaths[0];
+            if (!downloaded.Equals(localPackPath, StringComparison.OrdinalIgnoreCase))
+                File.Copy(downloaded, localPackPath, overwrite: true);
+        }
+
+        return await Task.Run(() => ExtractSelectiveInfPackage(localPackPath, entry.InfRelativePath, stagingDirectory, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    public static (bool Succeeded, string? StagedInfPath, string Summary) ExtractSelectiveInfPackage(
+        string sevenZipPath,
+        string infRelativePath,
+        string stagingDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(sevenZipPath))
+            return (false, null, $"Driverpack archive not found: {Path.GetFileName(sevenZipPath)}");
+
+        string normalizedInf = infRelativePath.Replace('/', '\\').TrimStart('\\');
+        string infFolderPrefix = Path.GetDirectoryName(normalizedInf)?.Replace('/', '\\') ?? string.Empty;
+        string normalizedPrefix = string.IsNullOrEmpty(infFolderPrefix) ? string.Empty : infFolderPrefix.TrimEnd('\\') + "\\";
+
+        Directory.CreateDirectory(stagingDirectory);
+        string fullStagingRoot = Path.GetFullPath(stagingDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        int extractedCount = 0;
+        string? stagedInf = null;
+
+        try
+        {
+            using var archive = SevenZipArchive.OpenArchive(sevenZipPath);
+            foreach (var archiveEntry in archive.Entries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (archiveEntry.IsDirectory || string.IsNullOrWhiteSpace(archiveEntry.Key))
+                    continue;
+
+                string key = archiveEntry.Key.Replace('/', '\\').TrimStart('\\');
+                bool matches = string.IsNullOrEmpty(normalizedPrefix)
+                    ? key.Equals(normalizedInf, StringComparison.OrdinalIgnoreCase)
+                    : key.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase);
+
+                if (!matches)
+                    continue;
+
+                // Strip leading folder prefix so the extracted INF sits cleanly inside stagingDirectory
+                string relOut = string.IsNullOrEmpty(normalizedPrefix) ? Path.GetFileName(key) : key.Substring(normalizedPrefix.Length);
+                string destPath = Path.GetFullPath(Path.Combine(stagingDirectory, relOut));
+
+                // Strict Zip-Slip / path-traversal protection
+                if (!destPath.StartsWith(fullStagingRoot, StringComparison.OrdinalIgnoreCase))
+                    return (false, null, $"Blocked unsafe archive path traversal entry: {archiveEntry.Key}");
+
+                Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+                using var entryStream = archiveEntry.OpenEntryStream();
+                using var outStream = File.Create(destPath);
+                entryStream.CopyTo(outStream);
+                extractedCount++;
+
+                if (key.Equals(normalizedInf, StringComparison.OrdinalIgnoreCase))
+                    stagedInf = destPath;
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return (false, null, $"Selective 7z extraction failed: {ex.Message}");
+        }
+
+        if (stagedInf is null || !File.Exists(stagedInf))
+            return (false, null, $"Target INF '{infRelativePath}' was not found inside {Path.GetFileName(sevenZipPath)}.");
+
+        return (true, stagedInf, $"Extracted {extractedCount} file(s) for {Path.GetFileName(stagedInf)} into protected staging directory.");
+    }
+
     public Task<DriverIndexMetadata> ImportLocalDriverPacksAsync(string folderPath, CancellationToken cancellationToken = default)
     {
         return Task.Run(() =>
@@ -184,7 +398,16 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(file);
-                if (name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || (name.StartsWith("DP_", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
+                if (name.StartsWith("DP_", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+                {
+                    byte[] raw = File.ReadAllBytes(file);
+                    if (SdiBinaryIndexReader.InspectBinaryHeader(raw).IsValid)
+                    {
+                        File.Copy(file, Path.Combine(_indexDir, name), overwrite: true);
+                        importedIndexes++;
+                    }
+                }
+                else if (name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || (name.StartsWith("DP_", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
                 {
                     File.Copy(file, Path.Combine(_indexDir, name), overwrite: true);
                     importedIndexes++;
@@ -202,6 +425,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
 
     private DriverIndexMetadata BuildCurrentMetadata(string? overrideMessage = null)
     {
+        int binCount = Directory.Exists(_indexDir) ? Directory.EnumerateFiles(_indexDir, "DP_*.bin", SearchOption.AllDirectories).Count() : 0;
         int jsonCount = Directory.Exists(_indexDir) ? Directory.EnumerateFiles(_indexDir, "*.json", SearchOption.AllDirectories).Count() : 0;
         int txtCount = Directory.Exists(_indexDir) ? Directory.EnumerateFiles(_indexDir, "DP_*.txt", SearchOption.AllDirectories).Count() : 0;
         int packCount = Directory.Exists(_driverPacksDir) ? Directory.EnumerateFiles(_driverPacksDir, "DP_*.7z", SearchOption.AllDirectories).Count() : 0;
@@ -216,14 +440,16 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         }
 
         bool available = entries.Count > 0;
+        int totalIndexFiles = binCount + jsonCount + txtCount;
+        string revLabel = OfficialCatalog?.RevisionLabel ?? $"SDI-Local-{latestWrite?.ToString("yyyyMMdd") ?? "Cache"}";
         string statusMsg = overrideMessage ?? (available
-            ? $"Loaded {entries.Count:N0} SDI index entries from {jsonCount + txtCount} index file(s) ({packCount} local driverpacks)."
-            : "No local SDI index loaded. Import SDI index files/driverpacks or configure SDI Lite to check for updates.");
+            ? $"Loaded {entries.Count:N0} SDI index entries from {totalIndexFiles} index file(s) ({packCount} local driverpacks)."
+            : "No local SDI index loaded. Click Check for Updates to initialize the SDI driver database.");
 
         return new DriverIndexMetadata
         {
             ProviderName = ProviderName,
-            IndexVersion = available ? $"SDI-Local-{latestWrite?.ToString("yyyyMMdd") ?? "Cache"}" : "Unavailable",
+            IndexVersion = available ? revLabel : "Unavailable",
             LastUpdatedUtc = latestWrite,
             EntryCount = entries.Count,
             DriverPackCount = packCount,

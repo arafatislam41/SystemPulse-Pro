@@ -19,6 +19,8 @@ Third-party libraries, bundled command-line tools, and upstream algorithmic adap
 | **Vortice.Direct3D11 / DXGI / D3DCompiler** | `3.8.3` | MIT | Amer Koleci (Vortice.Windows) | Managed bindings to system `d3d11.dll`, `dxgi.dll`, `d3dcompiler_47.dll` inside `SystemPulsePro.Worker` |
 | **Microsoft.Data.Sqlite / SQLite** | `10.0.*` / Public Domain | MIT / Public Domain | Microsoft & SQLite Authors | Local WAL telemetry, energy & diagnostic run history |
 | **CommunityToolkit.Mvvm** | `8.4.2` | MIT | .NET Foundation | Source-generated MVVM commands & observables |
+| **SharpCompress** | `0.50.12` | MIT | Adam Hathcock & Contributors | Pure-C# LZMA1 decompression (`SdiBinaryIndexReader`) and selective `.7z` driverpack extraction (`SdiDriverIndexProvider`) |
+| **MonoTorrent** (`Mono.Nat`, `ReusableTasks`) | `3.0.2` (`3.0.0`, `4.0.0`) | MIT | Alan McGovern & MonoTorrent Contributors | Isolated, lazy-loaded BitTorrent client (`MonoTorrentSdiDownloadService`) for selective opt-in SDI index and driverpack acquisition |
 | **Smartmontools (`smartctl.exe`)** | `7.5 (r5714)` | **GNU GPLv2** | Smartmontools Project | Bundled unmodified out-of-process CLI under `tools/smartmontools/` with `COPYING.txt` and `SOURCE_OFFER.txt` |
 
 ## 2. Permissive Upstream Source Adaptations (v1.1.3 & v1.2.0)

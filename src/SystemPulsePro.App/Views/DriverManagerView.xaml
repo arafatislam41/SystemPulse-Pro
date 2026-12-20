@@ -35,6 +35,32 @@
             </StackPanel>
         </Border>
 
+        <!-- Compact Inline First-Run Database Initialization Panel (shown only when no local database exists) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="14,12"
+                Visibility="{Binding ShowFirstRunInitPanel, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+                <Grid>
+                    <StackPanel>
+                        <TextBlock Text="Driver database required" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="Download the latest driver information to check this computer for compatible updates." FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,6"/>
+                        <WrapPanel>
+                            <TextBlock Text="{Binding PendingDatabaseSizeDisplay, StringFormat='Database size: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,16,0"/>
+                            <TextBlock Text="{Binding PendingDatabaseRevisionDisplay, StringFormat='Source: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,16,0"/>
+                            <TextBlock Text="Transfer method: Peer-to-peer" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="Download &amp; Scan" Command="{Binding ApproveAndDownloadIndexCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
+                        <Button Content="Cancel" Command="{Binding DismissFirstRunInitCommand}" Style="{StaticResource SubtleButton}"/>
+                    </StackPanel>
+                </Grid>
+                <Expander Header="Privacy &amp; network details" Margin="0,8,0,0" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}">
+                    <TextBlock Text="Only compact SDI index files (Index/SDI/DP_*.bin) are selected — the full offline driverpack collection is never downloaded automatically. Peer-to-peer transfers may expose your public IP address to other peers and upload downloaded pieces while the transfer is active. All P2P activity stops immediately once the download finishes or is cancelled (no background seeding). Your local hardware inventory is never uploaded."
+                               TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                </Expander>
+            </StackPanel>
+        </Border>
+
         <!-- 7 Primary Tabs -->
         <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="12">
             <TabControl SelectedIndex="{Binding SelectedTabIndex}">

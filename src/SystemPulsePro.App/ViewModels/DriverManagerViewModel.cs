@@ -64,6 +64,10 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     [ObservableProperty] private double _downloadProgressPercent;
     [ObservableProperty] private string _downloadStatusText = string.Empty;
     [ObservableProperty] private string _lastScanDisplay = "Not scanned";
+    [ObservableProperty] private bool _showFirstRunInitPanel;
+    [ObservableProperty] private string _pendingDatabaseSizeDisplay = "Checking size...";
+    [ObservableProperty] private string _pendingDatabaseRevisionDisplay = "Snappy Driver Installer";
+    [ObservableProperty] private string _indexLastUpdatedDisplay = "Never";
 
     public string SelectedHardwareIdsText => SelectedDriver is null ? "N/A" : string.Join(Environment.NewLine, SelectedDriver.Device.HardwareIds);
     public string SelectedCompatibleIdsText => SelectedDriver is null || SelectedDriver.Device.CompatibleIds.Count == 0 ? "None" : string.Join(Environment.NewLine, SelectedDriver.Device.CompatibleIds);
@@ -137,7 +141,30 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             StatusNotice = "Stage 2/5: Checking driver database...";
             var meta = await _indexProvider.GetMetadataAsync();
             IndexMetadata = meta;
+            IndexLastUpdatedDisplay = meta.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
             var entries = meta.IsAvailable ? await _indexProvider.LoadEntriesAsync() : [];
+
+            if (!meta.IsAvailable)
+            {
+                ShowFirstRunInitPanel = true;
+                if (_indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiProvider)
+                {
+                    var (catalog, _) = await sdiProvider.FetchOfficialCatalogMetadataAsync();
+                    if (catalog is not null)
+                    {
+                        PendingDatabaseSizeDisplay = $"{catalog.TotalIndexBytes / (1024.0 * 1024.0):F2} MB ({catalog.IndexFileCount} index files)";
+                        PendingDatabaseRevisionDisplay = $"Snappy Driver Installer ({catalog.RevisionLabel})";
+                    }
+                    else
+                    {
+                        PendingDatabaseSizeDisplay = "Unavailable offline (import local SDI index files)";
+                    }
+                }
+            }
+            else
+            {
+                ShowFirstRunInitPanel = false;
+            }
             var ignored = await _historyService.GetIgnoredKeysAsync();
 
             StatusNotice = "Stage 3/5: Matching drivers...";
@@ -190,16 +217,37 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
     }
 
     [RelayCommand]
+    private async Task ApproveAndDownloadIndexAsync()
+    {
+        AllowPeerToPeerOptIn = true;
+        ShowFirstRunInitPanel = false;
+        await RefreshIndexAsync();
+    }
+
+    [RelayCommand]
+    private void DismissFirstRunInit()
+    {
+        ShowFirstRunInitPanel = false;
+        StatusNotice = "Index download cancelled. Local read-only driver inventory remains available.";
+    }
+
+    [RelayCommand]
     private async Task RefreshIndexAsync()
     {
-        StatusNotice = "Refreshing local SDI driver index...";
+        _activeOpCts?.Cancel();
+        _activeOpCts?.Dispose();
+        _activeOpCts = new CancellationTokenSource();
+
+        StatusNotice = "Refreshing SDI driver index...";
         var prog = new Progress<DriverDownloadProgress>(p =>
         {
             DownloadStatusText = p.StatusText;
             DownloadProgressPercent = p.TotalBytes > 0 ? (p.BytesReceived * 100.0 / p.TotalBytes) : 0;
         });
-        IndexMetadata = await _indexProvider.RefreshIndexAsync(AllowPeerToPeerOptIn, prog);
+        IndexMetadata = await _indexProvider.RefreshIndexAsync(AllowPeerToPeerOptIn, prog, _activeOpCts.Token);
+        IndexLastUpdatedDisplay = IndexMetadata.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
         StatusNotice = IndexMetadata.StatusMessage;
+        RefreshCacheSize();
         await ScanDriversAsync();
     }
 
