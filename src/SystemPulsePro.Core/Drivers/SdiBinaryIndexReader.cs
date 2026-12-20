@@ -33,16 +33,18 @@ public static class SdiBinaryIndexReader
 {
     public const int SupportedVersion204 = 0x204;
     public const int SupportedVersion205 = 0x205;
+    public const int SupportedVersion206 = 0x206;
 
     /// <summary>Hard cap (128 MiB) to protect against decompression bombs and excessive allocations.</summary>
     public const ulong MaxAllowedUnpackedBytes = 128UL * 1024UL * 1024UL;
 
-    private const int InfFileRecordSize = 132;
+    private const int InfFileRecordSize205 = 132;
+    private const int InfFileRecordSize206 = 148;
     private const int ManufacturerRecordSize = 16;
     private const int DescRecordSize = 24;
     private const int HwidRecordSize = 12;
 
-    // Field indices in data_inffile_t.fields[11]
+    // Field indices in data_inffile_t.fields[NUM_VER_NAMES] (11 in v0x204/0x205; 13 in v0x206 with ntarm/ntarm64)
     private const int FieldClass = 1;
     private const int FieldProvider = 2;
     private const int FieldCatalogFile = 3;
@@ -59,8 +61,8 @@ public static class SdiBinaryIndexReader
             return new(false, 0, false, 0, "Invalid magic header (expected 'SDW').");
 
         int version = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(3, 4));
-        if (version != SupportedVersion204 && version != SupportedVersion205)
-            return new(false, version, false, 0, $"Unsupported SDI index version 0x{version:X} (expected 0x204 or 0x205).");
+        if (version != SupportedVersion204 && version != SupportedVersion205 && version != SupportedVersion206)
+            return new(false, version, false, 0, $"Unsupported SDI index version 0x{version:X} (expected 0x204, 0x205, or 0x206).");
 
         // LZMA86 header at offset 7: 1-byte filter flag (0 or 1), 5-byte LZMA props, 8-byte uint64 unpack size
         byte filterFlag = bytes[7];
@@ -78,6 +80,7 @@ public static class SdiBinaryIndexReader
     public static async Task<SdiBinaryDecodeResult> DecodeBinaryIndexFileAsync(
         string binFilePath,
         long? knownDriverPackBytes = null,
+        IReadOnlySet<string>? targetHwidFilter = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(binFilePath) || !File.Exists(binFilePath))
@@ -85,13 +88,14 @@ public static class SdiBinaryIndexReader
 
         byte[] raw = await File.ReadAllBytesAsync(binFilePath, cancellationToken);
         string packName = Path.GetFileNameWithoutExtension(binFilePath) + ".7z";
-        return DecodeBinaryIndex(raw, packName, knownDriverPackBytes, cancellationToken);
+        return DecodeBinaryIndex(raw, packName, knownDriverPackBytes, targetHwidFilter, cancellationToken);
     }
 
     public static SdiBinaryDecodeResult DecodeBinaryIndex(
         byte[] bytes,
         string driverPackName,
         long? knownDriverPackBytes = null,
+        IReadOnlySet<string>? targetHwidFilter = null,
         CancellationToken cancellationToken = default)
     {
         var header = InspectBinaryHeader(bytes);
@@ -117,7 +121,7 @@ public static class SdiBinaryIndexReader
             return Fail($"Failed to decompress LZMA86 payload: {ex.Message}", header.FormatVersion);
         }
 
-        return ParseUnpackedBlocks(unpacked, header.FormatVersion, driverPackName, knownDriverPackBytes, cancellationToken);
+        return ParseUnpackedBlocks(unpacked, header.FormatVersion, driverPackName, knownDriverPackBytes, targetHwidFilter, cancellationToken);
     }
 
     private static byte[] DecompressLzma86(ReadOnlySpan<byte> payload, ulong expectedUnpackedSize, CancellationToken ct)
@@ -247,6 +251,7 @@ public static class SdiBinaryIndexReader
         int version,
         string driverPackName,
         long? knownDriverPackBytes,
+        IReadOnlySet<string>? targetHwidFilter,
         CancellationToken ct)
     {
         int cursor = 0;
@@ -261,8 +266,11 @@ public static class SdiBinaryIndexReader
         if (!TryReadVectorBlock(data, ref cursor, out var textBlock, out err))
             return Fail($"Invalid text pool block: {err}", version);
 
-        if (infBlock.Length % InfFileRecordSize != 0)
-            return Fail($"Malformed inffile block length ({infBlock.Length} is not a multiple of {InfFileRecordSize}).", version);
+        int infRecordSize = version >= SupportedVersion206 ? InfFileRecordSize206 : InfFileRecordSize205;
+        int versionFieldOffset = version >= SupportedVersion206 ? 112 : 96;
+
+        if (infBlock.Length % infRecordSize != 0)
+            return Fail($"Malformed inffile block length ({infBlock.Length} is not a multiple of {infRecordSize}).", version);
         if (mfgBlock.Length % ManufacturerRecordSize != 0)
             return Fail($"Malformed manufacturer block length ({mfgBlock.Length} is not a multiple of {ManufacturerRecordSize}).", version);
         if (descBlock.Length % DescRecordSize != 0)
@@ -270,7 +278,7 @@ public static class SdiBinaryIndexReader
         if (hwidBlock.Length % HwidRecordSize != 0)
             return Fail($"Malformed HWID block length ({hwidBlock.Length} is not a multiple of {HwidRecordSize}).", version);
 
-        int infCount = infBlock.Length / InfFileRecordSize;
+        int infCount = infBlock.Length / infRecordSize;
         int mfgCount = mfgBlock.Length / ManufacturerRecordSize;
         int descCount = descBlock.Length / DescRecordSize;
         int hwidCount = hwidBlock.Length / HwidRecordSize;
@@ -292,6 +300,10 @@ public static class SdiBinaryIndexReader
 
             string hwid = ReadNullTerminatedString(textBlock, hwidOfst).Trim().ToUpperInvariant();
             if (string.IsNullOrWhiteSpace(hwid))
+                continue;
+
+            // Streaming HWID filter: skip unrelated devices without allocating DriverIndexEntry records
+            if (targetHwidFilter is not null && !targetHwidFilter.Contains(hwid))
                 continue;
 
             var targetMap = infPos == 0 ? primaryHwidsByDesc : compatHwidsByDesc;
@@ -330,7 +342,7 @@ public static class SdiBinaryIndexReader
             if (infIdx >= (uint)infCount)
                 continue;
 
-            int infOff = checked((int)infIdx * InfFileRecordSize);
+            int infOff = checked((int)infIdx * infRecordSize);
             uint infPathOfst = BinaryPrimitives.ReadUInt32LittleEndian(infBlock.Slice(infOff, 4));
             uint infFileOfst = BinaryPrimitives.ReadUInt32LittleEndian(infBlock.Slice(infOff + 4, 4));
 
@@ -340,13 +352,13 @@ public static class SdiBinaryIndexReader
             uint catX86Ofst = BinaryPrimitives.ReadUInt32LittleEndian(infBlock.Slice(infOff + 8 + FieldCatalogFileNtX86 * 4, 4));
             uint catAmd64Ofst = BinaryPrimitives.ReadUInt32LittleEndian(infBlock.Slice(infOff + 8 + FieldCatalogFileNtAmd64 * 4, 4));
 
-            int day = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 96, 4));
-            int month = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 100, 4));
-            int year = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 104, 4));
-            int v1 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 108, 4));
-            int v2 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 112, 4));
-            int v3 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 116, 4));
-            int v4 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + 120, 4));
+            int day = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset, 4));
+            int month = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset + 4, 4));
+            int year = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset + 8, 4));
+            int v1 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset + 12, 4));
+            int v2 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset + 16, 4));
+            int v3 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset + 20, 4));
+            int v4 = BinaryPrimitives.ReadInt32LittleEndian(infBlock.Slice(infOff + versionFieldOffset + 24, 4));
 
             string infPath = ReadNullTerminatedString(textBlock, infPathOfst);
             string infFile = ReadNullTerminatedString(textBlock, infFileOfst);

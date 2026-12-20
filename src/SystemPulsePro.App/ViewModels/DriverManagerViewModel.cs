@@ -142,7 +142,24 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             var meta = await _indexProvider.GetMetadataAsync();
             IndexMetadata = meta;
             IndexLastUpdatedDisplay = meta.LastUpdatedUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "Never";
-            var entries = meta.IsAvailable ? await _indexProvider.LoadEntriesAsync() : [];
+            IReadOnlyList<DriverIndexEntry> entries = [];
+            if (meta.IsAvailable)
+            {
+                if (_indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiFast)
+                {
+                    var localHwids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var d in devices)
+                    {
+                        foreach (var h in d.HardwareIds) if (!string.IsNullOrWhiteSpace(h)) localHwids.Add(h.Trim().ToUpperInvariant());
+                        foreach (var c in d.CompatibleIds) if (!string.IsNullOrWhiteSpace(c)) localHwids.Add(c.Trim().ToUpperInvariant());
+                    }
+                    entries = await sdiFast.LoadEntriesForHwidsAsync(localHwids);
+                }
+                else
+                {
+                    entries = await _indexProvider.LoadEntriesAsync();
+                }
+            }
 
             if (!meta.IsAvailable)
             {

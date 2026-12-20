@@ -509,7 +509,73 @@ public sealed class V140DriverManagerTests : IDisposable
         Assert.Equal(1, metaAfterFail.EntryCount);
     }
 
+    [Fact]
+    public void SdiBinaryIndexReader_Version0x206_StreamingFilter_AndOlderDateGuard()
+    {
+        // Build a genuine SDW v0x206 binary with 148-byte data_inffile_t (fields[13] + cats[13] + Version at +112)
+        byte[] sdw206 = BuildSyntheticSdwBinary(
+            formatVersion: SdiBinaryIndexReader.SupportedVersion206,
+            infDir: "Realtek\\FORCED\\10x64",
+            infFile: "HDXASUS.inf",
+            provider: "Realtek",
+            catAmd64: "HDXASUS.cat",
+            desc: "Realtek High Definition Audio",
+            sections: "NTamd64.10.0",
+            primaryHwid: "HDAUDIO\\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_104387FB",
+            compatHwid: "HDAUDIO\\FUNC_01&VEN_10EC&DEV_0897",
+            year: 2026, month: 10, day: 13, v1: 6, v2: 0, v3: 10057, v4: 1);
+
+        var decoded = SdiBinaryIndexReader.DecodeBinaryIndex(sdw206, "DP_Sounds_Realtek_DCH_26111.7z");
+        Assert.True(decoded.Succeeded, decoded.ErrorMessage);
+        Assert.Equal(SdiBinaryIndexReader.SupportedVersion206, decoded.FormatVersion);
+        Assert.Single(decoded.Entries);
+        Assert.Equal("6.0.10057.1", decoded.Entries[0].Version);
+        Assert.Equal(new DateTime(2026, 10, 13, 0, 0, 0, DateTimeKind.Utc), decoded.Entries[0].ReleaseDateUtc);
+
+        // Streaming HWID filter: unrelated HWID set returns 0 materialized entries without error
+        var unrelated = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PCI\\VEN_8086&DEV_0000" };
+        var filteredEmpty = SdiBinaryIndexReader.DecodeBinaryIndex(sdw206, "DP_Sounds_Realtek_DCH_26111.7z", targetHwidFilter: unrelated);
+        Assert.True(filteredEmpty.Succeeded);
+        Assert.Empty(filteredEmpty.Entries);
+
+        // Older-date guard: higher version number with older release date must require manual review (not auto-recommend)
+        var matcher = new DriverMatchingService();
+        var voiceClarity = new InstalledDriverDevice
+        {
+            DeviceInstanceId = "SWC\\VEN_MSFT&AUDIO_EFFECTPACK_VOICECLARITY\\1",
+            DeviceName = "Voice Clarity",
+            DriverProvider = "Microsoft",
+            DriverVersion = "1.0.4.55794",
+            DriverDateUtc = new DateTime(2026, 10, 16, 0, 0, 0, DateTimeKind.Utc),
+            HasDriverInstalled = true,
+            IsStatusOk = true,
+            HardwareIds = ["SWC\\VEN_MSFT&AUDIO_EFFECTPACK_VOICECLARITY"]
+        };
+        var olderDatedCandidate = new DriverIndexEntry
+        {
+            PackageId = "vc-old",
+            DriverPackName = "DP_Sound_Others_26111.7z",
+            Provider = "Microsoft",
+            Version = "10.0.26100.6700",
+            ReleaseDateUtc = new DateTime(2025, 11, 12, 0, 0, 0, DateTimeKind.Utc),
+            Architecture = "x64",
+            IsSignedWhql = true,
+            HardwareIds = ["SWC\\VEN_MSFT&AUDIO_EFFECTPACK_VOICECLARITY"]
+        };
+        var (res, _) = matcher.EvaluateInventory([voiceClarity], [olderDatedCandidate], isIndexAvailable: true);
+        Assert.Single(res);
+        Assert.Equal(DriverStatus.ReviewRequired, res[0].Status);
+        Assert.Contains("older release date", res[0].RecommendationReason, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static byte[] BuildSyntheticSdwV205Lzma86Binary(
+        string infDir, string infFile, string provider, string catAmd64,
+        string desc, string sections, string primaryHwid, string compatHwid,
+        int year, int month, int day, int v1, int v2, int v3, int v4)
+        => BuildSyntheticSdwBinary(SdiBinaryIndexReader.SupportedVersion205, infDir, infFile, provider, catAmd64, desc, sections, primaryHwid, compatHwid, year, month, day, v1, v2, v3, v4);
+
+    private static byte[] BuildSyntheticSdwBinary(
+        int formatVersion,
         string infDir, string infFile, string provider, string catAmd64,
         string desc, string sections, string primaryHwid, string compatHwid,
         int year, int month, int day, int v1, int v2, int v3, int v4)
@@ -534,19 +600,21 @@ public sealed class V140DriverManagerTests : IDisposable
         uint hwid1Off = AddStr(primaryHwid);
         uint hwid2Off = AddStr(compatHwid);
 
-        // Block 1: 1 x data_inffile_t (132 bytes)
-        byte[] infRec = new byte[132];
+        // Block 1: 1 x data_inffile_t (132 bytes for v0x205, 148 bytes for v0x206)
+        int infRecSize = formatVersion >= SdiBinaryIndexReader.SupportedVersion206 ? 148 : 132;
+        int verOff = formatVersion >= SdiBinaryIndexReader.SupportedVersion206 ? 112 : 96;
+        byte[] infRec = new byte[infRecSize];
         BitConverter.GetBytes(infDirOff).CopyTo(infRec, 0);
         BitConverter.GetBytes(infFileOff).CopyTo(infRec, 4);
         BitConverter.GetBytes(provOff).CopyTo(infRec, 8 + 2 * 4);  // FieldProvider
         BitConverter.GetBytes(catOff).CopyTo(infRec, 8 + 7 * 4);   // FieldCatalogFileNtAmd64
-        BitConverter.GetBytes(day).CopyTo(infRec, 96);
-        BitConverter.GetBytes(month).CopyTo(infRec, 100);
-        BitConverter.GetBytes(year).CopyTo(infRec, 104);
-        BitConverter.GetBytes(v1).CopyTo(infRec, 108);
-        BitConverter.GetBytes(v2).CopyTo(infRec, 112);
-        BitConverter.GetBytes(v3).CopyTo(infRec, 116);
-        BitConverter.GetBytes(v4).CopyTo(infRec, 120);
+        BitConverter.GetBytes(day).CopyTo(infRec, verOff);
+        BitConverter.GetBytes(month).CopyTo(infRec, verOff + 4);
+        BitConverter.GetBytes(year).CopyTo(infRec, verOff + 8);
+        BitConverter.GetBytes(v1).CopyTo(infRec, verOff + 12);
+        BitConverter.GetBytes(v2).CopyTo(infRec, verOff + 16);
+        BitConverter.GetBytes(v3).CopyTo(infRec, verOff + 20);
+        BitConverter.GetBytes(v4).CopyTo(infRec, verOff + 24);
 
         // Block 2: 1 x data_manufacturer_t (16 bytes)
         byte[] mfgRec = new byte[16];
@@ -603,7 +671,7 @@ public sealed class V140DriverManagerTests : IDisposable
 
         using var outMs = new MemoryStream();
         outMs.Write(Encoding.ASCII.GetBytes("SDW"));
-        outMs.Write(BitConverter.GetBytes(SdiBinaryIndexReader.SupportedVersion205));
+        outMs.Write(BitConverter.GetBytes(formatVersion));
         outMs.WriteByte(0); // LZMA86 filter flag = 0 (raw LZMA1)
         outMs.Write(lzmaPropsBytes);
         outMs.Write(BitConverter.GetBytes((ulong)unpacked.Length));

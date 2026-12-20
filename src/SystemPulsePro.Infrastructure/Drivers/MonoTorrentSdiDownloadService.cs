@@ -157,7 +157,7 @@ public sealed class MonoTorrentSdiDownloadService : ISdiTorrentDownloadService
                 manager = await engine.AddAsync(torrent, destinationDirectory, torrentSettings);
                 manager.PieceHashed += (_, e) =>
                 {
-                    if (!e.HashPassed)
+                    if (!e.HashPassed && manager.State == TorrentState.Downloading)
                         Interlocked.Increment(ref hashFails);
                 };
 

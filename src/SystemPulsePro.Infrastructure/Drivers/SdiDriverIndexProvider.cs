@@ -101,6 +101,11 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         => Task.Run(() => BuildCurrentMetadata(), cancellationToken);
 
     public Task<IReadOnlyList<DriverIndexEntry>> LoadEntriesAsync(CancellationToken cancellationToken = default)
+        => LoadEntriesForHwidsAsync(targetHwidFilter: null, cancellationToken);
+
+    public Task<IReadOnlyList<DriverIndexEntry>> LoadEntriesForHwidsAsync(
+        IReadOnlySet<string>? targetHwidFilter,
+        CancellationToken cancellationToken = default)
     {
         return Task.Run<IReadOnlyList<DriverIndexEntry>>(() =>
         {
@@ -111,7 +116,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             var packSizes = OfficialCatalog?.DriverPacks
                 .ToDictionary(p => Path.GetFileName(p.RelativePath), p => p.LengthBytes, StringComparer.OrdinalIgnoreCase);
 
-            // 1. Natively decode genuine SDI binary index files (DP_*.bin — SDW v0x204/v0x205 LZMA86)
+            // 1. Natively decode genuine SDI binary index files (DP_*.bin — SDW v0x204/v0x205/v0x206 LZMA86)
             foreach (var binFile in Directory.EnumerateFiles(_indexDir, "DP_*.bin", SearchOption.AllDirectories))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -120,7 +125,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     byte[] raw = File.ReadAllBytes(binFile);
                     string packName = Path.GetFileNameWithoutExtension(binFile) + ".7z";
                     long? knownPackBytes = packSizes is not null && packSizes.TryGetValue(packName, out long sz) ? sz : null;
-                    var decoded = SdiBinaryIndexReader.DecodeBinaryIndex(raw, packName, knownPackBytes, cancellationToken);
+                    var decoded = SdiBinaryIndexReader.DecodeBinaryIndex(raw, packName, knownPackBytes, targetHwidFilter, cancellationToken);
                     if (decoded.Succeeded)
                         all.AddRange(decoded.Entries);
                 }

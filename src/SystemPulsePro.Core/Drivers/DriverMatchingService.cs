@@ -27,6 +27,28 @@ public sealed class DriverMatchingService
         var results = new List<DriverEvaluationResult>(devices.Count);
         var now = scanCompletedUtc ?? DateTime.UtcNow;
 
+        // Build O(1) HWID/CompatibleID lookup index so matching scales cleanly to millions of SDI records
+        Dictionary<string, List<DriverIndexEntry>>? entriesById = null;
+        if (isIndexAvailable && indexEntries.Count > 0)
+        {
+            entriesById = new Dictionary<string, List<DriverIndexEntry>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in indexEntries)
+            {
+                foreach (var h in entry.HardwareIds)
+                {
+                    if (string.IsNullOrWhiteSpace(h)) continue;
+                    if (!entriesById.TryGetValue(h, out var list)) { list = []; entriesById[h] = list; }
+                    list.Add(entry);
+                }
+                foreach (var c in entry.CompatibleIds)
+                {
+                    if (string.IsNullOrWhiteSpace(c)) continue;
+                    if (!entriesById.TryGetValue(c, out var list)) { list = []; entriesById[c] = list; }
+                    list.Add(entry);
+                }
+            }
+        }
+
         foreach (var device in devices)
         {
             var (isHighRisk, highRiskReason) = DriverCompatibilityEvaluator.EvaluateHighRisk(device);
@@ -37,9 +59,17 @@ public sealed class DriverMatchingService
             int bestRank = int.MaxValue;
             string bestMatchReason = isIndexAvailable ? "No matching package found in loaded SDI index." : "Online/local SDI index unavailable — update status unknown.";
 
-            if (isIndexAvailable && indexEntries.Count > 0)
+            if (entriesById is not null)
             {
-                foreach (var entry in indexEntries)
+                var candidateSet = new HashSet<DriverIndexEntry>(ReferenceEqualityComparer.Instance);
+                foreach (var hwid in device.HardwareIds)
+                    if (entriesById.TryGetValue(hwid, out var list))
+                        foreach (var e in list) candidateSet.Add(e);
+                foreach (var compat in device.CompatibleIds)
+                    if (entriesById.TryGetValue(compat, out var list))
+                        foreach (var e in list) candidateSet.Add(e);
+
+                foreach (var entry in candidateSet)
                 {
                     var (tier, rank, reason) = DriverCompatibilityEvaluator.EvaluateMatch(
                         device, entry, osMajorVersion, osBuildNumber, osArchitecture);
@@ -127,10 +157,19 @@ public sealed class DriverMatchingService
                 }
                 else if (cmp > 0)
                 {
+                    bool candidateIsOlderByDate = bestCandidate.ReleaseDateUtc.HasValue
+                        && device.DriverDateUtc.HasValue
+                        && bestCandidate.ReleaseDateUtc.Value.Date < device.DriverDateUtc.Value.Date;
+
                     if (isIgnored)
                     {
                         status = DriverStatus.OptionalUpdate;
                         recReason = $"Update {bestCandidate.Version} is available (ignored by user).";
+                    }
+                    else if (candidateIsOlderByDate)
+                    {
+                        status = DriverStatus.ReviewRequired;
+                        recReason = $"Higher version number ({bestCandidate.Version}) has an older release date ({bestCandidate.ReleaseDateUtc:yyyy-MM-dd}) than installed driver ({device.DriverVersion}, {device.DriverDateUtc:yyyy-MM-dd}). Manual review required.";
                     }
                     else if (isHighRisk)
                     {
