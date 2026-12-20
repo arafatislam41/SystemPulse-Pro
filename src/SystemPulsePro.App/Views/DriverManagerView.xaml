@@ -328,7 +328,7 @@
                 </TabItem>
 
                 <!-- Tab 5: Backup & Restore -->
-                <TabItem Header="{DynamicResource Loc.Drivers.Tab.Backup}">
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.BackupRestore}">
                     <StackPanel Margin="0,10,0,0">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                             <Button Content="{DynamicResource Loc.Drivers.BackupCurrentBtn}" Command="{Binding BackupSelectedDriverCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
@@ -365,7 +365,7 @@
 
         <!-- Redesigned Collapsed-by-Default Side-by-Side Driver Technical Details -->
         <Border Style="{StaticResource PulseCard}" Padding="13,10">
-            <Expander Header="{DynamicResource Loc.Drivers.TechDetails}" IsExpanded="{Binding IsTechnicalDetailsExpanded}">
+            <Expander Header="Driver Technical Details" IsExpanded="{Binding IsTechnicalDetailsExpanded}">
                 <Grid Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
