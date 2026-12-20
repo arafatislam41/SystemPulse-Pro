@@ -19,7 +19,8 @@ public static class PcInspectionEvaluator
         ManualHardwareCheckState? manualChecks = null,
         InspectionMode mode = InspectionMode.QuickReadOnly,
         InspectionPrivacyOptions? privacy = null,
-        DateTime? nowUtc = null)
+        DateTime? nowUtc = null,
+        SystemPlatformSecurityInfo? securityInfo = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(inventory);
@@ -50,6 +51,29 @@ public static class PcInspectionEvaluator
                 new("Estimated Age (Not Purchase Date)", age.EstimatedAgeDisplay ?? "Unavailable", age.EvidenceSourceSummary)
             ],
             "Verify physical chassis condition and serial labels match seller disclosures."));
+
+        // 1b. Platform Security (Windows Activation, TPM, Secure Boot)
+        var sec = securityInfo ?? new SystemPlatformSecurityInfo();
+        bool allSecUnavailable = sec.WindowsActivationStatus == "Unavailable" && sec.TpmStatus == "Unavailable" && sec.SecureBootStatus == "Unavailable";
+        bool activationNeedsAttention = sec.WindowsActivationStatus.Contains("Unlicensed", StringComparison.OrdinalIgnoreCase)
+                                     || sec.WindowsActivationStatus.Contains("Non-Genuine", StringComparison.OrdinalIgnoreCase)
+                                     || sec.WindowsActivationStatus.Contains("Notification", StringComparison.OrdinalIgnoreCase);
+        var secStatus = allSecUnavailable
+            ? InspectionComponentStatus.NotAvailable
+            : (activationNeedsAttention ? InspectionComponentStatus.Attention : InspectionComponentStatus.Pass);
+        components.Add(new InspectionComponentResult(
+            "Platform & Security",
+            "Windows Activation, TPM & Secure Boot",
+            secStatus,
+            $"Activation: {sec.WindowsActivationStatus} · TPM: {sec.TpmStatus} · Secure Boot: {sec.SecureBootStatus}",
+            [
+                new("Windows Activation", sec.WindowsActivationStatus),
+                new("TPM Status", sec.TpmStatus),
+                new("UEFI Secure Boot", sec.SecureBootStatus)
+            ],
+            activationNeedsAttention
+                ? "Verify genuine Windows license transfer before purchase."
+                : "Confirm Secure Boot and TPM meet Windows 11 upgrade requirements if needed."));
 
         // 2. CPU Inspection
         bool cpuCrit = snapshot.Cpu.PackageTemperatureC is >= 95.0;

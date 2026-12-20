@@ -1,11 +1,15 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Text.Json;
+using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using SystemPulsePro.App.Controls;
 using SystemPulsePro.App.Services;
 using SystemPulsePro.Core.Analytics;
 using SystemPulsePro.Core.Export;
 using SystemPulsePro.Core.Models;
+using SystemPulsePro.Core.Security;
 using SystemPulsePro.Core.Services;
 using SystemPulsePro.Infrastructure.System;
 
@@ -29,10 +33,14 @@ public sealed partial class StorageHealthHistoryViewModel : ModuleViewModelBase
     public string[] TimeRangeOptions { get; } = ["24 Hours", "7 Days", "30 Days", "90 Days", "1 Year"];
 
     [ObservableProperty] private TrackedStorageDriveSummary? _selectedDrive;
+    [ObservableProperty] private HardwareEarlyWarning? _selectedWarning;
     [ObservableProperty] private string _selectedTimeRange = "30 Days";
     [ObservableProperty] private string _summaryText = "Select a physical drive to inspect historical SMART trends.";
     [ObservableProperty] private string _lastChangeText = "N/A";
     [ObservableProperty] private int _snapshotCount;
+    [ObservableProperty] private string _warningActionNotice = string.Empty;
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _temperatureHistorySeries = [];
+    [ObservableProperty] private IReadOnlyList<DateTime> _temperatureHistoryTimestamps = [];
 
     public StorageHealthHistoryViewModel(
         IHistoryRepository historyRepo,
@@ -116,6 +124,36 @@ public sealed partial class StorageHealthHistoryViewModel : ModuleViewModelBase
 
         var comp = DriveIdentityResolver.BuildComparisonTable(rows.Count > 1 ? first : null, latest);
         foreach (var c in comp) ComparisonRows.Add(c);
+
+        var tempValues = rows.Select(r => r.TemperatureC).ToList();
+        var tempTimes = rows.Select(r => r.CapturedUtc.ToLocalTime()).ToList();
+        TemperatureHistoryTimestamps = tempTimes;
+        TemperatureHistorySeries = tempValues.Any(v => v.HasValue)
+            ? [new ChartSeries("Drive Temp (°C)", Color.FromRgb(56, 189, 248), tempValues)]
+            : [];
+    }
+
+    [RelayCommand]
+    private void AcknowledgeSelectedWarning()
+    {
+        if (SelectedWarning is null) return;
+        _coordinator.EarlyWarningEngine.Acknowledge(SelectedWarning.DedupKey);
+        WarningActionNotice = $"Acknowledged: {SelectedWarning.ComponentName}";
+    }
+
+    [RelayCommand]
+    private void SnoozeSelectedWarning()
+    {
+        if (SelectedWarning is null) return;
+        _coordinator.EarlyWarningEngine.Snooze(SelectedWarning.DedupKey, TimeSpan.FromHours(4));
+        WarningActionNotice = $"Snoozed for 4 hours: {SelectedWarning.ComponentName}";
+    }
+
+    [RelayCommand]
+    private void ClearResolvedWarnings()
+    {
+        _coordinator.EarlyWarningEngine.ClearResolved(ActiveStorageWarnings.Select(w => w.DedupKey));
+        WarningActionNotice = "Cleared resolved warning states.";
     }
 }
 
@@ -139,15 +177,22 @@ public sealed partial class CrashAnalyzerViewModel : ModuleViewModelBase
     [ObservableProperty] private int _bufferedFramesCount;
     [ObservableProperty] private string _recorderStatusText = "Black Box active (rolling RAM buffer).";
     [ObservableProperty] private string _incidentStatusText = "Click Scan Event Logs to correlate Windows incidents.";
+    [ObservableProperty] private string _exportIncidentStatusText = string.Empty;
+    [ObservableProperty] private IReadOnlyList<ChartSeries> _preIncidentChartSeries = [];
+    [ObservableProperty] private IReadOnlyList<DateTime> _preIncidentChartTimestamps = [];
+
+    private readonly ISettingsService? _settingsService;
 
     public CrashAnalyzerViewModel(
         TelemetryCoordinator coordinator,
         WindowsCrashEventCorrelator correlator,
-        LocalizationService localization)
+        LocalizationService localization,
+        ISettingsService? settingsService = null)
     {
         _coordinator = coordinator;
         _correlator = correlator;
         _localization = localization;
+        _settingsService = settingsService;
         _localization.LanguageChanged += (_, _) => { OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Subtitle)); };
     }
 
@@ -160,9 +205,24 @@ public sealed partial class CrashAnalyzerViewModel : ModuleViewModelBase
     partial void OnSelectedIncidentChanged(CrashIncidentRecord? value)
     {
         SelectedPreIncidentFrames.Clear();
-        if (value is null) return;
+        if (value is null)
+        {
+            PreIncidentChartSeries = [];
+            PreIncidentChartTimestamps = [];
+            return;
+        }
         foreach (var f in value.PreIncidentFrames)
             SelectedPreIncidentFrames.Add(f);
+
+        PreIncidentChartTimestamps = value.PreIncidentFrames.Select(f => f.TimestampUtc.ToLocalTime()).ToList();
+        var cpuTemps = value.PreIncidentFrames.Select(f => f.CpuTempC).ToList();
+        var gpuTemps = value.PreIncidentFrames.Select(f => f.GpuTempC).ToList();
+        var series = new List<ChartSeries>();
+        if (cpuTemps.Any(v => v.HasValue))
+            series.Add(new ChartSeries("CPU °C", Color.FromRgb(251, 146, 60), cpuTemps));
+        if (gpuTemps.Any(v => v.HasValue))
+            series.Add(new ChartSeries("GPU °C", Color.FromRgb(56, 189, 248), gpuTemps));
+        PreIncidentChartSeries = series;
     }
 
     public override Task OnActivatedAsync()
@@ -190,6 +250,23 @@ public sealed partial class CrashAnalyzerViewModel : ModuleViewModelBase
     {
         _coordinator.BlackBox.Clear();
         UpdateRecorderStatus();
+    }
+
+    [RelayCommand]
+    private async Task ExportIncidentJsonAsync()
+    {
+        if (SelectedIncident is null)
+        {
+            ExportIncidentStatusText = "Select an incident first.";
+            return;
+        }
+        string dir = _settingsService?.Current.DefaultExportDirectory
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SystemPulsePro", "Reports");
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, $"SystemPulsePro-Incident-{SelectedIncident.Id}.json");
+        string json = JsonSerializer.Serialize(SelectedIncident, new JsonSerializerOptions { WriteIndented = true });
+        await File.WriteAllTextAsync(path, SensitiveTextSanitizer.Sanitize(json));
+        ExportIncidentStatusText = $"Exported: {Path.GetFileName(path)}";
     }
 
     private void UpdateRecorderStatus()
@@ -238,12 +315,17 @@ public sealed partial class PcInspectionViewModel : ModuleViewModelBase
         _localization.LanguageChanged += (_, _) => { OnPropertyChanged(nameof(Title)); OnPropertyChanged(nameof(Subtitle)); };
     }
 
+    private SystemPlatformSecurityInfo? _lastSecurityInfo;
+
     [RelayCommand]
     private async Task StartInspectionAsync()
     {
         OverallVerdictText = "Running read-only hardware inspection...";
-        var incidents = await Task.Run(() => _correlator.CollectRecentIncidents(_coordinator.BlackBox, lookbackDays: 14, maxEvents: 25));
-        RebuildReport(incidents);
+        var incidentsTask = Task.Run(() => _correlator.CollectRecentIncidents(_coordinator.BlackBox, lookbackDays: 14, maxEvents: 25));
+        var secTask = Task.Run(() => PlatformSecurityProbe.Probe());
+        await Task.WhenAll(incidentsTask, secTask);
+        _lastSecurityInfo = secTask.Result;
+        RebuildReport(incidentsTask.Result);
     }
 
     public void RecordManualCheckResult(string checkKey, InspectionComponentStatus status, string notes)
@@ -280,7 +362,8 @@ public sealed partial class PcInspectionViewModel : ModuleViewModelBase
             incidents,
             _manualState,
             SelectedMode,
-            privacy);
+            privacy,
+            securityInfo: _lastSecurityInfo);
 
         LatestReport = report;
         OverallVerdictText = $"[{report.OverallStatus.ToString().ToUpperInvariant()}] {report.OverallSummary}";
@@ -323,5 +406,17 @@ public sealed partial class PcInspectionViewModel : ModuleViewModelBase
         string path = Path.Combine(dir, $"SystemPulsePro-Inspection-{LatestReport.InspectionId}.json");
         await InspectionPdfReportWriter.ExportJsonAsync(path, LatestReport);
         ExportStatusText = $"JSON exported: {Path.GetFileName(path)}";
+    }
+
+    [RelayCommand]
+    private async Task ExportCsvAsync()
+    {
+        if (LatestReport is null) await StartInspectionAsync();
+        if (LatestReport is null) return;
+        string dir = _settingsService.Current.DefaultExportDirectory;
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, $"SystemPulsePro-Inspection-{LatestReport.InspectionId}.csv");
+        await InspectionPdfReportWriter.ExportCsvAsync(path, LatestReport);
+        ExportStatusText = $"CSV exported: {Path.GetFileName(path)}";
     }
 }

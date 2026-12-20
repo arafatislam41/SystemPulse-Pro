@@ -52,6 +52,13 @@ public sealed record ManualHardwareCheckState
     public string UsbNotes { get; init; } = "Not tested yet (connect a USB device per port to verify).";
 }
 
+public sealed record SystemPlatformSecurityInfo
+{
+    public string WindowsActivationStatus { get; init; } = "Unavailable";
+    public string TpmStatus { get; init; } = "Unavailable";
+    public string SecureBootStatus { get; init; } = "Unavailable";
+}
+
 public sealed record PcInspectionReport
 {
     public string InspectionId { get; init; } = Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();

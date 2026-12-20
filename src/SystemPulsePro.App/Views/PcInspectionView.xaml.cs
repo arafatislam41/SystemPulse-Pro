@@ -1,3 +1,4 @@
+using System.IO;
 using System.Media;
 using System.Windows;
 using System.Windows.Controls;
@@ -159,13 +160,145 @@ public partial class PcInspectionView : UserControl
 
     private void OnMouseCheckClick(object sender, RoutedEventArgs e)
     {
-        PromptManualCheck("mouse", "Mouse / Touchpad Check", "Did left click, right click, pointer movement, and scroll wheel work properly?");
+        int leftClicks = 0, rightClicks = 0, middleClicks = 0, wheelEvents = 0;
+        var statsText = new TextBlock
+        {
+            Text = "Click inside the box below and scroll the wheel:\nLeft: 0  ·  Right: 0  ·  Middle: 0  ·  Wheel: 0",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(14),
+            FontSize = 13
+        };
+
+        void UpdateStats() => statsText.Text = $"Click inside the box below and scroll the wheel:\nLeft: {leftClicks}  ·  Right: {rightClicks}  ·  Middle: {middleClicks}  ·  Wheel: {wheelEvents}";
+
+        var pad = new Border
+        {
+            Height = 100,
+            Margin = new Thickness(14, 0, 14, 12),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brushes.SlateGray,
+            Background = new SolidColorBrush(Color.FromArgb(40, 100, 116, 139)),
+            Child = new TextBlock
+            {
+                Text = "Test Area — Left Click · Right Click · Middle Click · Scroll",
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12
+            }
+        };
+
+        pad.MouseLeftButtonDown += (_, _) => { leftClicks++; UpdateStats(); };
+        pad.MouseRightButtonDown += (_, _) => { rightClicks++; UpdateStats(); };
+        pad.MouseDown += (_, args) => { if (args.ChangedButton == MouseButton.Middle) { middleClicks++; UpdateStats(); } };
+        pad.MouseWheel += (_, _) => { wheelEvents++; UpdateStats(); };
+
+        var doneBtn = new Button { Content = "Finish Mouse Test", Width = 140, Height = 30, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14, 0, 14, 14) };
+        var panel = new StackPanel();
+        panel.Children.Add(statsText);
+        panel.Children.Add(pad);
+        panel.Children.Add(doneBtn);
+
+        var win = new Window
+        {
+            Title = "Mouse / Touchpad Test",
+            Width = 440,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = Window.GetWindow(this),
+            ResizeMode = ResizeMode.NoResize,
+            Content = panel
+        };
+        doneBtn.Click += (_, _) => win.Close();
+        win.ShowDialog();
+
+        PromptManualCheck("mouse", "Mouse / Touchpad Check",
+            $"Recorded Left={leftClicks}, Right={rightClicks}, Middle={middleClicks}, Wheel={wheelEvents}. Did mouse/touchpad input work properly?");
     }
 
     private void OnAudioCheckClick(object sender, RoutedEventArgs e)
     {
-        try { SystemSounds.Asterisk.Play(); } catch { }
-        PromptManualCheck("audio", "Audio Output Check", "A standard low-volume Windows notification tone was played. Did you hear clear audio output?");
+        var leftBtn = new Button { Content = "Play Left Channel (440 Hz)", Width = 185, Height = 32, Margin = new Thickness(0, 0, 8, 0) };
+        var rightBtn = new Button { Content = "Play Right Channel (523 Hz)", Width = 185, Height = 32 };
+        var doneBtn = new Button { Content = "Finish Audio Test", Width = 140, Height = 30, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(14, 12, 14, 14) };
+
+        leftBtn.Click += (_, _) => PlayStereoChannelTone(leftEnabled: true, rightEnabled: false, frequencyHz: 440.0);
+        rightBtn.Click += (_, _) => PlayStereoChannelTone(leftEnabled: false, rightEnabled: true, frequencyHz: 523.25);
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(14, 8, 14, 4) };
+        btnRow.Children.Add(leftBtn);
+        btnRow.Children.Add(rightBtn);
+
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Test left and right audio channels separately at a safe low volume:",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(14, 14, 14, 6),
+            FontSize = 13
+        });
+        panel.Children.Add(btnRow);
+        panel.Children.Add(doneBtn);
+
+        var win = new Window
+        {
+            Title = "Left / Right Stereo Speaker Test",
+            Width = 430,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = Window.GetWindow(this),
+            ResizeMode = ResizeMode.NoResize,
+            Content = panel
+        };
+        doneBtn.Click += (_, _) => win.Close();
+        win.ShowDialog();
+
+        PromptManualCheck("audio", "Audio Output Check", "Did both Left and Right audio channels play clearly without distortion?");
+    }
+
+    private static void PlayStereoChannelTone(bool leftEnabled, bool rightEnabled, double frequencyHz)
+    {
+        try
+        {
+            const int sampleRate = 44100;
+            const short channels = 2;
+            const short bitsPerSample = 16;
+            int totalSamples = (int)(sampleRate * 0.45);
+            int dataBytes = totalSamples * channels * (bitsPerSample / 8);
+
+            using var ms = new MemoryStream(44 + dataBytes);
+            using var bw = new BinaryWriter(ms);
+            bw.Write("RIFF"u8.ToArray());
+            bw.Write(36 + dataBytes);
+            bw.Write("WAVE"u8.ToArray());
+            bw.Write("fmt "u8.ToArray());
+            bw.Write(16);
+            bw.Write((short)1);
+            bw.Write(channels);
+            bw.Write(sampleRate);
+            bw.Write(sampleRate * channels * (bitsPerSample / 8));
+            bw.Write((short)(channels * (bitsPerSample / 8)));
+            bw.Write(bitsPerSample);
+            bw.Write("data"u8.ToArray());
+            bw.Write(dataBytes);
+
+            const double amplitude = 0.14 * short.MaxValue; // Safe low volume
+            for (int i = 0; i < totalSamples; i++)
+            {
+                double env = Math.Min(1.0, Math.Min(i / 400.0, (totalSamples - i) / 400.0));
+                short sample = (short)(Math.Sin(2.0 * Math.PI * frequencyHz * i / sampleRate) * amplitude * env);
+                bw.Write(leftEnabled ? sample : (short)0);
+                bw.Write(rightEnabled ? sample : (short)0);
+            }
+
+            ms.Position = 0;
+            using var player = new SoundPlayer(ms);
+            player.PlaySync();
+        }
+        catch
+        {
+            try { SystemSounds.Asterisk.Play(); } catch { }
+        }
     }
 
     private void OnMicCheckClick(object sender, RoutedEventArgs e)

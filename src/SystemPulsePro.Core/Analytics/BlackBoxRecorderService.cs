@@ -106,6 +106,26 @@ public sealed class BlackBoxRecorderService
     }
 
     /// <summary>
+    /// Restores previously checkpointed telemetry frames (e.g. after an interrupted session)
+    /// in chronological order while respecting the configured rolling window limit.
+    /// </summary>
+    public int RestoreFromCheckpoint(IEnumerable<BlackBoxFrame> frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        int restored = 0;
+        lock (_sync)
+        {
+            foreach (var f in frames.OrderBy(x => x.TimestampUtc))
+            {
+                _buffer.Enqueue(f);
+                restored++;
+            }
+            TrimLocked();
+        }
+        return restored;
+    }
+
+    /// <summary>
     /// Periodic durable checkpoint guard: avoids write amplification (60s cadence) and refuses to persist
     /// onto an unhealthy/Critical drive, falling back gracefully to RAM-only recording.
     /// </summary>
