@@ -1,0 +1,7 @@
+FeatureId,FeatureName,ImplementationStatus,AutomatedTests,LiveValidation,Notes
+V130-F1,System Tray Live Monitor,COMPLETE,V123NativeSystemTrayTests (13 PASS),Settings & Tray UI verified; Explorer restart simulated/Win32 wired,Close-to-tray default ON; TrayOverviewFlyoutWindow; 5 icon modes with N/A fallback
+V130-F2,Storage Health History,COMPLETE,V130StorageHistoryAndWarningTests (4 PASS),Live SMART history captured for 2 physical drives (NVMe + HDD),SQLite schema v2; stable physical-drive identity; Previous vs Current comparison
+V130-F3,Hardware Failure Early Warning,COMPLETE,V130StorageHistoryAndWarningTests (4 PASS),Live early warnings surfaced on Dashboard & Storage History,Delta-based media degradation vs cable CRC vs unchanged historical errors
+V130-F4,PC Black Box & Crash Analyzer,COMPLETE,V130BlackBoxAndCrashTests (2 PASS),Live Windows Event Log correlated 4 real events (Kernel-Power 41 + Disk 7),Native wevtapi.dll reader; bounded RAM ring buffer + safe checkpoint fallback
+V130-F5,Used PC & Laptop Inspection Mode,COMPLETE,V130PcInspectionAndPdfTests (2 PASS),UI verified & privacy-safe sample A4 PDF generated (7789 bytes),Read-only default; interactive Display/Keyboard/Audio checks; pure native MIT PDF 1.4
+V130-F6,Dashboard Summary & Quick Actions,COMPLETE,Included in 187 CI-safe suite,Live Dark/Light/Bengali screenshot verified,Compact Early Warning strip + 4 Quick Action buttons; 9 navigation roots preserved

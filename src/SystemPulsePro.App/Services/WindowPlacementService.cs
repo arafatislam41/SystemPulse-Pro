@@ -21,6 +21,12 @@ public sealed class WindowPlacementService : IDisposable
     private bool _isRestoring;
     private bool _disposed;
 
+    /// <summary>
+    /// Optional hook evaluated before real shutdown on Window.Closing.
+    /// When it returns true, the window is hidden to the system tray instead of closing.
+    /// </summary>
+    public Func<bool>? ShouldInterceptCloseToTray { get; set; }
+
     public WindowPlacementService(ISettingsService settingsService)
     {
         _settingsService = settingsService;
@@ -229,6 +235,13 @@ public sealed class WindowPlacementService : IDisposable
     {
         if (_attachedWindow is null) return;
         PersistSnapshotToMemoryOnly();
+
+        if (ShouldInterceptCloseToTray?.Invoke() == true)
+        {
+            e.Cancel = true;
+            return;
+        }
+
         var window = _attachedWindow;
         bool shouldCancelForAsyncFlush = _shutdownCoordinator.TryBeginWindowClose(
             flushAsync: ct => _settingsService.SaveAsync(_settingsService.Current, ct),

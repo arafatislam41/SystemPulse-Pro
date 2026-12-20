@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -9,8 +10,11 @@ using SystemPulsePro.App.Services;
 using SystemPulsePro.App.ViewModels;
 using SystemPulsePro.App.ViewModels.Suite;
 using SystemPulsePro.App.Views;
+using SystemPulsePro.Core.Analytics;
 using SystemPulsePro.Core.Models;
+using SystemPulsePro.Core.Security;
 using SystemPulsePro.Core.Services;
+using SystemPulsePro.Infrastructure.System;
 using SystemPulsePro.Infrastructure;
 
 namespace SystemPulsePro.App;
@@ -19,6 +23,10 @@ public partial class App : Application
 {
     private ServiceProvider? _serviceProvider;
     private Mutex? _singleInstanceMutex;
+    private bool _isExplicitExitRequested;
+    private bool _isSystemSessionEnding;
+    private bool _isUpdateOrInstallerExit;
+    private WindowState _stateBeforeHideToTray = WindowState.Normal;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -35,6 +43,7 @@ public partial class App : Application
         string? initialPageKey = ParseArgValue(e.Args, "--page");
         string? waitPidStr = ParseArgValue(e.Args, "--wait-for-pid");
         string? pendingPawnIoPath = ParseArgValue(e.Args, "--install-pawnio");
+        bool startMinimizedToTrayArg = e.Args.Any(a => a.Equals("--minimized-to-tray", StringComparison.OrdinalIgnoreCase));
         bool isAutomatedRun = isSelfCheck || !string.IsNullOrWhiteSpace(screenshotDir) || soakPolls > 0 || passiveSoakMinutes > 0;
 
         // Wait gracefully for exiting parent instance during elevated restart handoff
@@ -64,11 +73,15 @@ public partial class App : Application
 
             if (!createdNew)
             {
-                MessageBox.Show(
-                    "SystemPulse Pro is already running.\n\nClose the existing window before opening a new instance.",
-                    "SystemPulse Pro",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                // Signal the running instance to restore and activate its window (even if hidden in the system tray)
+                if (!SingleInstanceActivationService.SignalExistingInstance())
+                {
+                    MessageBox.Show(
+                        "SystemPulse Pro is already running in the background.\n\nDouble-click the SystemPulse Pro icon in the system tray to restore it.",
+                        "SystemPulse Pro",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
                 Shutdown(0);
                 return;
             }
@@ -99,11 +112,16 @@ public partial class App : Application
 
             if (!isAutomatedRun)
             {
-                MessageBox.Show(
-                    $"An unexpected error occurred in SystemPulse Pro:\n\n{args.Exception.Message}",
-                    "SystemPulse Pro",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                try
+                {
+                    var dlg = new SanitizedErrorDialogWindow("A runtime error occurred while running SystemPulse Pro.", args.Exception);
+                    dlg.ShowDialog();
+                }
+                catch
+                {
+                    var (summary, _) = SensitiveTextSanitizer.FormatException(args.Exception);
+                    MessageBox.Show(summary, "SystemPulse Pro", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
             }
             args.Handled = true;
         };
@@ -117,6 +135,9 @@ public partial class App : Application
             services.AddSingleton<LocalizationService>();
             services.AddSingleton<UiStateService>();
             services.AddSingleton<WindowPlacementService>();
+            services.AddSingleton<WindowsStartupRegistrationService>();
+            services.AddSingleton<NativeSystemTrayService>();
+            services.AddSingleton<SingleInstanceActivationService>();
             services.AddSingleton<TelemetryCoordinator>();
             services.AddSingleton<SoftwareUpdateViewModel>(sp => new SoftwareUpdateViewModel(
                 sp.GetRequiredService<IApplicationUpdateService>(),
@@ -124,8 +145,10 @@ public partial class App : Application
                 sp.GetRequiredService<LocalizationService>(),
                 prepareAppShutdownAsync: async () =>
                 {
+                    _isUpdateOrInstallerExit = true;
                     try
                     {
+                        sp.GetRequiredService<NativeSystemTrayService>().Dispose();
                         await sp.GetRequiredService<WindowPlacementService>().FlushPlacementAsync();
                         sp.GetRequiredService<ISafetySupervisor>().RequestEmergencyStop("Stopping active diagnostic for verified software update.", immediateKill: true);
                         sp.GetRequiredService<TelemetryCoordinator>().Dispose();
@@ -167,6 +190,12 @@ public partial class App : Application
             services.AddSingleton<BottleneckAnalyzerViewModel>();
             services.AddSingleton<HardwareTopologyViewModel>();
 
+            // v1.3.0 Intelligent Diagnostics Modules
+            services.AddSingleton<WindowsCrashEventCorrelator>();
+            services.AddSingleton<StorageHealthHistoryViewModel>();
+            services.AddSingleton<CrashAnalyzerViewModel>();
+            services.AddSingleton<PcInspectionViewModel>();
+
             services.AddSingleton<MainWindowViewModel>();
             services.AddSingleton<MainWindow>();
 
@@ -202,7 +231,182 @@ public partial class App : Application
                 mainWindow.DataContext = mainVm;
 
                 bool isScreenshotRun = !string.IsNullOrWhiteSpace(screenshotDir);
+                bool startHiddenInTray = !isAutomatedRun && (startMinimizedToTrayArg || settingsService.Current.StartMinimizedToTray);
                 placementService.Attach(mainWindow, allowRestoreSavedPlacement: !isScreenshotRun && passiveSoakMinutes <= 0);
+
+                var coordinator = _serviceProvider.GetRequiredService<TelemetryCoordinator>();
+                var safetySupervisor = _serviceProvider.GetRequiredService<ISafetySupervisor>();
+                var trayService = _serviceProvider.GetRequiredService<NativeSystemTrayService>();
+                var activationService = _serviceProvider.GetRequiredService<SingleInstanceActivationService>();
+
+                void HideWindowToTray()
+                {
+                    if (mainWindow.WindowState != WindowState.Minimized)
+                        _stateBeforeHideToTray = mainWindow.WindowState;
+
+                    coordinator.IsHiddenInTray = true;
+                    mainVm.IsWindowMinimized = true;
+                    mainWindow.ShowInTaskbar = false;
+                    mainWindow.Hide();
+                }
+
+                void RestoreWindowFromTray()
+                {
+                    coordinator.IsHiddenInTray = false;
+                    mainVm.IsWindowMinimized = false;
+                    mainWindow.ShowInTaskbar = true;
+                    if (!mainWindow.IsVisible)
+                        mainWindow.Show();
+
+                    mainWindow.WindowState = _stateBeforeHideToTray == WindowState.Maximized
+                        ? WindowState.Maximized
+                        : WindowState.Normal;
+                    placementService.RecoverWindowIfOffScreen();
+                    mainWindow.Activate();
+                    mainWindow.Topmost = true;
+                    mainWindow.Topmost = false;
+                    mainWindow.Focus();
+                    coordinator.EmitLatestSnapshotToUi();
+                }
+
+                async Task RequestExplicitExitAsync()
+                {
+                    if (_isExplicitExitRequested) return;
+                    _isExplicitExitRequested = true;
+                    try
+                    {
+                        safetySupervisor.RequestEmergencyStop("User exited SystemPulse Pro.", immediateKill: true);
+                        trayService.Dispose();
+                        activationService.Dispose();
+                        await placementService.FlushPlacementAsync();
+                    }
+                    catch { }
+                    Shutdown(0);
+                }
+
+                if (!isAutomatedRun)
+                {
+                    // Keep app alive when main window hides to system tray; never intercept Windows shutdown/logoff
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    SessionEnding += (_, _) =>
+                    {
+                        _isSystemSessionEnding = true;
+                        try
+                        {
+                            safetySupervisor.RequestEmergencyStop("Windows session ending.", immediateKill: true);
+                            trayService.Dispose();
+                        }
+                        catch { }
+                    };
+
+                    placementService.ShouldInterceptCloseToTray = () =>
+                    {
+                        var s = settingsService.Current;
+                        var decision = TrayClosePolicyEvaluator.EvaluateWindowClose(new TrayCloseContext(
+                            CloseToSystemTray: s.CloseToSystemTray,
+                            IsExplicitExitRequested: _isExplicitExitRequested,
+                            IsSystemSessionEnding: _isSystemSessionEnding,
+                            IsUpdateOrInstallerExit: _isUpdateOrInstallerExit,
+                            IsAutomatedRun: isAutomatedRun,
+                            IsActiveDiagnosticRunning: safetySupervisor.IsAnyIntensiveToolRunning,
+                            ShowBackgroundNotifications: s.ShowBackgroundNotifications,
+                            HasShownBackgroundTrayNotice: s.HasShownBackgroundTrayNotice));
+
+                        if (decision.Action != TrayWindowAction.HideToTray)
+                            return false;
+
+                        HideWindowToTray();
+
+                        if (decision.ShouldShowActiveWorkloadNotice)
+                        {
+                            trayService.ShowBalloonNotification(
+                                locService.Get("Tray.Notice.WorkloadTitle"),
+                                locService.Get("Tray.Notice.WorkloadBody"),
+                                isWarning: true);
+                        }
+                        else if (decision.ShouldShowOneTimeBackgroundNotice)
+                        {
+                            s.HasShownBackgroundTrayNotice = true;
+                            _ = settingsService.SaveAsync(s, CancellationToken.None);
+                            trayService.ShowBalloonNotification(
+                                locService.Get("Tray.Notice.Title"),
+                                locService.Get("Tray.Notice.Body"),
+                                isWarning: false);
+                        }
+
+                        return true;
+                    };
+
+                    mainWindow.StateChanged += (_, _) =>
+                    {
+                        if (mainWindow.WindowState == WindowState.Minimized &&
+                            TrayClosePolicyEvaluator.EvaluateWindowMinimize(settingsService.Current.MinimizeToSystemTray, isAutomatedRun) == TrayWindowAction.HideToTray)
+                        {
+                            HideWindowToTray();
+                        }
+                    };
+
+                    trayService.IsMonitoringPausedProvider = () => coordinator.IsPaused;
+                    trayService.AreNotificationsEnabledProvider = () => settingsService.Current.ShowBackgroundNotifications;
+                    trayService.IsActiveWorkloadRunningProvider = () => safetySupervisor.IsAnyIntensiveToolRunning;
+                    TrayOverviewFlyoutWindow? trayFlyout = null;
+                    trayService.OpenRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        try { trayFlyout?.Hide(); } catch { }
+                        RestoreWindowFromTray();
+                    });
+                    trayService.QuickOverviewRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        trayFlyout ??= new TrayOverviewFlyoutWindow(RestoreWindowFromTray);
+                        var crit = coordinator.LatestSnapshot.StorageDrives.FirstOrDefault(d => d.HealthState == HealthState.Critical);
+                        string? alertMsg = crit is not null ? $"Critical storage warning: {crit.Model}" : null;
+                        trayFlyout.UpdateAndShowNearTray(
+                            coordinator.LatestSnapshot,
+                            settingsService.Current.TemperatureUnit,
+                            coordinator.IsPaused,
+                            safetySupervisor.IsAnyIntensiveToolRunning,
+                            safetySupervisor.ActiveIntensiveTool?.ToString(),
+                            alertMsg);
+                    });
+                    trayService.TogglePauseMonitoringRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        mainVm.TogglePauseCommand.Execute(null);
+                        trayService.UpdateTooltip(SystemTrayTooltipFormatter.FormatLiveTooltip(
+                            coordinator.LatestSnapshot,
+                            settingsService.Current.TemperatureUnit,
+                            coordinator.IsPaused,
+                            safetySupervisor.IsAnyIntensiveToolRunning));
+                    });
+                    trayService.ToggleNotificationsRequested += () => Dispatcher.BeginInvoke(async () =>
+                    {
+                        var s = settingsService.Current;
+                        s.ShowBackgroundNotifications = !s.ShowBackgroundNotifications;
+                        try { await settingsService.SaveAsync(s, CancellationToken.None); } catch { }
+                    });
+                    trayService.OpenSettingsRequested += () => Dispatcher.BeginInvoke(async () =>
+                    {
+                        RestoreWindowFromTray();
+                        await mainVm.NavigateByKeyAsync("settings");
+                    });
+                    trayService.EmergencyStopRequested += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        safetySupervisor.RequestEmergencyStop("Emergency Stop triggered from System Tray.", immediateKill: true);
+                    });
+                    trayService.ExitRequested += () => Dispatcher.BeginInvoke(() => _ = RequestExplicitExitAsync());
+
+                    trayService.Initialize();
+                    coordinator.BackgroundSnapshotCaptured += snap =>
+                    {
+                        string tip = SystemTrayTooltipFormatter.FormatLiveTooltip(
+                            snap,
+                            settingsService.Current.TemperatureUnit,
+                            coordinator.IsPaused,
+                            safetySupervisor.IsAnyIntensiveToolRunning);
+                        Dispatcher.BeginInvoke(() => trayService.UpdateTooltip(tip));
+                    };
+
+                    activationService.StartListening(() => Dispatcher.BeginInvoke(RestoreWindowFromTray));
+                }
 
                 if (isScreenshotRun)
                 {
@@ -227,9 +431,22 @@ public partial class App : Application
                     };
                 }
                 splash?.UpdateStatus("Initializing hardware telemetry & SMART diagnostics...");
-                mainWindow.Show();
+                if (startHiddenInTray)
+                {
+                    coordinator.IsHiddenInTray = true;
+                    mainVm.IsWindowMinimized = true;
+                    mainWindow.ShowInTaskbar = false;
+                }
+                else
+                {
+                    mainWindow.Show();
+                }
 
-                await mainVm.InitializeAsync(initialPageKey, pendingPawnIoPath);
+                string? resolvedInitialPage = !string.IsNullOrWhiteSpace(initialPageKey)
+                    ? initialPageKey
+                    : (settingsService.Current.RestorePreviousPageOnStartup ? settingsService.Current.LastSelectedModuleKey : "dashboard");
+
+                await mainVm.InitializeAsync(resolvedInitialPage, pendingPawnIoPath);
                 splash?.Close();
                 splash = null;
                 var initMs = sw.ElapsedMilliseconds;
@@ -611,7 +828,7 @@ public partial class App : Application
         if (!string.IsNullOrWhiteSpace(screenshotDir))
             CaptureWindowPng(win, Path.Combine(screenshotDir, "dashboard_bn.png"));
 
-        foreach (var bnKey in new[] { "benchmark", "settings", "about" })
+        foreach (var bnKey in new[] { "benchmark", "storage-history", "crash-analyzer", "pc-inspection", "settings", "about" })
         {
             var navItem = vm.AllLeafPages.FirstOrDefault(n => n.Key == bnKey);
             if (navItem is not null)
@@ -741,6 +958,34 @@ public partial class App : Application
             return sum;
         }
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetProcessIoCounters(IntPtr hProcess, out IoCounters lpIoCounters);
+
+        static long GetProcessWriteBytes(Process p)
+        {
+            try
+            {
+                return GetProcessIoCounters(p.Handle, out var c) ? (long)c.WriteTransferCount : 0;
+            }
+            catch { return 0; }
+        }
+
+        static double GetDbTotalKb()
+        {
+            try
+            {
+                string dir = ResolveLogDirectory();
+                long total = 0;
+                foreach (var name in new[] { "history.db", "history.db-wal", "history.db-shm" })
+                {
+                    var p = Path.Combine(dir, name);
+                    if (File.Exists(p)) total += new FileInfo(p).Length;
+                }
+                return total / 1024.0;
+            }
+            catch { return 0; }
+        }
+
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -749,52 +994,125 @@ public partial class App : Application
         var startWallUtc = DateTime.UtcNow;
         var prevWall = Stopwatch.StartNew();
         var prevCpu = proc.TotalProcessorTime;
+        long prevWriteBytes = GetProcessWriteBytes(proc);
+        double startDbKb = GetDbTotalKb();
         double startPrivMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
         double startWsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
         double startHeapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
         int startHandles = proc.HandleCount;
         int startThreads = proc.Threads.Count;
 
-        int minimizeStartMin = totalMinutes >= 10 ? totalMinutes / 2 : -1;
-        int minimizeEndMin = totalMinutes >= 10 ? Math.Min(totalMinutes - 2, minimizeStartMin + 5) : -1;
+        bool isFourPhase60 = totalMinutes >= 60;
+        int minimizeStartMin = totalMinutes >= 10 && !isFourPhase60 ? totalMinutes / 2 : -1;
+        int minimizeEndMin = totalMinutes >= 10 && !isFourPhase60 ? Math.Min(totalMinutes - 2, minimizeStartMin + 5) : -1;
 
         var activeCpuSamples = new List<double>();
         var minimizedCpuSamples = new List<double>();
+        var trayHiddenCpuSamples = new List<double>();
+        var restoredCpuSamples = new List<double>();
         var uiPingSamplesMs = new List<double>();
         double peakPrivMb = startPrivMb;
         double peakWsMb = startWsMb;
         double peakCpuPct = 0;
         long hiddenFramesDelta = 0;
+        long trayHiddenFramesDelta = 0;
         long restoredFramesDelta = 0;
         long framesAtMinimize = 0;
+        long framesAtTrayHide = 0;
         long framesAtRestore = 0;
+        string[] navRotation = ["dashboard", "storage-history", "crash-analyzer", "pc-inspection", "cpu", "settings"];
 
         var rows = new List<string>
         {
             $"# SystemPulse Pro v{AppIdentity.Version} Passive Monitoring Soak Report",
             $"StartedUtc={startWallUtc:O}",
-            $"DurationMinutes={totalMinutes} | PollingIntervalMs={settingsSvc.Current.PollingIntervalMs} | LogicalCPUs={cpuCores} | InitMs={initMs}",
-            $"Baseline: PrivMB={startPrivMb:F1} | WsMB={startWsMb:F1} | HeapMB={startHeapMb:F1} | Handles={startHandles} | Threads={startThreads}",
-            "Minute,Mode,CpuPct,PrivMB,WsMB,HeapMB,Handles,Threads,TotalPolls,AvgPollMs,MaxPollMs,UiPingMs,ChartFrames,SmartCtlCount,Errors"
+            $"DurationMinutes={totalMinutes} | Schedule={(isFourPhase60 ? "4Phase-15Fg/15Min/15Tray/15RestoredNav" : "Standard")} | PollingIntervalMs={settingsSvc.Current.PollingIntervalMs} | LogicalCPUs={cpuCores} | InitMs={initMs}",
+            $"Baseline: PrivMB={startPrivMb:F1} | WsMB={startWsMb:F1} | HeapMB={startHeapMb:F1} | Handles={startHandles} | Threads={startThreads} | DbKB={startDbKb:F1}",
+            "Minute,Mode,CpuPct,PrivMB,WsMB,HeapMB,Handles,Threads,TotalPolls,AvgPollMs,MaxPollMs,UiPingMs,ChartFrames,DbTotalKB,DiskWriteKB,Alerts,BlackBoxFrames,SmartCtlCount,Errors"
         };
 
         File.WriteAllLines(reportPath, rows);
 
+        if (isFourPhase60)
+            Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
         for (int min = 1; min <= totalMinutes; min++)
         {
-            bool shouldMinimize = minimizeStartMin > 0 && min > minimizeStartMin && min <= minimizeEndMin;
-            if (shouldMinimize && win.WindowState != WindowState.Minimized)
+            string modeTag;
+            if (isFourPhase60)
             {
-                win.WindowState = WindowState.Minimized;
-                await Task.Delay(500);
-                framesAtMinimize = SumChartFrames(win);
+                if (min <= 15)
+                {
+                    modeTag = "Foreground";
+                }
+                else if (min <= 30)
+                {
+                    modeTag = "Minimized";
+                    if (win.WindowState != WindowState.Minimized)
+                    {
+                        win.WindowState = WindowState.Minimized;
+                        vm.IsWindowMinimized = true;
+                        await Task.Delay(500);
+                        framesAtMinimize = SumChartFrames(win);
+                    }
+                }
+                else if (min <= 45)
+                {
+                    modeTag = "TrayHidden";
+                    if (min == 31)
+                    {
+                        hiddenFramesDelta = SumChartFrames(win) - framesAtMinimize;
+                        coordinator.IsHiddenInTray = true;
+                        vm.IsWindowMinimized = true;
+                        win.ShowInTaskbar = false;
+                        win.Hide();
+                        await Task.Delay(500);
+                        framesAtTrayHide = SumChartFrames(win);
+                    }
+                }
+                else
+                {
+                    modeTag = "RestoredNav";
+                    if (min == 46)
+                    {
+                        trayHiddenFramesDelta = SumChartFrames(win) - framesAtTrayHide;
+                        coordinator.IsHiddenInTray = false;
+                        vm.IsWindowMinimized = false;
+                        win.ShowInTaskbar = true;
+                        win.Show();
+                        win.WindowState = WindowState.Normal;
+                        await WaitForRenderAsync(win);
+                        framesAtRestore = SumChartFrames(win);
+                    }
+                    else
+                    {
+                        string nextKey = navRotation[(min - 46) % navRotation.Length];
+                        var navNode = vm.AllLeafPages.FirstOrDefault(n => n.Key == nextKey);
+                        if (navNode is not null)
+                        {
+                            await vm.NavigateCommand.ExecuteAsync(navNode);
+                            await WaitForRenderAsync(win);
+                        }
+                    }
+                }
             }
-            else if (!shouldMinimize && win.WindowState == WindowState.Minimized)
+            else
             {
-                hiddenFramesDelta = SumChartFrames(win) - framesAtMinimize;
-                win.WindowState = WindowState.Normal;
-                await WaitForRenderAsync(win);
-                framesAtRestore = SumChartFrames(win);
+                bool shouldMinimize = minimizeStartMin > 0 && min > minimizeStartMin && min <= minimizeEndMin;
+                modeTag = shouldMinimize ? "Minimized" : "Active";
+                if (shouldMinimize && win.WindowState != WindowState.Minimized)
+                {
+                    win.WindowState = WindowState.Minimized;
+                    await Task.Delay(500);
+                    framesAtMinimize = SumChartFrames(win);
+                }
+                else if (!shouldMinimize && win.WindowState == WindowState.Minimized)
+                {
+                    hiddenFramesDelta = SumChartFrames(win) - framesAtMinimize;
+                    win.WindowState = WindowState.Normal;
+                    await WaitForRenderAsync(win);
+                    framesAtRestore = SumChartFrames(win);
+                }
             }
 
             // Wait 60 seconds of real passive background monitoring
@@ -814,8 +1132,14 @@ public partial class App : Application
             prevCpu = curCpu;
             prevWall.Restart();
 
+            long curWriteBytes = GetProcessWriteBytes(proc);
+            double writeKb = Math.Max(0, curWriteBytes - prevWriteBytes) / 1024.0;
+            prevWriteBytes = curWriteBytes;
+
             if (cpuPct > peakCpuPct) peakCpuPct = cpuPct;
-            if (shouldMinimize) minimizedCpuSamples.Add(cpuPct);
+            if (modeTag == "Minimized") minimizedCpuSamples.Add(cpuPct);
+            else if (modeTag == "TrayHidden") trayHiddenCpuSamples.Add(cpuPct);
+            else if (modeTag == "RestoredNav") restoredCpuSamples.Add(cpuPct);
             else activeCpuSamples.Add(cpuPct);
 
             double privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
@@ -825,16 +1149,27 @@ public partial class App : Application
             if (wsMb > peakWsMb) peakWsMb = wsMb;
 
             long chartFrames = SumChartFrames(win);
-            if (minimizeEndMin > 0 && min == minimizeEndMin + 1)
+            if (!isFourPhase60 && minimizeEndMin > 0 && min == minimizeEndMin + 1)
+                restoredFramesDelta = chartFrames - framesAtRestore;
+            else if (isFourPhase60 && min == 60)
                 restoredFramesDelta = chartFrames - framesAtRestore;
 
+            double dbKb = GetDbTotalKb();
+            int alertCount = coordinator.LatestEarlyWarnings.Count;
+            int bbFrames = coordinator.BlackBox.FrameCount;
             int smartCount = Process.GetProcessesByName("smartctl").Length;
-            string modeTag = shouldMinimize ? "Minimized" : "Active";
-            string csvLine = $"{min},{modeTag},{cpuPct:F2},{privMb:F1},{wsMb:F1},{heapMb:F1},{proc.HandleCount},{proc.Threads.Count},{coordinator.TotalPollCount},{coordinator.AveragePollDurationMs:F1},{coordinator.MaxPollDurationMs},{uiPingMs:F2},{chartFrames},{smartCount},{errors.Count}";
+            string csvLine = $"{min},{modeTag},{cpuPct:F2},{privMb:F1},{wsMb:F1},{heapMb:F1},{proc.HandleCount},{proc.Threads.Count},{coordinator.TotalPollCount},{coordinator.AveragePollDurationMs:F1},{coordinator.MaxPollDurationMs},{uiPingMs:F2},{chartFrames},{dbKb:F1},{writeKb:F1},{alertCount},{bbFrames},{smartCount},{errors.Count}";
             rows.Add(csvLine);
             File.WriteAllLines(reportPath, rows);
         }
 
+        if (!win.IsVisible)
+        {
+            coordinator.IsHiddenInTray = false;
+            vm.IsWindowMinimized = false;
+            win.ShowInTaskbar = true;
+            win.Show();
+        }
         if (win.WindowState == WindowState.Minimized)
         {
             hiddenFramesDelta = SumChartFrames(win) - framesAtMinimize;
@@ -849,19 +1184,33 @@ public partial class App : Application
         double endPrivMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
         double endWsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
         double endHeapMb = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
+        double endDbKb = GetDbTotalKb();
 
         rows.Add($"# SUMMARY");
         rows.Add($"CompletedUtc={DateTime.UtcNow:O}");
-        rows.Add($"ActiveAvgCpuPct={(activeCpuSamples.Count > 0 ? activeCpuSamples.Average() : 0):F2} | MinimizedAvgCpuPct={(minimizedCpuSamples.Count > 0 ? minimizedCpuSamples.Average() : 0):F2} | PeakCpuPct={peakCpuPct:F2}");
+        rows.Add($"ForegroundAvgCpuPct={(activeCpuSamples.Count > 0 ? activeCpuSamples.Average() : 0):F2} | MinimizedAvgCpuPct={(minimizedCpuSamples.Count > 0 ? minimizedCpuSamples.Average() : 0):F2} | TrayHiddenAvgCpuPct={(trayHiddenCpuSamples.Count > 0 ? trayHiddenCpuSamples.Average() : 0):F2} | RestoredNavAvgCpuPct={(restoredCpuSamples.Count > 0 ? restoredCpuSamples.Average() : 0):F2} | PeakCpuPct={peakCpuPct:F2}");
         rows.Add($"PrivateMemMB={startPrivMb:F1}->{endPrivMb:F1} (Delta={endPrivMb - startPrivMb:+0.0;-0.0;0.0}, Peak={peakPrivMb:F1})");
         rows.Add($"WorkingSetMB={startWsMb:F1}->{endWsMb:F1} (Delta={endWsMb - startWsMb:+0.0;-0.0;0.0}, Peak={peakWsMb:F1})");
         rows.Add($"ManagedHeapMB={startHeapMb:F1}->{endHeapMb:F1} (Delta={endHeapMb - startHeapMb:+0.0;-0.0;0.0})");
+        rows.Add($"DatabaseKB={startDbKb:F1}->{endDbKb:F1} (Delta={endDbKb - startDbKb:+0.0;-0.0;0.0})");
         rows.Add($"Handles={startHandles}->{proc.HandleCount} | Threads={startThreads}->{proc.Threads.Count}");
         rows.Add($"OrganicPolls={coordinator.TotalPollCount} | AvgPollMs={coordinator.AveragePollDurationMs:F1} | MaxPollMs={coordinator.MaxPollDurationMs}");
         rows.Add($"UiPingAvgMs={(uiPingSamplesMs.Count > 0 ? uiPingSamplesMs.Average() : 0):F2} | UiPingMaxMs={(uiPingSamplesMs.Count > 0 ? uiPingSamplesMs.Max() : 0):F2}");
-        rows.Add($"HiddenMinimizedChartFramesDelta={hiddenFramesDelta} | RestoredChartFramesDelta={restoredFramesDelta}");
+        rows.Add($"MinimizedChartFramesDelta={hiddenFramesDelta} | TrayHiddenChartFramesDelta={trayHiddenFramesDelta} | RestoredChartFramesDelta={restoredFramesDelta}");
+        rows.Add($"BlackBoxFrames={coordinator.BlackBox.FrameCount} | ActiveEarlyWarnings={coordinator.LatestEarlyWarnings.Count}");
         rows.Add($"LingeringSmartCtl={Process.GetProcessesByName("smartctl").Length} | UnhandledErrors={errors.Count}");
         File.WriteAllLines(reportPath, rows);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
     }
 
     private static async Task WaitForRenderAsync(MainWindow win)
@@ -918,7 +1267,8 @@ public partial class App : Application
                 var rotated = path + ".1";
                 try { File.Move(path, rotated, overwrite: true); } catch { }
             }
-            string safeContent = SystemPulsePro.Core.Export.ReportPrivacyRedactor.RedactFreeText(content ?? string.Empty, Environment.MachineName, true);
+            string safeContent = SensitiveTextSanitizer.Sanitize(
+                SystemPulsePro.Core.Export.ReportPrivacyRedactor.RedactFreeText(content ?? string.Empty, Environment.MachineName, true));
             File.AppendAllText(path, $"[{DateTime.UtcNow:O}]{Environment.NewLine}{safeContent}{Environment.NewLine}{Environment.NewLine}");
         }
         catch { }
@@ -959,6 +1309,8 @@ public partial class App : Application
 
         try
         {
+            _serviceProvider?.GetService<NativeSystemTrayService>()?.Dispose();
+            _serviceProvider?.GetService<SingleInstanceActivationService>()?.Dispose();
             _serviceProvider?.GetService<MainWindowViewModel>()?.Dispose();
             _serviceProvider?.GetService<TelemetryCoordinator>()?.Dispose();
             _serviceProvider?.Dispose();

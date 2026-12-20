@@ -16,7 +16,7 @@ public sealed partial class BottleneckAnalyzerViewModel : ModuleViewModelBase
     private readonly ISettingsService _settingsService;
 
     public override string ModuleKey => "bottleneck";
-    public override string Title => "Intelligent Bottleneck Analyzer";
+    public override string Title => "Bottleneck Analyzer";
     public override string Subtitle => "Evidence-based live workload bottleneck classification — zero fabricated bottleneck percentages";
 
     [ObservableProperty] private string _classificationLabel = "Insufficient Evidence";

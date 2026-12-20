@@ -72,6 +72,33 @@
             </StackPanel>
         </Border>
 
+        <!-- LEVEL 1 COMPACT SYSTEM TRAY & STARTUP SECTION (v1.2.3) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13">
+            <StackPanel>
+                <TextBlock Text="{DynamicResource Loc.Settings.Tray.SectionTitle}" Style="{StaticResource SectionTitleText}" Margin="0,0,0,10"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                        <CheckBox Content="{DynamicResource Loc.Settings.Tray.CloseToTray}" IsChecked="{Binding CloseToSystemTray}" Margin="0,0,0,7"/>
+                        <CheckBox Content="{DynamicResource Loc.Settings.Tray.MinimizeToTray}" IsChecked="{Binding MinimizeToSystemTray}" Margin="0,0,0,7"/>
+                        <CheckBox Content="{DynamicResource Loc.Settings.Tray.ShowNotifications}" IsChecked="{Binding ShowBackgroundNotifications}" Margin="0,0,0,7"/>
+                        <CheckBox Content="{DynamicResource Loc.Settings.Tray.RestorePreviousPage}" IsChecked="{Binding RestorePreviousPageOnStartup}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <CheckBox Content="{DynamicResource Loc.Settings.Tray.StartWithWindows}" IsChecked="{Binding StartWithWindows}" Margin="0,0,0,7"/>
+                        <CheckBox Content="{DynamicResource Loc.Settings.Tray.StartMinimized}" IsChecked="{Binding StartMinimizedToTray}" Margin="0,0,0,10"/>
+                        <TextBlock Text="{DynamicResource Loc.Settings.Tray.BackgroundInterval}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+                        <ComboBox ItemsSource="{Binding BackgroundRefreshOptionsMs}" SelectedItem="{Binding BackgroundRefreshIntervalMs}" Width="160" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource Loc.Settings.Tray.IconMode}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11.5" Margin="0,0,0,4"/>
+                        <ComboBox ItemsSource="{Binding TrayIconDisplayModes}" SelectedItem="{Binding TrayIconDisplayMode}" Width="160" HorizontalAlignment="Left"/>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+
         <!-- LEVEL 1 COMPACT SOFTWARE UPDATE SECTION (Single Source of Truth, Native Windows Design) -->
         <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="15,13"
                 DataContext="{Binding SoftwareUpdate}"

@@ -1,0 +1,284 @@
+%PDF-1.4
+%????
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 4250 >>
+stream
+BT
+/F2 10 Tf
+42 795 Td (SYSTEMPULSE PRO v1.3.0 - USED PC & LAPTOP INSPECTION REPORT) Tj
+-42 -795 Td
+/F1 9 Tf
+42 780 Td (Inspection ID: 388D8F3026A5   |   UTC: 2026-12-19 20:23   |   Mode: DetailedReadOnlyAndInter) Tj
+-42 -780 Td
+/F1 9 Tf
+42 765 Td (active) Tj
+-42 -765 Td
+/F1 9 Tf
+42 750 Td (System: Sample OEM Workstation Reference 14  -  Sample 8-Core Processor  -  16 GB RAM) Tj
+-42 -750 Td
+/F2 10 Tf
+42 735 Td (OVERALL VERDICT: PASS) Tj
+-42 -735 Td
+/F1 9 Tf
+42 720 Td (All completed automated read-only checks passed. Manual interactive checks remain user-confi) Tj
+-42 -720 Td
+/F1 9 Tf
+42 705 Td (rmed.) Tj
+-42 -705 Td
+/F1 9 Tf
+42 690 Td (Coverage: 8 Completed | 0 Unavailable | 4 Manual Pending) Tj
+-42 -690 Td
+/F1 9 Tf
+42 675 Td (----------------------------------------------------------------------------------------) Tj
+-42 -675 Td
+/F2 10 Tf
+42 660 Td (COMPONENT INSPECTION RESULTS) Tj
+-42 -660 Td
+/F2 10 Tf
+42 645 Td ([PASS] System Identity - Sample OEM Workstation Reference 14) Tj
+-42 -645 Td
+/F1 9 Tf
+42 630 Td (    OS: Windows 11 Pro \(26100\)  -  Firmware: Uefi) Tj
+-42 -630 Td
+/F1 9 Tf
+42 615 Td (    - Computer Name: [REDACTED]) Tj
+-42 -615 Td
+/F1 9 Tf
+42 600 Td (    - Manufacturer / Model: Sample OEM Workstation Reference 14) Tj
+-42 -600 Td
+/F1 9 Tf
+42 585 Td (    - Motherboard: Sample Board Z790-REF) Tj
+-42 -585 Td
+/F1 9 Tf
+42 570 Td (    - BIOS Version / Date: F12 \(2024-06-15\)) Tj
+-42 -570 Td
+/F1 9 Tf
+42 555 Td (    - Estimated Age \(Not Purchase Date\): N/A) Tj
+-42 -555 Td
+/F2 10 Tf
+42 540 Td ([PASS] Processor \(CPU\) - Sample 8-Core Processor) Tj
+-42 -540 Td
+/F1 9 Tf
+42 525 Td (    Cores/Threads: 8/16  -  Temp: 44.5 degC  -  Load: 12%) Tj
+-42 -525 Td
+/F1 9 Tf
+42 510 Td (    - Model: Sample 8-Core Processor) Tj
+-42 -510 Td
+/F1 9 Tf
+42 495 Td (    - Physical / Logical Cores: 8 / 16) Tj
+-42 -495 Td
+/F1 9 Tf
+42 480 Td (    - Package Temperature: 44.5  degC) Tj
+-42 -480 Td
+/F1 9 Tf
+42 465 Td (    - Thermal Throttling: N/A) Tj
+-42 -465 Td
+/F2 10 Tf
+42 450 Td ([PASS] Graphics \(GPU\) - Sample Integrated Graphics) Tj
+-42 -450 Td
+/F1 9 Tf
+42 435 Td (    Temp: 41.0 degC  -  VRAM: 2048 MB  -  PCIe: N/A) Tj
+-42 -435 Td
+/F1 9 Tf
+42 420 Td (    - Adapter: Sample Integrated Graphics) Tj
+-42 -420 Td
+/F1 9 Tf
+42 405 Td (    - Dedicated VRAM: 2048 MB) Tj
+-42 -405 Td
+/F1 9 Tf
+42 390 Td (    - Temperature: 41.0  degC) Tj
+-42 -390 Td
+/F1 9 Tf
+42 375 Td (    - PCIe Link: N/A) Tj
+-42 -375 Td
+/F1 9 Tf
+42 360 Td (    - Driver / Source: LibreHardwareMonitor) Tj
+-42 -360 Td
+/F2 10 Tf
+42 345 Td ([PASS] Memory \(RAM\) - 16.0 GB Physical RAM) Tj
+-42 -345 Td
+/F1 9 Tf
+42 330 Td (    0 DIMM\(s\) detected  -  Used: 6.8/16.0 GB \(42%\)) Tj
+-42 -330 Td
+/F1 9 Tf
+42 315 Td (    - Total Capacity: 16.00 GB) Tj
+-42 -315 Td
+/F1 9 Tf
+42 300 Td (    - Detected Modules: N/A) Tj
+-42 -300 Td
+/F1 9 Tf
+42 285 Td (    - Mixed Module Note: Uniform or single module detected.) Tj
+-42 -285 Td
+/F1 9 Tf
+42 270 Td (    - Channel Configuration: Not inferred solely from DIMM count \(verify in BIOS / Topology\)) Tj
+-42 -270 Td
+/F1 9 Tf
+42 255 Td (.) Tj
+-42 -255 Td
+/F2 10 Tf
+42 240 Td ([PASS] Storage Drive - Sample NVMe SSD 512GB) Tj
+-42 -240 Td
+/F1 9 Tf
+42 225 Td (    NVMe SSD  -  SMART: Healthy  -  Temp: 37 degC  -  POH: 1,240h) Tj
+-42 -225 Td
+/F1 9 Tf
+42 210 Td (    - Model: Sample NVMe SSD 512GB) Tj
+-42 -210 Td
+/F1 9 Tf
+42 195 Td (    - Serial Number: [REDACTED]) Tj
+-42 -195 Td
+/F1 9 Tf
+42 180 Td (    - SMART Status: Healthy) Tj
+-42 -180 Td
+/F1 9 Tf
+42 165 Td (    - Power-On Hours / Cycles: 1,240 h / N/A) Tj
+-42 -165 Td
+/F1 9 Tf
+42 150 Td (    - Endurance \(SSD Only\): N/A) Tj
+-42 -150 Td
+/F2 10 Tf
+42 135 Td ([NOTAPPLICABLE] Battery - No Internal Battery \(Desktop / AC System\)) Tj
+-42 -135 Td
+/F1 9 Tf
+42 120 Td (    Not applicable - no internal laptop battery detected.) Tj
+-42 -120 Td
+/F2 10 Tf
+42 105 Td ([PASS] OS & Hardware Stability - Windows Event Log Summary) Tj
+-42 -105 Td
+/F1 9 Tf
+42 90 Td (    Correlated incidents: 0 \(BugChecks: 0, WHEA: 0\)) Tj
+-42 -90 Td
+/F1 8 Tf
+42 28 Td (SystemPulse Pro v1.3.0 | Inspection 388D8F3026A5 | Page 1/2 | Privacy-Redacted: True) Tj
+ET
+
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 2647 >>
+stream
+BT
+/F1 9 Tf
+42 795 Td (    - Recent Correlated Incidents: 0) Tj
+-42 -795 Td
+/F1 9 Tf
+42 780 Td (    - BugChecks \(BSOD\): 0) Tj
+-42 -780 Td
+/F1 9 Tf
+42 765 Td (    - WHEA Hardware Errors: 0) Tj
+-42 -765 Td
+/F2 10 Tf
+42 750 Td ([PASS] Interactive Check - Display & Pixel Inspection) Tj
+-42 -750 Td
+/F1 9 Tf
+42 735 Td (    User confirmed solid color screens passed.) Tj
+-42 -735 Td
+/F2 10 Tf
+42 720 Td ([PASS] Interactive Check - Keyboard Test) Tj
+-42 -720 Td
+/F1 9 Tf
+42 705 Td (    User confirmed 42 unique keys responded.) Tj
+-42 -705 Td
+/F2 10 Tf
+42 690 Td ([NOTTESTED] Interactive Check - Mouse / Trackpad Test) Tj
+-42 -690 Td
+/F1 9 Tf
+42 675 Td (    Not tested yet.) Tj
+-42 -675 Td
+/F2 10 Tf
+42 660 Td ([NOTTESTED] Interactive Check - Audio Output & Microphone) Tj
+-42 -660 Td
+/F1 9 Tf
+42 645 Td (    Not tested yet. | Mic: NotTested) Tj
+-42 -645 Td
+/F2 10 Tf
+42 630 Td ([NOTTESTED] Interactive Check - Webcam Preview) Tj
+-42 -630 Td
+/F1 9 Tf
+42 615 Td (    Not tested yet \(explicit user consent required\).) Tj
+-42 -615 Td
+/F2 10 Tf
+42 600 Td ([NOTTESTED] Interactive Check - USB Ports & Connectivity) Tj
+-42 -600 Td
+/F1 9 Tf
+42 585 Td (    Not tested yet \(connect a USB device per port to verify\).) Tj
+-42 -585 Td
+/F1 9 Tf
+42 570 Td (----------------------------------------------------------------------------------------) Tj
+-42 -570 Td
+/F2 10 Tf
+42 555 Td (RECOMMENDED NEXT ACTIONS) Tj
+-42 -555 Td
+/F1 9 Tf
+42 540 Td (  * Complete any remaining optional interactive checks \(display, keyboard, audio, USB\) befor) Tj
+-42 -540 Td
+/F1 9 Tf
+42 525 Td (e finalizing used-PC evaluation.) Tj
+-42 -525 Td
+/F2 10 Tf
+42 510 Td (DISCLOSURES & LIMITATIONS) Tj
+-42 -510 Td
+/F1 9 Tf
+42 495 Td (  * Read-only hardware inspection report generated by SystemPulse Pro - NOT an official manu) Tj
+-42 -495 Td
+/F1 9 Tf
+42 480 Td (facturer certification or hardware warranty.) Tj
+-42 -480 Td
+/F1 9 Tf
+42 465 Td (  * Estimated computer age is derived from hardware/OS signals and is NOT an exact purchase ) Tj
+-42 -465 Td
+/F1 9 Tf
+42 450 Td (date.) Tj
+-42 -450 Td
+/F1 9 Tf
+42 435 Td (  * Untested interactive peripherals remain marked NOT TESTED and are never assumed function) Tj
+-42 -435 Td
+/F1 9 Tf
+42 420 Td (al.) Tj
+-42 -420 Td
+/F1 9 Tf
+42 405 Td (Developed by Md. Arafat Islam, a Computer Science and Engineering student at United Internat) Tj
+-42 -405 Td
+/F1 9 Tf
+42 390 Td (ional University, Bangladesh. | \(c\) 2026 Md. Arafat Islam) Tj
+-42 -390 Td
+/F1 8 Tf
+42 28 Td (SystemPulse Pro v1.3.0 | Inspection 388D8F3026A5 | Page 2/2 | Privacy-Redacted: True) Tj
+ET
+
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000197 00000 n 
+0000000272 00000 n 
+0000000408 00000 n 
+0000004710 00000 n 
+0000004846 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+7545
+%%EOF

@@ -83,6 +83,26 @@
             </Grid>
         </Border>
 
+        <!-- COMPACT EARLY WARNING & QUICK ACTIONS BAR (v1.3.0) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,12" Padding="13,9">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding EarlyWarningSummaryText}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="{DynamicResource Loc.Nav.PcInspection}" Command="{Binding OpenPcInspectionCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                    <Button Content="{DynamicResource Loc.Nav.StorageHistory}" Command="{Binding OpenStorageHistoryCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                    <Button Content="{DynamicResource Loc.Nav.CrashAnalyzer}" Command="{Binding OpenCrashAnalyzerCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                    <Button Content="{DynamicResource Loc.Nav.Export}" Command="{Binding OpenExportReportsCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- ESSENTIAL METRICS: CPU, GPU, MEMORY & POWER -->
         <UniformGrid Columns="4" Margin="-5,0,-5,12">
             <!-- CPU -->

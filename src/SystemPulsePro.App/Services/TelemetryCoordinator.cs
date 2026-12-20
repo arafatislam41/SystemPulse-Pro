@@ -156,6 +156,9 @@ public sealed class TelemetryCoordinator : IDisposable
     private readonly IThermalThrottlingDetector _throttlingDetector;
     private readonly IBottleneckAnalyzer _bottleneckAnalyzer;
     private readonly ISafetySupervisor? _safetySupervisor;
+    private readonly HardwareFailureWarningEngine _earlyWarningEngine = new();
+    private readonly BlackBoxRecorderService _blackBox = new();
+    private readonly Dictionary<string, StorageHealthSnapshotRecord> _lastRecordedStorageByUid = new(StringComparer.Ordinal);
 
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
@@ -189,11 +192,23 @@ public sealed class TelemetryCoordinator : IDisposable
     public HardwareInventory LatestInventory { get; private set; } = new();
     public ThrottlingStatusSnapshot LatestThrottling => _throttlingDetector.LatestStatus;
     public BottleneckAnalysisResult LatestBottleneck => _bottleneckAnalyzer.LatestAnalysis;
+    public IReadOnlyList<HardwareEarlyWarning> LatestEarlyWarnings { get; private set; } = [];
+    public HardwareFailureWarningEngine EarlyWarningEngine => _earlyWarningEngine;
+    public BlackBoxRecorderService BlackBox => _blackBox;
     public bool IsPaused { get; set; }
+    public bool IsHiddenInTray { get; set; }
 
     public event EventHandler<HardwareSnapshot>? SnapshotUpdated;
+    public event Action<HardwareSnapshot>? BackgroundSnapshotCaptured;
     public event EventHandler<HardwareInventory>? InventoryUpdated;
     public event EventHandler<IReadOnlyList<AlertEvent>>? AlertsTriggered;
+
+    public void EmitLatestSnapshotToUi()
+    {
+        var snap = LatestSnapshot;
+        if (snap is not null)
+            Dispatch(() => SnapshotUpdated?.Invoke(this, snap));
+    }
 
     public TelemetryCoordinator(
         IHardwareMonitorService monitor,
@@ -325,7 +340,11 @@ public sealed class TelemetryCoordinator : IDisposable
         {
             try
             {
-                int delay = Math.Clamp(_settingsService.Current.PollingIntervalMs, 1000, 10000);
+                int delay = TrayClosePolicyEvaluator.ResolveEffectivePollingIntervalMs(
+                    _settingsService.Current.PollingIntervalMs,
+                    _settingsService.Current.BackgroundRefreshIntervalMs,
+                    IsHiddenInTray,
+                    _safetySupervisor?.IsAnyIntensiveToolRunning == true);
                 await Task.Delay(delay, ct);
 
                 if (IsPaused) continue;
@@ -455,7 +474,32 @@ public sealed class TelemetryCoordinator : IDisposable
                 }
             }
 
-            Dispatch(() => SnapshotUpdated?.Invoke(this, snapshot));
+            // Evaluate explainable Hardware Failure Early Warnings & record change-based Storage Health History (zero extra smartctl calls)
+            try
+            {
+                _blackBox.RecordSnapshot(snapshot, _safetySupervisor?.ActiveIntensiveTool?.ToString());
+                LatestEarlyWarnings = _earlyWarningEngine.Evaluate(snapshot, _lastRecordedStorageByUid);
+                foreach (var drive in snapshot.StorageDrives)
+                {
+                    var rec = DriveIdentityResolver.FromStorageDrive(drive, snapshot.TimestampUtc);
+                    _lastRecordedStorageByUid.TryGetValue(rec.DriveUid, out var prevRec);
+                    if (DriveIdentityResolver.ShouldRecordSnapshot(prevRec, rec, TimeSpan.FromHours(6)))
+                    {
+                        _lastRecordedStorageByUid[rec.DriveUid] = rec;
+                        if (settings.EnableHistoryLogging)
+                        {
+                            try { await _historyRepo.InsertStorageHealthSnapshotAsync(rec, ct).ConfigureAwait(false); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try { BackgroundSnapshotCaptured?.Invoke(snapshot); } catch { }
+
+            // Stop unnecessary WPF visual/chart refreshes while hidden in the system tray
+            if (!IsHiddenInTray)
+                Dispatch(() => SnapshotUpdated?.Invoke(this, snapshot));
         }
         finally
         {

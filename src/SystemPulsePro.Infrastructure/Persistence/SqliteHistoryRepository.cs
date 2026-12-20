@@ -149,6 +149,42 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
                     payload_json TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_diag_runs_tool_ts ON diagnostic_runs(tool_kind, executed_at_utc DESC);
+
+                CREATE TABLE IF NOT EXISTS schema_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS storage_health_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    drive_uid TEXT NOT NULL,
+                    display_model TEXT NOT NULL,
+                    interface_bus TEXT NOT NULL,
+                    media_kind TEXT NOT NULL,
+                    captured_utc TEXT NOT NULL,
+                    health_state TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_storage_hist_drive_ts ON storage_health_history(drive_uid, captured_utc DESC);
+
+                CREATE TABLE IF NOT EXISTS blackbox_checkpoints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    captured_utc TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_blackbox_ts ON blackbox_checkpoints(captured_utc DESC);
+
+                CREATE TABLE IF NOT EXISTS crash_incidents (
+                    id TEXT PRIMARY KEY,
+                    occurred_utc TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    event_id INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_crash_ts ON crash_incidents(occurred_utc DESC);
+
+                INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '2');
                 """;
             await cmd.ExecuteNonQueryAsync(cancellationToken);
         }
@@ -689,6 +725,154 @@ public sealed class SqliteHistoryRepository : IHistoryRepository, IDisposable
             catch { }
         }
         return list;
+    }
+
+    public async Task<int> GetSchemaVersionAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await using var conn = new SqliteConnection(_connectionString);
+            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM schema_meta WHERE key = 'schema_version' LIMIT 1;";
+            var val = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return int.TryParse(val?.ToString(), out int v) ? v : 1;
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+
+    public async Task InsertStorageHealthSnapshotAsync(StorageHealthSnapshotRecord snapshot, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var conn = await GetOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO storage_health_history
+                    (drive_uid, display_model, interface_bus, media_kind, captured_utc, health_state, payload_json)
+                VALUES
+                    ($uid, $model, $bus, $kind, $ts, $health, $json);
+                """;
+            cmd.Parameters.AddWithValue("$uid", snapshot.DriveUid);
+            cmd.Parameters.AddWithValue("$model", snapshot.DisplayModel);
+            cmd.Parameters.AddWithValue("$bus", snapshot.InterfaceBus);
+            cmd.Parameters.AddWithValue("$kind", snapshot.MediaKind.ToString());
+            cmd.Parameters.AddWithValue("$ts", snapshot.CapturedUtc.ToUniversalTime().ToString("O"));
+            cmd.Parameters.AddWithValue("$health", snapshot.HealthState.ToString());
+            cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(snapshot));
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<StorageHealthSnapshotRecord>> GetStorageHealthHistoryAsync(
+        string driveUid,
+        DateTime fromUtc,
+        DateTime toUtc,
+        int limit = 500,
+        CancellationToken cancellationToken = default)
+    {
+        var list = new List<StorageHealthSnapshotRecord>();
+        await using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT id, payload_json
+            FROM storage_health_history
+            WHERE drive_uid = $uid AND captured_utc >= $from AND captured_utc <= $to
+            ORDER BY captured_utc ASC
+            LIMIT $limit;
+            """;
+        cmd.Parameters.AddWithValue("$uid", driveUid);
+        cmd.Parameters.AddWithValue("$from", fromUtc.ToUniversalTime().ToString("O"));
+        cmd.Parameters.AddWithValue("$to", toUtc.ToUniversalTime().ToString("O"));
+        cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 5000));
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            try
+            {
+                long rowId = reader.GetInt64(0);
+                var parsed = JsonSerializer.Deserialize<StorageHealthSnapshotRecord>(reader.GetString(1));
+                if (parsed is not null)
+                    list.Add(parsed with { Id = rowId });
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    public async Task<IReadOnlyList<TrackedStorageDriveSummary>> GetTrackedStorageDrivesAsync(CancellationToken cancellationToken = default)
+    {
+        var list = new List<TrackedStorageDriveSummary>();
+        await using var conn = new SqliteConnection(_connectionString);
+        await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT
+                h.drive_uid,
+                h.display_model,
+                h.interface_bus,
+                h.media_kind,
+                MIN(h.captured_utc) AS first_seen,
+                MAX(h.captured_utc) AS last_seen,
+                COUNT(*) AS cnt,
+                (SELECT s.health_state FROM storage_health_history s
+                 WHERE s.drive_uid = h.drive_uid ORDER BY s.captured_utc DESC LIMIT 1) AS latest_health
+            FROM storage_health_history h
+            GROUP BY h.drive_uid
+            ORDER BY last_seen DESC;
+            """;
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            try
+            {
+                var kind = Enum.TryParse<StorageMediaKind>(reader.GetString(3), out var mk) ? mk : StorageMediaKind.Unknown;
+                var first = DateTime.TryParse(reader.GetString(4), out var f) ? f.ToUniversalTime() : DateTime.UtcNow;
+                var last = DateTime.TryParse(reader.GetString(5), out var l) ? l.ToUniversalTime() : DateTime.UtcNow;
+                var health = Enum.TryParse<HealthState>(reader.IsDBNull(7) ? "" : reader.GetString(7), out var hs) ? hs : HealthState.Unknown;
+                list.Add(new TrackedStorageDriveSummary(
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    kind,
+                    first,
+                    last,
+                    reader.GetInt32(6),
+                    health));
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    public async Task PruneStorageHealthHistoryAsync(int retentionDays, CancellationToken cancellationToken = default)
+    {
+        int days = Math.Clamp(retentionDays, 1, 3650);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var conn = await GetOpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM storage_health_history WHERE captured_utc < $cutoff;";
+            cmd.Parameters.AddWithValue("$cutoff", DateTime.UtcNow.AddDays(-days).ToString("O"));
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private static object DbVal(object? val) => val ?? DBNull.Value;

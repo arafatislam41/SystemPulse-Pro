@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.0-beta] — 2026-12-20 (Public Beta)
+
+### Added
+- **System Tray Live Monitor**: Close-to-tray (default ON), normal taskbar minimize (default OFF), double-click restore, single-instance activation restore, native Win32 `Shell_NotifyIconW` icon with Explorer restart recovery (`TaskbarCreated`), optional live sensor icon modes (`AppLogo`, `CpuTemperature`, `GpuTemperature`, `CpuUtilization`, `RamUtilization` with `N/A` fallback), live tooltip (`<= 127` chars), Quick Hardware Overview flyout (`TrayOverviewFlyoutWindow`), EN/BN right-click context menu with Emergency Stop during active workloads, automatic 5s background refresh while hidden in tray, and opt-in Standard Mode HKCU Windows startup.
+- **Storage Health History (`Storage > Health History`)**: Stable physical-drive identity independent of drive letters, SQLite schema v2 migration (`storage_health_history`, `blackbox_checkpoints`, `crash_incidents`), change-based SMART recording reusing cached telemetry, historical drive temperature chart, time-range filtering (`24h / 7d / 30d / 90d / 1y`), and expandable Previous vs. Current SMART comparison table.
+- **Hardware Failure Early Warning**: Explainable delta-based rule engine differentiating new media degradation from unchanged historical errors, cable CRC errors, thermal throttling, WHEA/ECC errors, and laptop battery degradation, with deduplication, cooldown, Acknowledge, Snooze 4h, Clear Resolved, and compact Dashboard summary strip.
+- **PC Black Box & Crash Analyzer (`Diagnostics > Crash Analyzer`)**: Bounded rolling RAM flight recorder (`5 / 10 / 15 / 30 min`, default `10 min`) with safe checkpointing (RAM-only fallback on unhealthy drives), interrupted-session checkpoint recovery, read-only native `wevtapi.dll` Windows Event Log & Minidump correlator, pre-incident thermal chart, and sanitized incident JSON export.
+- **Used PC & Laptop Inspection (`Diagnostics > PC Inspection`)**: Read-only Quick & Detailed modes, Windows Activation / TPM / UEFI Secure Boot probe, interactive Display Pixel Test, focused-window Keyboard Test (zero global hooks), interactive Mouse click/scroll test, synthesized Left/Right stereo speaker test, native Win32 live Microphone RMS level meter, native Win32 local Webcam preview, live `WM_DEVICECHANGE` USB arrival/removal test, and offline Unicode A4 PDF (English & Bengali complex-script shaping via `Nirmala UI`), HTML, JSON, and CSV privacy-redacted reports.
+- **Sanitized Error Dialog**: Collapsible sanitized technical details dialog (`SanitizedErrorDialogWindow` + `SensitiveTextSanitizer`) scrubbing local user paths, usernames, hostnames, tokens, and serial numbers.
+
+### Changed & Refined
+- Rewrote `README.md` in concise open-source utility documentation style; removed promotional wording (`Bottleneck Analyzer` title, `AccessPanel.Intro`); refined `SplashWindow` to native Windows 11 geometry; added `40+` new EN/BN localization keys.
+- Enabled single-file compression on `SystemPulsePro-Setup` (`EnableCompressionInSingleFile=true`) to reduce installer overhead while preserving all runtime components.
+
+### Verified
+- **195 / 195 CI-safe automated tests passing** (`0` warnings, `0` errors across all 7 projects Debug & Release in a fresh isolated worktree; `0` vulnerable NuGet packages).
+- **Stability Validation**: 49-minute automated 4-phase passive soak (`0.13%` Foreground / `0.05%` Minimized / `0.02%` TrayHidden avg CPU, `125.2 -> 115.4 MB` private memory, `0` hidden chart frames, `0` errors; host restarted at min 49) plus **developer-reported successful 60-minute manual stability test**.
+
+---
+
 ## [1.2.2-beta] — 2026-12-20 (Public Beta Release Candidate)
 
 ### Added
