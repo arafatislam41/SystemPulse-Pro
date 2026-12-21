@@ -20,8 +20,13 @@ internal static class WorkerIpc
         var json = JsonSerializer.Serialize(ev);
         lock (WriteLock)
         {
-            Console.Out.WriteLine(json);
-            Console.Out.Flush();
+            try
+            {
+                Console.Out.WriteLine(json);
+                Console.Out.Flush();
+            }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
         }
     }
 
@@ -49,6 +54,16 @@ internal static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            try
+            {
+                Console.Error.WriteLine($"[Worker Fatal UnhandledException] IsTerminating={e.IsTerminating}: {e.ExceptionObject}");
+                Console.Error.Flush();
+            }
+            catch { }
+        };
+
         Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -155,15 +170,21 @@ internal static class Program
 
         try
         {
-            return await WorkerCommandRouter.DispatchAsync(command, cts.Token);
+            int code = await WorkerCommandRouter.DispatchAsync(command, cts.Token);
+            heartbeatTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            try { Console.Out.Flush(); } catch { }
+            return code;
         }
         catch (OperationCanceledException)
         {
+            heartbeatTimer.Change(Timeout.Infinite, Timeout.Infinite);
             return 0;
         }
         catch (Exception ex)
         {
+            heartbeatTimer.Change(Timeout.Infinite, Timeout.Infinite);
             WorkerIpc.EmitError($"Unhandled worker exception: {ex.Message} | {ex.StackTrace}");
+            try { Console.Error.WriteLine(ex.ToString()); Console.Error.Flush(); } catch { }
             return 2;
         }
     }
