@@ -20,16 +20,17 @@ All screenshots are privacy-audited and contain no private hostnames, drive seri
 
 ## Download
 
-Latest public pre-release: **[`v1.3.0-beta`](https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.3.0-beta)** ([All Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases))
+Latest public pre-release: **[`v1.4.0-beta`](https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.4.0-beta)** ([All Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases))
 
-- **Windows Installer (x64, ~127.5 MiB):** [SystemPulsePro-Setup-1.3.0-beta-win-x64.exe](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-Setup-1.3.0-beta-win-x64.exe)
-- **Portable Edition (x64, ~65.5 MiB):** [SystemPulsePro-1.3.0-beta-win-x64-portable.zip](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-1.3.0-beta-win-x64-portable.zip)
-- **SHA-256 Checksums:** [SHA256SUMS-1.3.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SHA256SUMS-1.3.0-beta.txt)
+- **Windows Installer (x64, ~149.7 MiB):** [SystemPulsePro-Setup-1.4.0-beta-win-x64.exe](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-Setup-1.4.0-beta-win-x64.exe)
+- **Portable Edition (x64, ~87.6 MiB):** [SystemPulsePro-1.4.0-beta-win-x64-portable.zip](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-1.4.0-beta-win-x64-portable.zip)
+- **SHA-256 Checksums:** [SHA256SUMS-1.4.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SHA256SUMS-1.4.0-beta.txt)
 
-> **Beta & Signing Notice:** Binaries are currently unsigned (`Pending Developer Certificate`). Windows SmartScreen may display an unknown-publisher warning, and the built-in updater blocks automatic installation of unsigned packages.
+> **Beta & Signing Notice:** Binaries are currently unsigned (`Pending Developer Certificate`). Windows SmartScreen may display an unknown-publisher warning, and the built-in updater blocks automatic installation of unsigned packages while providing a direct manual download link to the official GitHub Release page.
 
 ## Features
 
+- **Integrated Driver Manager (Offline SDI R2611 Database):** Built-in 68-file offline Snappy Driver Installer (`SDI_x64_R2611`) binary index under `Data/SdiIndexes/` with SHA-256 `index_manifest.json` for instant zero-network driver detection, selective on-demand `DP_*.7z` downloads via isolated MonoTorrent (with explicit P2P consent and BitTorrent SHA-1 interior + boundary piece verification), SHA-256-pinned Public Domain `7zr.exe` native extraction, Windows `WinVerifyTrust` + `CryptCAT` per-file cryptographic signature verification, pre-install OEM driver backups, post-reboot `RestartPending → Installed` history reconciliation, and Cache Management.
 - **Native System Tray Live Monitor:** Close-to-tray background monitoring (default ON), normal taskbar minimize, double-click & single-instance restore, live telemetry tooltip, single-click Quick Hardware Overview flyout, optional sensor icon modes (`AppLogo`, CPU/GPU temp, CPU/RAM load with `N/A` fallback), automatic 5s tray refresh (`0.02%` avg CPU while hidden), and opt-in Standard Mode Windows startup.
 - **Storage Health History:** Stable physical-drive identity independent of drive letters, SQLite schema v2 persistence, live historical drive temperature chart, time-range filtering (`24h / 7d / 30d / 90d / 1y`), and Previous vs. Current SMART comparison. Unavailable metrics always display `N/A`; HDD lifespan percentages are never fabricated.
 - **Hardware Failure Early Warning:** Explainable delta-based rule engine separating active media degradation from unchanged historical sector errors, cable CRC errors, thermal throttling, WHEA/ECC errors, and laptop battery wear, with deduplication, cooldown, Acknowledge, Snooze, and Clear Resolved controls.
@@ -47,12 +48,12 @@ Latest public pre-release: **[`v1.3.0-beta`](https://github.com/arafatislam41/Sy
 
 ## Installation
 
-1. Download the [Windows Installer](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-Setup-1.3.0-beta-win-x64.exe) or [Portable ZIP](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SystemPulsePro-1.3.0-beta-win-x64-portable.zip).
-2. Verify the download against [SHA256SUMS-1.3.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.3.0-beta/SHA256SUMS-1.3.0-beta.txt):
+1. Download the [Windows Installer](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-Setup-1.4.0-beta-win-x64.exe) or [Portable ZIP](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-1.4.0-beta-win-x64-portable.zip).
+2. Verify the download against [SHA256SUMS-1.4.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SHA256SUMS-1.4.0-beta.txt):
    ```powershell
-   Get-FileHash .\SystemPulsePro-Setup-1.3.0-beta-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\SystemPulsePro-Setup-1.4.0-beta-win-x64.exe -Algorithm SHA256
    ```
-3. Run the installer (per-user by default; upgrades from `v1.2.2-beta` preserve settings and SQLite history) or extract the portable ZIP to a writable folder.
+3. Run the installer (per-user by default; upgrades from `v1.2.2-beta` / `v1.3.0-beta` preserve settings and SQLite history) or extract the portable ZIP to a writable folder.
 
 ## Hardware Monitoring Permissions
 
@@ -101,7 +102,7 @@ Bug reports, hardware compatibility notes, and pull requests are welcome. See [C
 
 ## Third-Party Licenses
 
-SystemPulse Pro incorporates third-party open-source components under their respective licenses, including LibreHardwareMonitorLib (MPL-2.0), Smartmontools `smartctl` (GPL-2.0), Microsoft.Data.Sqlite (MIT), and CommunityToolkit.Mvvm (MIT). See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full notices and source obligations.
+SystemPulse Pro incorporates third-party open-source components under their respective licenses, including LibreHardwareMonitorLib (MPL-2.0), Smartmontools `smartctl` (GPL-2.0), 7-Zip Reduced Console `7zr.exe` (Public Domain), MonoTorrent (MIT), SharpCompress (MIT), Snappy Driver Installer index data (`sdi-tool.org`), Microsoft.Data.Sqlite (MIT), and CommunityToolkit.Mvvm (MIT). See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full notices and source obligations.
 
 ## Developer
 
