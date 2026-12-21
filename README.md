@@ -20,11 +20,11 @@ All screenshots are privacy-audited and contain no private hostnames, drive seri
 
 ## Download
 
-Latest public pre-release: **[`v1.4.0-beta`](https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.4.0-beta)** ([All Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases))
+Latest public pre-release: **[`v1.4.1-beta`](https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.4.1-beta)** ([All Releases](https://github.com/arafatislam41/SystemPulse-Pro/releases))
 
-- **Windows Installer (x64, ~149.7 MiB):** [SystemPulsePro-Setup-1.4.0-beta-win-x64.exe](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-Setup-1.4.0-beta-win-x64.exe)
-- **Portable Edition (x64, ~87.6 MiB):** [SystemPulsePro-1.4.0-beta-win-x64-portable.zip](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-1.4.0-beta-win-x64-portable.zip)
-- **SHA-256 Checksums:** [SHA256SUMS-1.4.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SHA256SUMS-1.4.0-beta.txt)
+- **Windows Installer (x64, ~149.7 MiB):** [SystemPulsePro-Setup-1.4.1-beta-win-x64.exe](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SystemPulsePro-Setup-1.4.1-beta-win-x64.exe)
+- **Portable Edition (x64, ~87.6 MiB):** [SystemPulsePro-1.4.1-beta-win-x64-portable.zip](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SystemPulsePro-1.4.1-beta-win-x64-portable.zip)
+- **SHA-256 Checksums:** [SHA256SUMS-1.4.1-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SHA256SUMS-1.4.1-beta.txt)
 
 > **Beta & Signing Notice:** Binaries are currently unsigned (`Pending Developer Certificate`). Windows SmartScreen may display an unknown-publisher warning, and the built-in updater blocks automatic installation of unsigned packages while providing a direct manual download link to the official GitHub Release page.
 
@@ -48,12 +48,12 @@ Latest public pre-release: **[`v1.4.0-beta`](https://github.com/arafatislam41/Sy
 
 ## Installation
 
-1. Download the [Windows Installer](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-Setup-1.4.0-beta-win-x64.exe) or [Portable ZIP](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SystemPulsePro-1.4.0-beta-win-x64-portable.zip).
-2. Verify the download against [SHA256SUMS-1.4.0-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.0-beta/SHA256SUMS-1.4.0-beta.txt):
+1. Download the [Windows Installer](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SystemPulsePro-Setup-1.4.1-beta-win-x64.exe) or [Portable ZIP](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SystemPulsePro-1.4.1-beta-win-x64-portable.zip).
+2. Verify the download against [SHA256SUMS-1.4.1-beta.txt](https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SHA256SUMS-1.4.1-beta.txt):
    ```powershell
-   Get-FileHash .\SystemPulsePro-Setup-1.4.0-beta-win-x64.exe -Algorithm SHA256
+   Get-FileHash .\SystemPulsePro-Setup-1.4.1-beta-win-x64.exe -Algorithm SHA256
    ```
-3. Run the installer (per-user by default; upgrades from `v1.2.2-beta` / `v1.3.0-beta` preserve settings and SQLite history) or extract the portable ZIP to a writable folder.
+3. Run the installer (per-user by default; upgrades from `v1.2.2-beta` / `v1.3.0-beta` / `v1.4.0-beta` preserve settings, driver backups, and SQLite history) or extract the portable ZIP to a writable folder.
 
 ## Hardware Monitoring Permissions
 

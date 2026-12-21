@@ -138,6 +138,8 @@ public sealed record UpdateCheckResult
     public string? ReleaseUrl { get; init; }
     public long? PackageSizeBytes { get; init; }
     public bool IsPortableTarget { get; init; }
+    public bool IsUnsignedManualDownloadRequired { get; init; }
+    public string? NewerBetaVersionNotice { get; init; }
     public bool IsManifestCryptographicallyVerified { get; init; }
     public string? VerifiedKeyId { get; init; }
     public UpdateManifest? VerifiedManifest { get; init; }

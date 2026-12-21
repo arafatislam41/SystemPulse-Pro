@@ -47,6 +47,9 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
     [ObservableProperty] private bool _canInstall;
     [ObservableProperty] private bool _hasManualDownloadUrl;
     [ObservableProperty] private string _manualDownloadUrl = string.Empty;
+    [ObservableProperty] private bool _hasDetectedUpdate;
+    [ObservableProperty] private string _newerBetaNotice = string.Empty;
+    [ObservableProperty] private bool _hasNewerBetaNotice;
     [ObservableProperty] private double _downloadPercent;
     [ObservableProperty] private string _downloadMetricsText = string.Empty;
     [ObservableProperty] private bool _authorizeStandardModeRelaunch = true;
@@ -54,8 +57,24 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
     // User-configurable update preferences (bound in Settings -> Software Update)
     [ObservableProperty] private bool _automaticUpdateChecksEnabled = true;
     [ObservableProperty] private UpdateCheckFrequency _checkFrequency = UpdateCheckFrequency.Daily;
-    [ObservableProperty] private UpdateChannel _selectedChannel = UpdateChannel.Stable;
+    [ObservableProperty] private UpdateChannel _selectedChannel = UpdateChannel.Beta;
     [ObservableProperty] private bool _automaticDownloadEnabled;
+
+    public bool IncludeBetaUpdates
+    {
+        get => SelectedChannel == UpdateChannel.Beta;
+        set
+        {
+            var next = value ? UpdateChannel.Beta : UpdateChannel.Stable;
+            if (SelectedChannel != next)
+            {
+                SelectedChannel = next;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    partial void OnSelectedChannelChanged(UpdateChannel value) => OnPropertyChanged(nameof(IncludeBetaUpdates));
 
     public ObservableCollection<UpdateChannel> ChannelOptions { get; } = [UpdateChannel.Stable, UpdateChannel.Beta];
     public ObservableCollection<UpdateCheckFrequency> FrequencyOptions { get; } =
@@ -148,6 +167,9 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
         CanInstall = false;
         HasManualDownloadUrl = false;
         ManualDownloadUrl = string.Empty;
+        HasDetectedUpdate = false;
+        NewerBetaNotice = string.Empty;
+        HasNewerBetaNotice = false;
         IsPaused = false;
         StatusKind = UpdateStatusKind.Checking;
         StatusSummary = _localization.Get("Update.Status.Checking");
@@ -175,10 +197,12 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
 
             if (result.Status == UpdateStatusKind.UpdateAvailable && result.IsManifestCryptographicallyVerified)
             {
+                bool suppressed = isAutomatic && IsUpdateSuppressedByUser(s, result.AvailableVersion);
+                HasDetectedUpdate = !suppressed;
                 VerificationStatusText = $"Signed manifest verified ({result.VerifiedKeyId}). Package not yet downloaded.";
                 CanDownload = true;
 
-                if (isAutomatic && AutomaticDownloadEnabled)
+                if (isAutomatic && !suppressed && AutomaticDownloadEnabled)
                 {
                     IsBusy = false;
                     await DownloadUpdateAsync();
@@ -189,6 +213,9 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
             {
                 VerificationStatusText = result.StatusMessage;
                 CanRetry = true;
+                bool suppressed = isAutomatic && IsUpdateSuppressedByUser(s, result.AvailableVersion);
+                if (result.IsUnsignedManualDownloadRequired && !string.IsNullOrWhiteSpace(result.AvailableVersion))
+                    HasDetectedUpdate = !suppressed;
                 if (!string.IsNullOrWhiteSpace(result.ReleaseUrl) &&
                     result.ReleaseUrl.StartsWith("https://github.com/arafatislam41/SystemPulse-Pro/releases/", StringComparison.OrdinalIgnoreCase))
                 {
@@ -204,6 +231,11 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
             else
             {
                 VerificationStatusText = "Current installation is up to date.";
+                if (!string.IsNullOrWhiteSpace(result.NewerBetaVersionNotice))
+                {
+                    NewerBetaNotice = result.NewerBetaVersionNotice;
+                    HasNewerBetaNotice = true;
+                }
             }
         }
         catch (OperationCanceledException)
@@ -216,6 +248,41 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
         {
             IsBusy = false;
         }
+    }
+
+    private static bool IsUpdateSuppressedByUser(AppSettings s, string? availableVersion)
+    {
+        if (!string.IsNullOrWhiteSpace(availableVersion) &&
+            !string.IsNullOrWhiteSpace(s.SkippedUpdateVersion) &&
+            string.Equals(s.SkippedUpdateVersion.Trim().TrimStart('v', 'V'), availableVersion.Trim().TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (s.UpdateReminderSnoozedUntilUtc.HasValue && DateTime.UtcNow < s.UpdateReminderSnoozedUntilUtc.Value)
+            return true;
+
+        return false;
+    }
+
+    [RelayCommand]
+    public async Task RemindMeLaterAsync()
+    {
+        var s = _settingsService.Current;
+        s.UpdateReminderSnoozedUntilUtc = DateTime.UtcNow.AddHours(24);
+        HasDetectedUpdate = false;
+        StatusSummary = "Update reminder snoozed for 24 hours.";
+        try { await _settingsService.SaveAsync(s, CancellationToken.None); } catch { }
+    }
+
+    [RelayCommand]
+    public async Task SkipThisVersionAsync()
+    {
+        string? ver = _latestCheck?.AvailableVersion;
+        if (string.IsNullOrWhiteSpace(ver)) return;
+        var s = _settingsService.Current;
+        s.SkippedUpdateVersion = ver;
+        HasDetectedUpdate = false;
+        StatusSummary = $"Skipped version v{ver}. You can still check manually anytime.";
+        try { await _settingsService.SaveAsync(s, CancellationToken.None); } catch { }
     }
 
     [RelayCommand]
@@ -250,6 +317,9 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
         CanInstall = false;
         HasManualDownloadUrl = false;
         ManualDownloadUrl = string.Empty;
+        HasDetectedUpdate = false;
+        NewerBetaNotice = string.Empty;
+        HasNewerBetaNotice = false;
         StatusKind = UpdateStatusKind.Downloading;
 
         _activeOpCts?.Dispose();

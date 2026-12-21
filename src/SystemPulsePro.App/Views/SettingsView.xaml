@@ -128,6 +128,12 @@
                         <Button Content="Download Manually (GitHub)" Command="{Binding OpenOfficialReleasePageCommand}"
                                 Style="{StaticResource PrimaryButton}" Padding="11,6" FontSize="11.5" Margin="0,0,6,0"
                                 Visibility="{Binding HasManualDownloadUrl, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="Remind Me Later" Command="{Binding RemindMeLaterCommand}"
+                                Style="{StaticResource SubtleButton}" Padding="10,6" FontSize="11.5" Margin="0,0,6,0"
+                                Visibility="{Binding HasDetectedUpdate, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="Skip This Version" Command="{Binding SkipThisVersionCommand}"
+                                Style="{StaticResource SubtleButton}" Padding="10,6" FontSize="11.5" Margin="0,0,6,0"
+                                Visibility="{Binding HasDetectedUpdate, Converter={StaticResource BoolToVis}}"/>
                         <Button Content="{DynamicResource Loc.Update.PauseBtn}" Command="{Binding PauseDownloadCommand}"
                                 Style="{StaticResource SubtleButton}" Padding="10,6" FontSize="11.5" Margin="0,0,6,0"
                                 Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}"/>
@@ -216,6 +222,12 @@
                     </StackPanel>
                 </UniformGrid>
 
+                <Border Style="{StaticResource SubTileCard}" Padding="10,7" Margin="0,0,0,8"
+                        Visibility="{Binding HasNewerBetaNotice, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding NewerBetaNotice}" FontSize="11.5" Foreground="{DynamicResource AccentPrimaryBrush}" TextWrapping="Wrap"/>
+                </Border>
+
+                <CheckBox Content="Include Beta Updates" IsChecked="{Binding IncludeBetaUpdates}" Margin="0,3" FontSize="12"/>
                 <CheckBox Content="{DynamicResource Loc.Update.AutoCheckToggle}" IsChecked="{Binding AutomaticUpdateChecksEnabled}" Margin="0,3" FontSize="12"/>
                 <CheckBox Content="{DynamicResource Loc.Update.AutoDownloadToggle}" IsChecked="{Binding AutomaticDownloadEnabled}" Margin="0,3" FontSize="12"/>
                 <CheckBox Content="{DynamicResource Loc.Update.RelaunchStandardToggle}" IsChecked="{Binding AuthorizeStandardModeRelaunch}" Margin="0,3" FontSize="12"/>

@@ -229,7 +229,10 @@ public sealed class AppSettings
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SystemPulseProReports");
     public bool AutomaticUpdateChecksEnabled { get; set; } = true;
     public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;
-    public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Stable;
+    public UpdateChannel UpdateChannel { get; set; } = AppIdentity.Version.Contains('-', StringComparison.Ordinal)
+        ? UpdateChannel.Beta
+        : UpdateChannel.Stable;
+    public DateTime? UpdateReminderSnoozedUntilUtc { get; set; }
     public bool AutomaticDownloadEnabled { get; set; }
     public DateTime? LastUpdateCheckUtc { get; set; }
     public string? SkippedUpdateVersion { get; set; }

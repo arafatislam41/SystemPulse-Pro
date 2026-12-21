@@ -273,9 +273,11 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
             });
         }
 
-        // Select the highest-version non-draft release permitted by the selected channel.
+        // Select the highest-version non-draft release permitted by the selected channel,
+        // and also track the newest Beta release so Stable users can see an optional Beta availability notice.
         GitHubReleaseDto? bestRelease = null;
         SemanticVersion bestVersion = default;
+        SemanticVersion? bestNewerBetaForStable = null;
         bool sawOnlyOlderRelease = false;
 
         foreach (var rel in releases)
@@ -285,7 +287,11 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
 
             bool isBetaRelease = rel.Prerelease || relVer.IsPrerelease;
             if (channel == UpdateChannel.Stable && isBetaRelease)
+            {
+                if (relVer > _installedVersion && (!bestNewerBetaForStable.HasValue || relVer > bestNewerBetaForStable.Value))
+                    bestNewerBetaForStable = relVer;
                 continue;
+            }
 
             if (relVer < _installedVersion)
             {
@@ -302,6 +308,9 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
 
         if (bestRelease is null || bestVersion <= _installedVersion)
         {
+            string? betaNotice = (channel == UpdateChannel.Stable && bestNewerBetaForStable.HasValue)
+                ? $"Beta version v{bestNewerBetaForStable.Value} is available if you enable Include Beta Updates."
+                : null;
             return StoreCheckResult(new UpdateCheckResult
             {
                 Status = UpdateStatusKind.UpToDate,
@@ -311,6 +320,7 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
                 CheckedAtUtc = nowUtc,
                 IsPortableTarget = IsPortableMode,
                 IsDowngradeRejected = sawOnlyOlderRelease && bestRelease is null,
+                NewerBetaVersionNotice = betaNotice,
                 StatusMessage = $"SystemPulse Pro v{_installedVersion} is up to date ({channel} channel).",
                 NetworkEndpointDisclosure = Policy.ReleasesApiUrl
             });
@@ -325,6 +335,13 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
 
         if (manifestAsset is null || string.IsNullOrWhiteSpace(manifestAsset.BrowserDownloadUrl))
         {
+            // Detect actual asset size for current deployment mode (Portable ZIP vs Setup EXE) so the UI displays real package size
+            var matchingAsset = bestRelease.Assets?.FirstOrDefault(a =>
+                !string.IsNullOrWhiteSpace(a.Name) &&
+                (IsPortableMode
+                    ? a.Name.EndsWith("-portable.zip", StringComparison.OrdinalIgnoreCase)
+                    : (a.Name.Contains("Setup", StringComparison.OrdinalIgnoreCase) && a.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))));
+
             return StoreCheckResult(new UpdateCheckResult
             {
                 Status = UpdateStatusKind.VerificationFailed,
@@ -333,10 +350,12 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
                 EffectiveChannel = channel,
                 CheckedAtUtc = nowUtc,
                 IsPortableTarget = IsPortableMode,
+                PackageSizeBytes = matchingAsset is { Size: > 0 } ? matchingAsset.Size : null,
                 ReleaseNotes = bestRelease.Body,
                 ReleaseUrl = bestRelease.HtmlUrl,
                 IsManifestCryptographicallyVerified = false,
-                StatusMessage = $"Release v{bestVersion} was found on GitHub, but no cryptographically signed update manifest was published. Unsigned SHA-256 text files are not trusted for automatic updates.",
+                IsUnsignedManualDownloadRequired = true,
+                StatusMessage = $"Version {bestVersion} is available. Automatic installation requires a verified publisher (signed manifest missing). You can download this version manually from GitHub.",
                 NetworkEndpointDisclosure = Policy.ReleasesApiUrl
             });
         }
