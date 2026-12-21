@@ -200,13 +200,52 @@ internal static class CpuBenchmarkEngine
         return Math.Exp(logSum / ratios.Count) * 1000.0;
     }
 
+    private static void RunOnDedicatedThreads(int threads, Action<int> workerBody)
+    {
+        if (threads <= 1)
+        {
+            workerBody(0);
+            return;
+        }
+
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? firstError = null;
+        var errorLock = new object();
+        var osThreads = new Thread[threads];
+        for (int i = 0; i < threads; i++)
+        {
+            int tid = i;
+            osThreads[i] = new Thread(() =>
+            {
+                try
+                {
+                    workerBody(tid);
+                }
+                catch (Exception ex)
+                {
+                    lock (errorLock)
+                        firstError ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                }
+            })
+            {
+                IsBackground = true,
+                Name = $"SP-CpuBench-{tid}"
+            };
+            osThreads[i].Start();
+        }
+
+        foreach (var t in osThreads)
+            t.Join();
+
+        firstError?.Throw();
+    }
+
     private static double RunParallelThroughput(int threads, int durationMs, Func<int, double> batchOps, CancellationToken ct)
     {
         long totalOpsScaled = 0; // stored as integer ops
         using var barrier = new Barrier(threads);
         var sw = new Stopwatch();
 
-        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, tid =>
+        RunOnDedicatedThreads(threads, tid =>
         {
             // Warmup JIT
             _ = batchOps(tid);
@@ -218,6 +257,7 @@ internal static class CpuBenchmarkEngine
             while (sw.ElapsedMilliseconds < durationMs && !ct.IsCancellationRequested)
             {
                 localOps += (long)batchOps(tid);
+                if (tid == 0) WorkerIpc.TouchLiveness();
             }
             Interlocked.Add(ref totalOpsScaled, localOps);
         });
@@ -369,7 +409,7 @@ internal static class CpuBenchmarkEngine
         using var barrier = new Barrier(threads);
         var swWall = new Stopwatch();
 
-        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, tid =>
+        RunOnDedicatedThreads(threads, tid =>
         {
             var compOut = new MemoryStream(corpus.Length);
             var decompBuf = new byte[corpus.Length];
@@ -385,6 +425,7 @@ internal static class CpuBenchmarkEngine
 
             while (swWall.ElapsedMilliseconds < durationMs && !ct.IsCancellationRequested)
             {
+                if (tid == 0) WorkerIpc.TouchLiveness();
                 compOut.SetLength(0);
                 long t0 = Stopwatch.GetTimestamp();
                 using (var br = new BrotliStream(compOut, CompressionLevel.Fastest, leaveOpen: true))
@@ -432,7 +473,7 @@ internal static class CpuBenchmarkEngine
         byte[] nonce = new byte[12];
         nonce[0] = 0x42;
 
-        Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, tid =>
+        RunOnDedicatedThreads(threads, tid =>
         {
             var hashOut = new byte[32];
             var cipher = new byte[corpus.Length];
@@ -449,6 +490,7 @@ internal static class CpuBenchmarkEngine
 
             while (swWall.ElapsedMilliseconds < durationMs && !ct.IsCancellationRequested)
             {
+                if (tid == 0) WorkerIpc.TouchLiveness();
                 long t0 = Stopwatch.GetTimestamp();
                 SHA256.HashData(corpus, hashOut);
                 long t1 = Stopwatch.GetTimestamp();

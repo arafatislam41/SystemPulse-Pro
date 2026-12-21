@@ -299,6 +299,9 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
         long observedErrors = 0;
         bool observedDeviceLost = false;
         DateTime lastHeartbeatUtc = DateTime.UtcNow;
+        int eventsReceived = 0;
+        string lastEventType = "None";
+        string lastStage = "Startup";
         DiagnosticRunRecord? workerResult = null;
         string? workerFailure = null;
         bool safetyAborted = false;
@@ -346,7 +349,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
             }
 
             // Continuously drain StandardError asynchronously into a bounded 16 KiB tail ring buffer (AUD-009)
-            _ = Task.Run(async () =>
+            var stderrTask = Task.Run(async () =>
             {
                 try
                 {
@@ -467,6 +470,8 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
 
                 var ev = TryDeserializeEvent(line);
                 if (ev is null) continue;
+                eventsReceived++;
+                lastEventType = ev.EventType ?? "Unknown";
 
                 if (ev.DeviceLost)
                     Volatile.Write(ref observedDeviceLost, true);
@@ -476,6 +481,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                     case "Heartbeat":
                         break;
                     case "Progress" when ev.Progress is not null:
+                        lastStage = ev.Progress.Stage ?? lastStage;
                         Interlocked.Exchange(ref observedErrors, ev.Progress.ErrorsDetected);
                         progress?.Report(ev.Progress);
                         break;
@@ -513,13 +519,27 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
 
             try { await watchdogTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
 
+            // Deterministically wait for worker exit and stderr pipe drain before inspecting ExitCode/stderr
+            if (!proc.HasExited)
+            {
+                try
+                {
+                    using var exitWaitCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await proc.WaitForExitAsync(exitWaitCts.Token).ConfigureAwait(false);
+                }
+                catch { }
+            }
+            try { await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+
             if (workerResult is null && string.IsNullOrWhiteSpace(workerFailure) && proc.HasExited && proc.ExitCode != 0)
             {
                 string tail;
                 lock (stderrLock) { tail = stderrRing.ToString().Trim(); }
+                double hbAge = (DateTime.UtcNow - lastHeartbeatUtc).TotalSeconds;
+                string diag = $"code {proc.ExitCode} (0x{unchecked((uint)proc.ExitCode):X8}), elapsed={sw.Elapsed.TotalSeconds:F2}s, events={eventsReceived}, lastEvent={lastEventType}, lastStage={lastStage}, lastHeartbeatAge={hbAge:F1}s";
                 workerFailure = string.IsNullOrWhiteSpace(tail)
-                    ? $"Worker exited abnormally with code {proc.ExitCode}."
-                    : $"Worker exited abnormally (code {proc.ExitCode}): {tail}";
+                    ? $"Worker exited abnormally ({diag})."
+                    : $"Worker exited abnormally ({diag}): {tail}";
             }
         }
         finally

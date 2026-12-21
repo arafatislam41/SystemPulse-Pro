@@ -94,8 +94,8 @@ public static class InstallerEngine
             _ => "Installing"
         };
 
-        progress?.Report((3, "Stopping any running SystemPulse Pro instances..."));
-        StopRunningAppInstances();
+        progress?.Report((3, "Stopping any running SystemPulse Pro instances in target directory..."));
+        StopRunningAppInstances(fullInstallDir);
 
         progress?.Report((6, $"Staging payload safely ({verb})..."));
 
@@ -477,8 +477,8 @@ public static class InstallerEngine
                 $"Refusing to uninstall from '{fullInstallDir}' because no SystemPulse Pro installation marker or executable was found.");
         }
 
-        progress?.Report((15, "Stopping any running SystemPulse Pro instances..."));
-        StopRunningAppInstances();
+        progress?.Report((15, "Stopping any running SystemPulse Pro instances in target directory..."));
+        StopRunningAppInstances(fullInstallDir);
 
         progress?.Report((35, "Removing shortcuts..."));
         TryDeleteFile(StartMenuShortcutPath);
@@ -682,20 +682,36 @@ public static class InstallerEngine
         catch { }
     }
 
-    private static void StopRunningAppInstances()
+    private static void StopRunningAppInstances(string targetInstallDirectory)
     {
-        foreach (string procName in new[] { "SystemPulsePro", "SystemPulsePro.Worker" })
+        if (string.IsNullOrWhiteSpace(targetInstallDirectory))
+            return;
+
+        string normalizedTargetRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetInstallDirectory))
+            + Path.DirectorySeparatorChar;
+
+        foreach (string procName in new[] { "SystemPulsePro", "SystemPulsePro.Worker", "SystemPulsePro.Updater" })
         {
             foreach (var proc in Process.GetProcessesByName(procName))
             {
                 try
                 {
-                    if (!proc.HasExited)
-                    {
-                        proc.CloseMainWindow();
-                        if (!proc.WaitForExit(1500))
-                            proc.Kill();
-                    }
+                    if (proc.HasExited || proc.Id == Environment.ProcessId)
+                        continue;
+
+                    // Strictly scope termination to executables running FROM targetInstallDirectory so
+                    // Setup never kills unrelated Portable Edition instances or parallel test workers!
+                    string? exePath = proc.MainModule?.FileName;
+                    if (string.IsNullOrWhiteSpace(exePath))
+                        continue;
+
+                    string fullExe = Path.GetFullPath(exePath);
+                    if (!fullExe.StartsWith(normalizedTargetRoot, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    proc.CloseMainWindow();
+                    if (!proc.WaitForExit(1500))
+                        proc.Kill();
                 }
                 catch { }
                 finally { proc.Dispose(); }
