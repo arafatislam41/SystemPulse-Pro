@@ -1,0 +1,419 @@
+<UserControl x:Class="SystemPulsePro.App.Views.DriverManagerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <!-- Top Action & Status Bar -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,10" Padding="14,11">
+            <StackPanel>
+                <Grid Margin="0,0,0,8">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Loc.Drivers.SummaryTitle}" Style="{StaticResource SectionTitleText}"/>
+                        <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource MutedCaptionText}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusNotice}"/>
+                        <TextBlock Text="{Binding IndexMetadata.StatusMessage}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding IndexMetadata.StatusMessage}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="{DynamicResource Loc.Drivers.CheckUpdatesBtn}" Command="{Binding ScanDriversCommand}" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
+                        <Button Content="{DynamicResource Loc.Drivers.RefreshIndexBtn}" Command="{Binding RefreshIndexCommand}" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource SubtleButton}" Margin="0,0,6,0"/>
+                        <Button Content="{DynamicResource Loc.Drivers.ImportPacksBtn}" Click="OnImportPacksClick" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource SubtleButton}"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Compact Search & Category Filter Row -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="240"/>
+                        <ColumnDefinition Width="175"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox Grid.Column="0" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Search by device name, manufacturer, provider, or INF filename" Margin="0,0,8,0"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding CategoryFilterOptions}" SelectedItem="{Binding SelectedCategoryFilter}" Margin="0,0,8,0"/>
+                    <CheckBox Grid.Column="2" Content="{DynamicResource Loc.Drivers.ShowHiddenDevices}" IsChecked="{Binding ShowHiddenDevices}" VerticalAlignment="Center" FontSize="12"/>
+                    <TextBlock Grid.Column="3" Text="{Binding LastScanDisplay, StringFormat='Last scan: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Compact Inline First-Run Database Initialization Panel (shown only when no local/bundled DB exists) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,10" Padding="14,11"
+                Visibility="{Binding ShowFirstRunInitPanel, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+                <Grid>
+                    <StackPanel>
+                        <TextBlock Text="Driver database required" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="Download the latest driver information to check this computer for compatible updates." FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5"/>
+                        <WrapPanel>
+                            <TextBlock Text="{Binding PendingDatabaseSizeDisplay, StringFormat='Database size: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,16,0"/>
+                            <TextBlock Text="{Binding PendingDatabaseRevisionDisplay, StringFormat='Source: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,16,0"/>
+                            <TextBlock Text="Transfer method: Peer-to-peer" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        </WrapPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Content="Download &amp; Scan" Command="{Binding ApproveAndDownloadIndexCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
+                        <Button Content="Cancel" Command="{Binding DismissFirstRunInitCommand}" Style="{StaticResource SubtleButton}"/>
+                    </StackPanel>
+                </Grid>
+                <Expander Header="Privacy &amp; network details" Margin="0,6,0,0" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}">
+                    <TextBlock Text="Only compact SDI index files (Index/SDI/DP_*.bin) are selected — the full offline driverpack collection is never downloaded automatically. Peer-to-peer transfers may expose your public IP address to peers and upload downloaded pieces while active. All P2P activity stops immediately on completion or cancellation (no background seeding). Your local hardware inventory is never uploaded."
+                               TextWrapping="Wrap" Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource TextMutedBrush}"/>
+                </Expander>
+            </StackPanel>
+        </Border>
+
+        <!-- Compact Professional Active Download Manager -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,10" Padding="14,11"
+                Visibility="{Binding IsTransferActive, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+                <TextBlock Text="{Binding ActiveTransferHeadline}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                <Grid Margin="0,0,0,4">
+                    <TextBlock Text="{Binding ActiveTransferSizeSummary}" Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Left"/>
+                    <TextBlock Text="{Binding ActiveTransferPercentDisplay}" Style="{StaticResource MonoDataText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}" HorizontalAlignment="Right"/>
+                </Grid>
+                <ProgressBar Value="{Binding DownloadProgressPercent}" Minimum="0" Maximum="100" IsIndeterminate="{Binding IsTransferIndeterminate}" Height="6" Margin="0,0,0,6"/>
+                <Grid>
+                    <TextBlock Text="{Binding ActiveTransferMetaLine}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="Pause" Command="{Binding PauseTransferCommand}" Visibility="{Binding ShowPauseButton, Converter={StaticResource BoolToVis}}" Style="{StaticResource SubtleButton}" Padding="9,3" Margin="0,0,6,0"/>
+                        <Button Content="Resume" Command="{Binding ResumeTransferCommand}" Visibility="{Binding ShowResumeButton, Converter={StaticResource BoolToVis}}" Style="{StaticResource PrimaryButton}" Padding="9,3" Margin="0,0,6,0"/>
+                        <Button Content="Cancel" Command="{Binding CancelActiveOperationCommand}" IsEnabled="{Binding CanCancelTransfer}" Style="{StaticResource SubtleButton}" Padding="9,3" Margin="0,0,6,0"/>
+                        <Button Content="Details" Command="{Binding ToggleTransferDetailsCommand}" Style="{StaticResource SubtleButton}" Padding="9,3" Margin="0,0,6,0"/>
+                        <Button Content="Queue" Command="{Binding ToggleQueueExpandedCommand}" Visibility="{Binding HasDownloadQueueItems, Converter={StaticResource BoolToVis}}" Style="{StaticResource SubtleButton}" Padding="9,3"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Expandable Transfer Technical Details -->
+                <Border Style="{StaticResource SubTileCard}" Margin="0,8,0,0" Padding="10,8"
+                        Visibility="{Binding IsTransferDetailsExpanded, Converter={StaticResource BoolToVis}}">
+                    <UniformGrid Columns="3">
+                        <TextBlock Text="{Binding TransferRevisionDisplay, StringFormat='Revision: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2"/>
+                        <TextBlock Text="{Binding TransferPackFileDisplay, StringFormat='DriverPack: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2" TextTrimming="CharacterEllipsis" ToolTip="{Binding TransferPackFileDisplay}"/>
+                        <TextBlock Text="{Binding TransferPeersDisplay, StringFormat='Peers: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2"/>
+                        <TextBlock Text="{Binding TransferPayloadDisplay, StringFormat='Selected Payload: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2"/>
+                        <TextBlock Text="{Binding TransferUploadSpeedDisplay, StringFormat='Upload Speed: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2"/>
+                        <TextBlock Text="{Binding TransferDurationDisplay, StringFormat='Duration: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2"/>
+                        <TextBlock Text="{Binding TransferHashFailsDisplay, StringFormat='Hash Fails: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2"/>
+                        <TextBlock Text="{Binding DefaultCacheDirectory, StringFormat='Cache: {0}'}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2" TextTrimming="CharacterEllipsis" ToolTip="{Binding DefaultCacheDirectory}"/>
+                    </UniformGrid>
+                </Border>
+
+                <!-- Expandable Download Queue -->
+                <Border Style="{StaticResource SubTileCard}" Margin="0,8,0,0" Padding="8"
+                        Visibility="{Binding IsQueueExpanded, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <TextBlock Text="Download Queue" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Clear Completed" Command="{Binding ClearCompletedQueueCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" FontSize="11" Margin="0,0,6,0"/>
+                                <Button Content="Cancel All" Command="{Binding CancelAllQueueCommand}" Style="{StaticResource SubtleButton}" Padding="8,2" FontSize="11"/>
+                            </StackPanel>
+                        </Grid>
+                        <DataGrid ItemsSource="{Binding DownloadQueue}" MaxHeight="160" IsReadOnly="True" AutoGenerateColumns="False" VirtualizingPanel.IsVirtualizing="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Device" Binding="{Binding DeviceName}" Width="1.6*"/>
+                                <DataGridTextColumn Header="Package Size" Binding="{Binding PackageSizeDisplay}" Width="125"/>
+                                <DataGridTextColumn Header="Progress" Binding="{Binding ProgressPercent, StringFormat='{}{0:F1}%'}" Width="78"/>
+                                <DataGridTextColumn Header="State" Binding="{Binding StateDisplay}" Width="120"/>
+                                <DataGridTextColumn Header="Details" Binding="{Binding DetailMessage}" Width="1.6*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Compact Ready-to-Install Confirmation Panel (never auto-installs when download reaches 100%) -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,10" Padding="14,11"
+                Visibility="{Binding ShowReadyToInstallPanel, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="Verified Drivers Ready to Install" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}"/>
+                    <TextBlock Text="{Binding ReadyToInstallSummary}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="Install Verified Drivers" Click="OnInstallVerifiedClick" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
+                    <Button Content="Install Later" Command="{Binding InstallLaterCommand}" Style="{StaticResource SubtleButton}" Margin="0,0,6,0"/>
+                    <Button Content="Cancel" Command="{Binding CancelReadyToInstallCommand}" Style="{StaticResource SubtleButton}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 7 Primary Tabs -->
+        <Border Style="{StaticResource PulseCard}" Margin="0,0,0,10" Padding="12">
+            <TabControl SelectedIndex="{Binding SelectedTabIndex}">
+                <!-- Tab 0: Overview -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.Overview}">
+                    <StackPanel Margin="0,10,0,0">
+                        <UniformGrid Columns="6" Margin="-4,0,-4,10">
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="Recommended" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding HealthSummary.RecommendedUpdatesCount}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="Available" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding HealthSummary.OptionalUpdatesCount}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="Manual Review" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding HealthSummary.ManualReviewCount}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Loc.Drivers.Stat.Missing}" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding HealthSummary.MissingDriversCount}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource StatusCriticalBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Loc.Drivers.Stat.Problems}" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding HealthSummary.DriverProblemsCount}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource SubTileCard}" Margin="4">
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Loc.Drivers.Stat.UpToDate}" Style="{StaticResource KpiLabelText}"/>
+                                    <TextBlock Text="{Binding HealthSummary.UpToDateCount}" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource StatusHealthyBrush}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <Border Style="{StaticResource SubTileCard}" Padding="11,9" Margin="0,0,0,8">
+                            <StackPanel>
+                                <Grid>
+                                    <StackPanel>
+                                        <TextBlock Text="SDI Database &amp; Cache Management" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <WrapPanel Margin="0,2,0,0">
+                                            <TextBlock Text="{Binding IndexMetadata.IndexVersion, StringFormat='Index: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,14,0"/>
+                                            <TextBlock Text="{Binding IndexLastUpdatedDisplay, StringFormat='Updated: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,14,0"/>
+                                            <TextBlock Text="{Binding CacheSizeDisplay, StringFormat='Total Cache: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                    <CheckBox Content="Allow P2P SDI sync (discloses IP/bandwidth)" IsChecked="{Binding AllowPeerToPeerOptIn}" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5"/>
+                                </Grid>
+                                <WrapPanel Margin="0,6,0,6">
+                                    <TextBlock Text="{Binding CacheAudit.VerifiedDisplay, StringFormat='Verified: {0}'}" FontSize="11" Foreground="{DynamicResource StatusHealthyBrush}" Margin="0,0,14,0"/>
+                                    <TextBlock Text="{Binding CacheAudit.IncompleteDisplay, StringFormat='Incomplete: {0}'}" FontSize="11" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,0,14,0"/>
+                                    <TextBlock Text="{Binding CacheAudit.DuplicateDisplay, StringFormat='Duplicates: {0}'}" FontSize="11" Foreground="{DynamicResource StatusWarningBrush}" Margin="0,0,14,0"/>
+                                    <TextBlock Text="{Binding CacheAudit.TemporaryDisplay, StringFormat='Temp: {0}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,14,0"/>
+                                    <TextBlock Text="{Binding CacheAudit.ReclaimableDisplay, StringFormat='Reclaimable: {0}'}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}"/>
+                                </WrapPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Clean Temporary Files" Click="OnCleanTempCacheClick" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource SubtleButton}" Padding="9,3" FontSize="11" Margin="0,0,6,0"/>
+                                    <Button Content="Remove Verified Duplicates" Click="OnRemoveDuplicateCacheClick" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource SubtleButton}" Padding="9,3" FontSize="11" Margin="0,0,6,0"/>
+                                    <Button Content="Clear Download Cache" Click="OnClearDownloadCacheClick" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource SubtleButton}" Padding="9,3" FontSize="11"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Tab 1: Available Updates (Clean 7-column table + separate Manual Review collapsible group) -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.Updates}">
+                    <StackPanel Margin="0,10,0,0">
+                        <Grid Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                                <Button Content="Select Recommended" Command="{Binding SelectRecommendedCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                                <Button Content="Select Eligible" Command="{Binding SelectEligibleUpdatesCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                                <Button Content="Select None" Command="{Binding SelectNoneCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
+                                <Button Content="{DynamicResource Loc.Drivers.IgnoreVersionBtn}" Command="{Binding IgnoreSelectedVersionCommand}" Style="{StaticResource SubtleButton}" Padding="9,4" FontSize="11.5"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="Download Selected" Click="OnDownloadSelectedClick" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource SubtleButton}" Margin="0,0,6,0"/>
+                                <Button Content="Download &amp; Install" Click="OnDownloadAndInstallClick" IsEnabled="{Binding CanStartBatchOperation}" Style="{StaticResource PrimaryButton}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <DataGrid ItemsSource="{Binding AvailableUpdatesList}" SelectedItem="{Binding SelectedDriver}" MaxHeight="250" IsReadOnly="False" AutoGenerateColumns="False" VirtualizingPanel.IsVirtualizing="True">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="View Technical Details" Command="{Binding OpenTechnicalDetailsCommand}" CommandParameter="{Binding SelectedDriver}"/>
+                                    <MenuItem Header="Copy Selected Device Info" Click="OnCopyDeviceInfoClick"/>
+                                    <MenuItem Header="Backup Current Driver" Command="{Binding BackupSelectedDriverCommand}"/>
+                                    <MenuItem Header="Ignore This Version" Command="{Binding IgnoreSelectedVersionCommand}"/>
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
+                            <DataGrid.Columns>
+                                <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelectedForInstall, UpdateSourceTrigger=PropertyChanged}" Width="34"/>
+                                <DataGridTextColumn Header="Device" Binding="{Binding Device.DeviceName}" IsReadOnly="True" Width="1.8*" MinWidth="160">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                            <Setter Property="ToolTip" Value="{Binding RecommendationReason}"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn Header="Installed Version" Binding="{Binding Device.DriverVersion, TargetNullValue='None'}" IsReadOnly="True" Width="125" MinWidth="105"/>
+                                <DataGridTextColumn Header="Available Version" Binding="{Binding AvailablePackage.Version, TargetNullValue='N/A'}" IsReadOnly="True" Width="125" MinWidth="105"/>
+                                <DataGridTextColumn Header="Download Size" Binding="{Binding DownloadSizeDisplay}" IsReadOnly="True" Width="98" MinWidth="85"/>
+                                <DataGridTextColumn Header="Status" Binding="{Binding StatusDisplay}" IsReadOnly="True" Width="132" MinWidth="122">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                            <Setter Property="ToolTip" Value="{Binding RecommendationReason}"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTemplateColumn Header="Action" Width="88" MinWidth="82" IsReadOnly="True">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="{Binding ActionDisplay}" Click="OnRowActionClick" Style="{StaticResource SubtleButton}" Padding="8,2" FontSize="11"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <!-- Separate Collapsible Manual Review Group (never auto-selected) -->
+                        <Expander Margin="0,10,0,0" IsExpanded="False" Visibility="{Binding HasManualReviewItems, Converter={StaticResource BoolToVis}}">
+                            <Expander.Header>
+                                <TextBlock Text="{Binding HealthSummary.ManualReviewCount, StringFormat='Manual Review Required ({0}) — excluded from automatic bulk selection'}"
+                                           FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource StatusWarningBrush}"/>
+                            </Expander.Header>
+                            <StackPanel Margin="0,6,0,0">
+                                <TextBlock Text="These candidates are OEM-specific, high-risk chipset/security components, Compatible-ID-only matches, or older-dated packages. Review details before manually selecting."
+                                           FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <DataGrid ItemsSource="{Binding ManualReviewList}" SelectedItem="{Binding SelectedDriver}" MaxHeight="200" IsReadOnly="False" AutoGenerateColumns="False" VirtualizingPanel.IsVirtualizing="True">
+                                    <DataGrid.Columns>
+                                        <DataGridCheckBoxColumn Header="" Binding="{Binding IsSelectedForInstall, UpdateSourceTrigger=PropertyChanged}" Width="34"/>
+                                        <DataGridTextColumn Header="Device" Binding="{Binding Device.DeviceName}" IsReadOnly="True" Width="1.6*" MinWidth="150"/>
+                                        <DataGridTextColumn Header="Installed Version" Binding="{Binding Device.DriverVersion, TargetNullValue='None'}" IsReadOnly="True" Width="120"/>
+                                        <DataGridTextColumn Header="Available Version" Binding="{Binding AvailablePackage.Version, TargetNullValue='N/A'}" IsReadOnly="True" Width="120"/>
+                                        <DataGridTextColumn Header="Download Size" Binding="{Binding DownloadSizeDisplay}" IsReadOnly="True" Width="95"/>
+                                        <DataGridTextColumn Header="Status" Binding="{Binding StatusDisplay}" IsReadOnly="True" Width="128" MinWidth="122"/>
+                                        <DataGridTemplateColumn Header="Action" Width="88" IsReadOnly="True">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="Review" Click="OnRowActionClick" Style="{StaticResource SubtleButton}" Padding="8,2" FontSize="11"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Tab 2: Missing Drivers -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.Missing}">
+                    <DataGrid ItemsSource="{Binding MissingDriversList}" SelectedItem="{Binding SelectedDriver}" MaxHeight="290" Margin="0,10,0,0" IsReadOnly="True" AutoGenerateColumns="False" VirtualizingPanel.IsVirtualizing="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Device" Binding="{Binding Device.DeviceName}" Width="1.6*"/>
+                            <DataGridTextColumn Header="Category" Binding="{Binding Device.Category}" Width="125"/>
+                            <DataGridTextColumn Header="Problem Code" Binding="{Binding Device.ProblemCode}" Width="105"/>
+                            <DataGridTextColumn Header="Available Package" Binding="{Binding AvailablePackage.Version, TargetNullValue='No Match'}" Width="130"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="125"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+
+                <!-- Tab 3: Driver Problems -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.Problems}">
+                    <DataGrid ItemsSource="{Binding ProblemDriversList}" SelectedItem="{Binding SelectedDriver}" MaxHeight="290" Margin="0,10,0,0" IsReadOnly="True" AutoGenerateColumns="False" VirtualizingPanel.IsVirtualizing="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Device" Binding="{Binding Device.DeviceName}" Width="1.5*"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="130"/>
+                            <DataGridTextColumn Header="Problem Code" Binding="{Binding Device.ProblemCode}" Width="105"/>
+                            <DataGridTextColumn Header="Details" Binding="{Binding RecommendationReason}" Width="2.2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+
+                <!-- Tab 4: Installed Drivers -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.Installed}">
+                    <DataGrid ItemsSource="{Binding FilteredDrivers}" SelectedItem="{Binding SelectedDriver}" MaxHeight="300" Margin="0,10,0,0" IsReadOnly="True" AutoGenerateColumns="False" VirtualizingPanel.IsVirtualizing="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Device" Binding="{Binding Device.DeviceName}" Width="1.7*"/>
+                            <DataGridTextColumn Header="Provider" Binding="{Binding Device.DriverProvider, TargetNullValue='Microsoft'}" Width="1.1*"/>
+                            <DataGridTextColumn Header="Version" Binding="{Binding Device.DriverVersion, TargetNullValue='None'}" Width="125"/>
+                            <DataGridTextColumn Header="INF" Binding="{Binding Device.InfFileName, TargetNullValue='N/A'}" Width="115"/>
+                            <DataGridTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="128"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+
+                <!-- Tab 5: Backup & Restore -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.BackupRestore}">
+                    <StackPanel Margin="0,10,0,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Button Content="{DynamicResource Loc.Drivers.BackupCurrentBtn}" Command="{Binding BackupSelectedDriverCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,6,0"/>
+                            <Button Content="{DynamicResource Loc.Drivers.RestoreBackupBtn}" Click="OnRestoreBackupClick" Style="{StaticResource SubtleButton}" Margin="0,0,6,0"/>
+                            <Button Content="{DynamicResource Loc.Drivers.DeleteBackupBtn}" Click="OnDeleteBackupClick" Style="{StaticResource SubtleButton}"/>
+                        </StackPanel>
+                        <DataGrid ItemsSource="{Binding Backups}" SelectedItem="{Binding SelectedBackup}" MaxHeight="240" IsReadOnly="True" AutoGenerateColumns="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Backup ID" Binding="{Binding BackupId}" Width="105"/>
+                                <DataGridTextColumn Header="Device" Binding="{Binding DeviceName}" Width="1.6*"/>
+                                <DataGridTextColumn Header="Version" Binding="{Binding Version}" Width="125"/>
+                                <DataGridTextColumn Header="INF" Binding="{Binding InfFileName}" Width="115"/>
+                                <DataGridTextColumn Header="Created (UTC)" Binding="{Binding CreatedUtc, StringFormat='yyyy-MM-dd HH:mm'}" Width="135"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Tab 6: History -->
+                <TabItem Header="{DynamicResource Loc.Drivers.Tab.History}">
+                    <DataGrid ItemsSource="{Binding InstallHistory}" MaxHeight="290" Margin="0,10,0,0" IsReadOnly="True" AutoGenerateColumns="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Time (UTC)" Binding="{Binding TimestampUtc, StringFormat='yyyy-MM-dd HH:mm'}" Width="130"/>
+                            <DataGridTextColumn Header="Device" Binding="{Binding DeviceName}" Width="1.5*"/>
+                            <DataGridTextColumn Header="Previous" Binding="{Binding PreviousVersion, TargetNullValue='None'}" Width="110"/>
+                            <DataGridTextColumn Header="Target" Binding="{Binding TargetVersion}" Width="110"/>
+                            <DataGridTextColumn Header="Outcome" Binding="{Binding Outcome}" Width="120"/>
+                            <DataGridTextColumn Header="Details" Binding="{Binding Details}" Width="1.8*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+            </TabControl>
+        </Border>
+
+        <!-- Redesigned Collapsed-by-Default Side-by-Side Driver Technical Details -->
+        <Border Style="{StaticResource PulseCard}" Padding="13,10">
+            <Expander Header="Driver Technical Details" IsExpanded="{Binding IsTechnicalDetailsExpanded}">
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left Column: Device & Installed Driver -->
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Installed Driver &amp; Device" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding SelectedDriver.Device.DeviceName, StringFormat='Device: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding SelectedDriver.Device.Manufacturer, StringFormat='Manufacturer: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0"/>
+                        <TextBlock Text="{Binding SelectedDriver.Device.DriverProvider, StringFormat='Provider: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock Text="{Binding SelectedDriver.Device.DriverVersion, StringFormat='Installed Version: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,0"/>
+                        <TextBlock Text="{Binding SelectedDriver.InstalledDateDisplay, StringFormat='Installed Date: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock Text="{Binding SelectedDriver.Device.InfFileName, StringFormat='INF: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{Binding SelectedDriver.InstalledSignatureDisplay, StringFormat='Installed Signature: {0}'}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+
+                    <!-- Right Column: Available Driver, Security & Hardware IDs -->
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Available Package, Compatibility &amp; Security" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimaryBrush}" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding SelectedDriver.AvailablePackage.Version, TargetNullValue='No matching package', StringFormat='Available Version: {0}'}" Style="{StaticResource MonoDataText}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{Binding SelectedDriver.AvailableDateDisplay, StringFormat='Available Date: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock Text="{Binding SelectedDownloadSizeText, StringFormat='Package Size: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding SelectedDriver.MatchTierDisplay, StringFormat='Match Type: {0}'}" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <TextBlock Text="{Binding SelectedDriver.IndexSignatureDisplay, StringFormat='Index Signature: {0}'}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        <TextBlock Text="{Binding SelectedDriver.PackageVerificationDisplay, StringFormat='Package Verification: {0}'}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding SelectedDriver.RecommendationReason}" FontSize="11.5" Foreground="{DynamicResource AccentPrimaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <Grid Margin="0,6,0,0">
+                            <TextBlock Text="Hardware IDs:" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                            <Button Content="Copy IDs" Click="OnCopyHwidsClick" HorizontalAlignment="Right" Style="{StaticResource SubtleButton}" Padding="7,2" FontSize="10.5"/>
+                        </Grid>
+                        <TextBlock Text="{Binding SelectedHardwareIdsText}" Style="{StaticResource MonoDataText}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Grid>
+            </Expander>
+        </Border>
+    </StackPanel>
+</UserControl>

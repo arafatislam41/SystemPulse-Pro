@@ -3,6 +3,11 @@
 **SystemPulse Pro** original source code is licensed under the **MIT License** (`© 2026 Md. Arafat Islam`).
 Third-party libraries, bundled command-line tools, and upstream algorithmic adaptations remain owned by their respective authors under their original licenses. SystemPulse Pro does **not** claim that third-party components are MIT licensed.
 
+### Snappy Driver Installer (SDI) — Compatible Index Format & Optional External Tool
+- **Project:** Snappy Driver Installer (`https://sdi-tool.org/`, SVN: `http://svn.code.sf.net/p/snappy-driver-installer/code/trunk/`)
+- **License:** GNU General Public License v3.0 (GPL-3.0)
+- **Integration Boundary:** SystemPulse Pro's Driver Manager (`SdiDriverIndexProvider`, `SdiTextIndexParser`) is a clean-room MIT-licensed implementation that reads compatible SDI text/JSON index data and invokes user-supplied external SDI Lite binaries strictly out-of-process via documented CLI switches. Zero GPL v3 source code is copied into SystemPulse Pro's MIT codebase. Driverpacks (`DP_*.7z`) are not bundled with SystemPulse Pro and retain their respective vendor/upstream redistribution terms.
+
 ---
 
 ## 1. Bundled & Linked Dependencies
@@ -14,6 +19,9 @@ Third-party libraries, bundled command-line tools, and upstream algorithmic adap
 | **Vortice.Direct3D11 / DXGI / D3DCompiler** | `3.8.3` | MIT | Amer Koleci (Vortice.Windows) | Managed bindings to system `d3d11.dll`, `dxgi.dll`, `d3dcompiler_47.dll` inside `SystemPulsePro.Worker` |
 | **Microsoft.Data.Sqlite / SQLite** | `10.0.*` / Public Domain | MIT / Public Domain | Microsoft & SQLite Authors | Local WAL telemetry, energy & diagnostic run history |
 | **CommunityToolkit.Mvvm** | `8.4.2` | MIT | .NET Foundation | Source-generated MVVM commands & observables |
+| **SharpCompress** | `0.50.12` | MIT | Adam Hathcock & Contributors | Pure-C# LZMA1 decompression (`SdiBinaryIndexReader`) and selective `.7z` driverpack extraction (`SdiDriverIndexProvider`) |
+| **MonoTorrent** (`Mono.Nat`, `ReusableTasks`) | `3.0.2` (`3.0.0`, `4.0.0`) | MIT | Alan McGovern & MonoTorrent Contributors | Isolated, lazy-loaded BitTorrent client (`MonoTorrentSdiDownloadService`) for selective opt-in SDI index and driverpack acquisition |
+| **7-Zip Reduced Console (`7zr.exe`)** | `26.04` (`2026-10-05`) | **Public Domain** | Igor Pavlov (`7-zip.org`) | Bundled unmodified out-of-process CLI under `tools/7zip/` (`.7z` format only, no unRAR code), SHA-256 pinned for high-performance solid DriverPack extraction |
 | **Smartmontools (`smartctl.exe`)** | `7.5 (r5714)` | **GNU GPLv2** | Smartmontools Project | Bundled unmodified out-of-process CLI under `tools/smartmontools/` with `COPYING.txt` and `SOURCE_OFFER.txt` |
 
 ## 2. Permissive Upstream Source Adaptations (v1.1.3 & v1.2.0)
@@ -42,6 +50,11 @@ The following projects were inspected at pinned commits and **excluded from sour
 7. **Optional External Tools (Not Bundled)**:
    - **PawnIO** (`v2.2.0`, `pawnio.eu`, Freeware signed binary / GPLv2 source): Never bundled; downloaded and installed only with explicit user approval and SHA-256 + Authenticode verification.
    - **Microsoft DiskSpd** (MIT source / Microsoft EULA binary): Prebuilt binary is not redistributed.
+
+### Snappy Driver Installer (SDI) — Compatible Index Format & Optional External Tool
+- **Project:** Snappy Driver Installer (`https://sdi-tool.org/`, SVN: `http://svn.code.sf.net/p/snappy-driver-installer/code/trunk/`)
+- **License:** GNU General Public License v3.0 (GPL-3.0)
+- **Integration Boundary:** SystemPulse Pro's Driver Manager (`SdiDriverIndexProvider`, `SdiTextIndexParser`) is a clean-room MIT-licensed implementation that reads compatible SDI text/JSON index data and invokes user-supplied external SDI Lite binaries strictly out-of-process via documented CLI switches. Zero GPL v3 source code is copied into SystemPulse Pro's MIT codebase. Driverpacks (`DP_*.7z`) are not bundled with SystemPulse Pro and retain their respective vendor/upstream redistribution terms.
 
 ---
 

@@ -74,9 +74,19 @@ public sealed class GitHubReleaseUpdateService : IApplicationUpdateService, IDis
             Path.GetFullPath(dataDirectoryOverride ?? ResolveDefaultDataDirectory(_applicationDirectory, IsPortableMode)));
         _stagingRootDirectory = Path.Combine(_dataDirectory, "UpdateStaging");
 
-        _installedVersion = SemanticVersion.TryParse(installedVersionOverride ?? AppIdentity.Version, out var parsed)
-            ? parsed
-            : new SemanticVersion(1, 2, 2);
+        var entryAsm = global::System.Reflection.Assembly.GetEntryAssembly();
+        string? runtimeInfoVer = entryAsm is null
+            ? null
+            : global::System.Reflection.CustomAttributeExtensions
+                .GetCustomAttribute<global::System.Reflection.AssemblyInformationalVersionAttribute>(entryAsm)?
+                .InformationalVersion;
+        _installedVersion = SemanticVersion.TryParse(installedVersionOverride, out var parsedOverride)
+            ? parsedOverride
+            : SemanticVersion.TryParse(runtimeInfoVer, out var parsedRuntime)
+                ? parsedRuntime
+                : SemanticVersion.TryParse(AppIdentity.Version, out var parsedIdentity)
+                    ? parsedIdentity
+                    : new SemanticVersion(1, 4, 0, "beta");
 
         if (customHttpHandler is not null)
         {

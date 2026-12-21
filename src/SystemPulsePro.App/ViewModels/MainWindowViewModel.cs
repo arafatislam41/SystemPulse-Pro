@@ -139,7 +139,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         SoftwareUpdateViewModel? softwareUpdateVm = null,
         StorageHealthHistoryViewModel? storageHistoryVm = null,
         CrashAnalyzerViewModel? crashAnalyzerVm = null,
-        PcInspectionViewModel? pcInspectionVm = null)
+        PcInspectionViewModel? pcInspectionVm = null,
+        DriverManagerViewModel? driverManagerVm = null)
     {
         _coordinator = coordinator;
         _settingsService = settingsService;
@@ -152,6 +153,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         AccessPanel.CurrentModuleKeyProvider = () => CurrentModule.ModuleKey;
         AccessPanel.NavigateToDiagnosticsAsync = () => NavigateByKeyAsync("diagnostics");
         dashboardVm.NavigateToModuleAsync = NavigateByKeyAsync;
+        if (driverManagerVm is not null)
+        {
+            dashboardVm.AttachDriverManager(driverManagerVm, async tabIndex =>
+            {
+                driverManagerVm.OpenFilteredTab(tabIndex);
+                await NavigateByKeyAsync("driver-manager");
+            });
+        }
 
         // Section 4 Organizational Tree Navigation — Exact 27 distinct modules (0 duplicates, 0 removed)
         var overviewNode = new NavigationNode("dashboard", "Nav.Dashboard", "\uE80F", _localization, dashboardVm);
@@ -197,6 +206,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         var systemPowerCat = new NavigationNode("system-power", "Nav.Cat.SystemPower", "\uE770", _localization, isExpanded: false);
         systemPowerCat.AddChild("hwinfo", "Nav.HwInfo", "\uE770", hwInfoVm, _localization);
         systemPowerCat.AddChild("power", "Nav.Power", "\uE945", powerVm, _localization);
+        if (driverManagerVm is not null)
+            systemPowerCat.AddChild("driver-manager", "Nav.DriverManager", "\uE90F", driverManagerVm, _localization);
         NavigationTree.Add(systemPowerCat);
 
         var analyticsCat = new NavigationNode("analytics", "Nav.Cat.HistoryAlertsReports", "\uE9D2", _localization, isExpanded: false);

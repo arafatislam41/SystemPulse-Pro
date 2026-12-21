@@ -116,6 +116,11 @@
             <DataTemplate DataType="{x:Type vm:PcInspectionViewModel}">
                 <views:PcInspectionView/>
             </DataTemplate>
+
+            <!-- v1.4.0 Integrated Driver Manager -->
+            <DataTemplate DataType="{x:Type vm:DriverManagerViewModel}">
+                <views:DriverManagerView/>
+            </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

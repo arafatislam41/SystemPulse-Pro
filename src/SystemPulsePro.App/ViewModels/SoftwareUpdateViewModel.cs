@@ -45,6 +45,8 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
     [ObservableProperty] private bool _canDownload;
     [ObservableProperty] private bool _canRetry;
     [ObservableProperty] private bool _canInstall;
+    [ObservableProperty] private bool _hasManualDownloadUrl;
+    [ObservableProperty] private string _manualDownloadUrl = string.Empty;
     [ObservableProperty] private double _downloadPercent;
     [ObservableProperty] private string _downloadMetricsText = string.Empty;
     [ObservableProperty] private bool _authorizeStandardModeRelaunch = true;
@@ -144,6 +146,8 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
         CanDownload = false;
         CanRetry = false;
         CanInstall = false;
+        HasManualDownloadUrl = false;
+        ManualDownloadUrl = string.Empty;
         IsPaused = false;
         StatusKind = UpdateStatusKind.Checking;
         StatusSummary = _localization.Get("Update.Status.Checking");
@@ -185,6 +189,12 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
             {
                 VerificationStatusText = result.StatusMessage;
                 CanRetry = true;
+                if (!string.IsNullOrWhiteSpace(result.ReleaseUrl) &&
+                    result.ReleaseUrl.StartsWith("https://github.com/arafatislam41/SystemPulse-Pro/releases/", StringComparison.OrdinalIgnoreCase))
+                {
+                    ManualDownloadUrl = result.ReleaseUrl;
+                    HasManualDownloadUrl = true;
+                }
             }
             else if (result.Status is UpdateStatusKind.Offline or UpdateStatusKind.Error or UpdateStatusKind.RateLimited)
             {
@@ -209,6 +219,24 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
     }
 
     [RelayCommand]
+    public void OpenOfficialReleasePage()
+    {
+        if (string.IsNullOrWhiteSpace(ManualDownloadUrl) ||
+            !ManualDownloadUrl.StartsWith("https://github.com/arafatislam41/SystemPulse-Pro/releases/", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = ManualDownloadUrl,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    [RelayCommand]
     public async Task DownloadUpdateAsync()
     {
         if (IsDownloading || _latestCheck is null || !_latestCheck.IsManifestCryptographicallyVerified)
@@ -220,6 +248,8 @@ public sealed partial class SoftwareUpdateViewModel : ObservableObject, IDisposa
         CanDownload = false;
         CanRetry = false;
         CanInstall = false;
+        HasManualDownloadUrl = false;
+        ManualDownloadUrl = string.Empty;
         StatusKind = UpdateStatusKind.Downloading;
 
         _activeOpCts?.Dispose();

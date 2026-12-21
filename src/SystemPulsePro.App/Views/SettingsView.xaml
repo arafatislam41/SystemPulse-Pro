@@ -125,6 +125,9 @@
                         <Button Content="{DynamicResource Loc.Update.DownloadBtn}" Command="{Binding DownloadUpdateCommand}"
                                 Style="{StaticResource PrimaryButton}" Padding="11,6" FontSize="11.5" Margin="0,0,6,0"
                                 Visibility="{Binding CanDownload, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="Download Manually (GitHub)" Command="{Binding OpenOfficialReleasePageCommand}"
+                                Style="{StaticResource PrimaryButton}" Padding="11,6" FontSize="11.5" Margin="0,0,6,0"
+                                Visibility="{Binding HasManualDownloadUrl, Converter={StaticResource BoolToVis}}"/>
                         <Button Content="{DynamicResource Loc.Update.PauseBtn}" Command="{Binding PauseDownloadCommand}"
                                 Style="{StaticResource SubtleButton}" Padding="10,6" FontSize="11.5" Margin="0,0,6,0"
                                 Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}"/>
