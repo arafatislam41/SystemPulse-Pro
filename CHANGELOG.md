@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.1-beta] — 2026-12-21 (Public Beta — Stability & Update Reliability)
+
+### Fixed & Improved
+- **Updater Detection & Experience**: Defaulted newly installed Beta builds to the Beta update channel while preserving explicit Stable preferences; separated update discovery from unsigned-binary automatic installation eligibility; populated actual GitHub Release asset sizes (`PackageSizeBytes`); added **Include Beta Updates** toggle, **Download Manually (GitHub)** action, **Remind Me Later** (24h snooze), **Skip This Version**, and optional Stable-channel Beta availability notice.
+- **Installer Process Isolation (`InstallerEngine`)**: Scoped `StopRunningAppInstances(targetInstallDirectory)` strictly to executables running inside the target installation directory so Setup never terminates unrelated Portable Edition instances or parallel worker processes (`exit code -1` fix).
+- **Benchmark Worker & Supervisor Hardening**: Replaced ThreadPool `Parallel.For` + `Barrier` in `CpuBenchmarkEngine` with dedicated OS threads (`RunOnDedicatedThreads`), added continuous `WorkerIpc.TouchLiveness()` updates, guarded `WorkerIpc.Emit` against closed-pipe shutdown races, and awaited deterministic `WaitForExitAsync` + `stderr` drain with full exit diagnostics in `SafetySupervisorService`.
+- **CI Modernization**: Updated GitHub Actions workflows to Node 24-native verified commit pins (`actions/checkout@v7.0.1`, `actions/setup-dotnet@v6.1.0`).
+
+---
+
+## [1.4.0-beta] — 2026-12-21 (Public Beta — Integrated Driver Manager)
+
+### Added
+- **Integrated Driver Manager**: Built-in 68-file offline Snappy Driver Installer (`SDI_x64_R2611`) database under canonical `Data/SdiIndexes/` with SHA-256 `index_manifest.json` for zero-network first-launch scanning, selective on-demand `DP_*.7z` downloads via isolated MonoTorrent with interior + boundary SHA-1 piece verification, SHA-256-pinned Public Domain `7zr.exe` native extraction, Windows `WinVerifyTrust` + `CryptCAT` per-file signature verification, pre-install OEM backups, post-reboot `RestartPending → Installed` history reconciliation, 24-hour throttled index update checks, Google Drive fast index mirror support, and Cache Management.
+
+---
+
 ## [1.3.0-beta] — 2026-12-20 (Public Beta)
 
 ### Added

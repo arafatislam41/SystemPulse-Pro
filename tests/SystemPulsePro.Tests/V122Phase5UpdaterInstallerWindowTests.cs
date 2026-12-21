@@ -516,6 +516,107 @@ public sealed class V122Phase5UpdaterInstallerWindowTests : IDisposable
             Task.FromResult(fn(request));
     }
 
+    [Fact]
+    public void V141_SemanticVersionAndBetaDefaults_EnforceExactOrdering()
+    {
+        Assert.True(SemanticVersion.Parse("1.4.1-beta") > SemanticVersion.Parse("1.4.0-beta"));
+        Assert.True(SemanticVersion.Parse("1.4.1-beta") > SemanticVersion.Parse("1.4.0"));
+        Assert.True(SemanticVersion.Parse("1.4.1-beta") > SemanticVersion.Parse("1.3.0-beta"));
+        Assert.True(SemanticVersion.Parse("1.4.1-beta") > SemanticVersion.Parse("1.2.2-beta"));
+        Assert.True(SemanticVersion.Parse("1.4.1") > SemanticVersion.Parse("1.4.1-beta"));
+        Assert.Equal(0, SemanticVersion.Parse("1.4.1-beta+3e178d5").CompareTo(SemanticVersion.Parse("v1.4.1-beta")));
+
+        // Newly installed Beta builds default to Beta channel while preserving explicit Stable preferences
+        var defaults = new AppSettings();
+        Assert.Equal(UpdateChannel.Beta, defaults.UpdateChannel);
+    }
+
+    [Fact]
+    public async Task V141_UnsignedBetaRelease_DetectsVersionAndActualAssetSize_WhileBlockingAutoInstall()
+    {
+        const string releasesJson = """
+            [
+              {
+                "tag_name": "v1.4.1-beta",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.4.1-beta",
+                "body": "Stability & Update Reliability improvements",
+                "assets": [
+                  {
+                    "name": "SystemPulsePro-Setup-1.4.1-beta-win-x64.exe",
+                    "size": 156917111,
+                    "browser_download_url": "https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SystemPulsePro-Setup-1.4.1-beta-win-x64.exe"
+                  },
+                  {
+                    "name": "SystemPulsePro-1.4.1-beta-win-x64-portable.zip",
+                    "size": 91890424,
+                    "browser_download_url": "https://github.com/arafatislam41/SystemPulse-Pro/releases/download/v1.4.1-beta/SystemPulsePro-1.4.1-beta-win-x64-portable.zip"
+                  }
+                ]
+              }
+            ]
+            """;
+
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(releasesJson, Encoding.UTF8, "application/json")
+        });
+
+        // 1. Installed v1.4.0-beta on Beta channel -> detects 1.4.1-beta + Setup EXE size, blocks auto-install
+        using var instSvc = new GitHubReleaseUpdateService(new StubAuthVerifier(), new StubSupervisor(), new StubSettings(),
+            customHttpHandler: handler, installedVersionOverride: "1.4.0-beta", portableModeOverride: false);
+        var instRes = await instSvc.CheckForUpdatesAsync(UpdateChannel.Beta);
+        Assert.Equal(UpdateStatusKind.VerificationFailed, instRes.Status);
+        Assert.Equal("1.4.1-beta", instRes.AvailableVersion);
+        Assert.True(instRes.IsUnsignedManualDownloadRequired);
+        Assert.False(instRes.IsManifestCryptographicallyVerified);
+        Assert.Equal(156917111, instRes.PackageSizeBytes);
+        Assert.Equal("https://github.com/arafatislam41/SystemPulse-Pro/releases/tag/v1.4.1-beta", instRes.ReleaseUrl);
+
+        // 2. Portable v1.4.0 on Beta channel -> detects 1.4.1-beta + Portable ZIP size
+        using var portSvc = new GitHubReleaseUpdateService(new StubAuthVerifier(), new StubSupervisor(), new StubSettings(),
+            customHttpHandler: handler, installedVersionOverride: "1.4.0", portableModeOverride: true);
+        var portRes = await portSvc.CheckForUpdatesAsync(UpdateChannel.Beta);
+        Assert.Equal("1.4.1-beta", portRes.AvailableVersion);
+        Assert.Equal(91890424, portRes.PackageSizeBytes);
+
+        // 3. Stable channel excludes Beta pre-release AND surfaces optional NewerBetaVersionNotice
+        using var stableSvc = new GitHubReleaseUpdateService(new StubAuthVerifier(), new StubSupervisor(), new StubSettings(),
+            customHttpHandler: handler, installedVersionOverride: "1.4.0-beta", portableModeOverride: false);
+        var stableRes = await stableSvc.CheckForUpdatesAsync(UpdateChannel.Stable);
+        Assert.Equal(UpdateStatusKind.UpToDate, stableRes.Status);
+        Assert.Null(stableRes.AvailableVersion);
+        Assert.Contains("1.4.1-beta", stableRes.NewerBetaVersionNotice ?? string.Empty);
+
+        // 4. Already on v1.4.1-beta -> UpToDate (never re-offers same version)
+        using var currentSvc = new GitHubReleaseUpdateService(new StubAuthVerifier(), new StubSupervisor(), new StubSettings(),
+            customHttpHandler: handler, installedVersionOverride: "1.4.1-beta", portableModeOverride: false);
+        var curRes = await currentSvc.CheckForUpdatesAsync(UpdateChannel.Beta);
+        Assert.Equal(UpdateStatusKind.UpToDate, curRes.Status);
+        Assert.Null(curRes.AvailableVersion);
+    }
+
+    [Fact]
+    public async Task V141_SkipAndRemindLaterSettings_PersistCleanlyAcrossRestart()
+    {
+        string settingsPath = Path.Combine(_tempDir, $"v141-upd-settings-{Guid.NewGuid():N}.json");
+        var svc = new JsonSettingsService(settingsPath);
+        DateTime snoozeUntil = DateTime.UtcNow.AddHours(24);
+        await svc.SaveAsync(new AppSettings
+        {
+            UpdateChannel = UpdateChannel.Stable,
+            SkippedUpdateVersion = "1.4.1-beta",
+            UpdateReminderSnoozedUntilUtc = snoozeUntil
+        });
+
+        var restarted = new JsonSettingsService(settingsPath);
+        var loaded = await restarted.LoadAsync();
+        Assert.Equal(UpdateChannel.Stable, loaded.UpdateChannel);
+        Assert.Equal("1.4.1-beta", loaded.SkippedUpdateVersion);
+        Assert.NotNull(loaded.UpdateReminderSnoozedUntilUtc);
+    }
+
     private sealed class StubAuthVerifier : IAuthenticodeVerifier
     {
         public AuthenticodeVerificationResult VerifyExecutableSignature(string filePath, string? expectedPublisherSubject = null, string? expectedPublisherThumbprint = null) =>
