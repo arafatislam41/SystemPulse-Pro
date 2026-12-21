@@ -466,7 +466,59 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         await _extractionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => ExtractSelectiveInfPackage(localPackPath, entry.InfRelativePath, stagingDirectory, cancellationToken), cancellationToken).ConfigureAwait(false);
+            var extractProgress = progress is null
+                ? null
+                : new Progress<SevenZipExtractionProgress>(p =>
+                {
+                    progress.Report(new SdiTorrentTransferProgress(
+                        SdiTorrentTransferState.Verifying,
+                        (long)Math.Round(p.Percent),
+                        100,
+                        p.Percent,
+                        0,
+                        0,
+                        p.EstimatedRemaining,
+                        0,
+                        0,
+                        0,
+                        p.StatusMessage));
+                });
+
+            var nativeRes = await NativeSevenZipExtractor.ExtractInfFolderAsync(
+                localPackPath, entry.InfRelativePath, stagingDirectory, extractProgress, cancellationToken).ConfigureAwait(false);
+
+            if (nativeRes.Succeeded)
+                return (true, nativeRes.StagedInfPath, nativeRes.Summary);
+
+            // Preserve SharpCompress as a compatible fallback ONLY if 7zr.exe binary is unavailable (never bypass security rejections!)
+            if (string.Equals(nativeRes.BackendUsed, "Unavailable", StringComparison.OrdinalIgnoreCase))
+            {
+                return await Task.Run(() => ExtractSelectiveInfPackage(localPackPath, entry.InfRelativePath, stagingDirectory, cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
+
+            return (false, null, nativeRes.Summary);
+        }
+        finally
+        {
+            _extractionGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Extracts multiple INF driver packages sharing the same local .7z DriverPack in a SINGLE native 7zr.exe pass,
+    /// avoiding redundant multi-GB solid-block decompression (e.g., AMD GPIO + PSP + SMBUS from DP_Chipset).
+    /// </summary>
+    public async Task<Dictionary<string, SevenZipExtractionResult>> ExtractSharedPackPackagesAsync(
+        string localPackPath,
+        IReadOnlyList<SevenZipMultiInfTarget> targets,
+        IProgress<SevenZipExtractionProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        await _extractionGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await NativeSevenZipExtractor.ExtractMultipleInfFoldersAsync(
+                localPackPath, targets, progress, cancellationToken).ConfigureAwait(false);
         }
         finally
         {

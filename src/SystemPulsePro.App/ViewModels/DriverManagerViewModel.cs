@@ -642,6 +642,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                     packGroup.ExpectedSizeBytes, packGroup.IsAlreadyCached));
             }
         }
+        PersistDownloadQueueSnapshot();
         NotifyTransferButtonStates();
 
         var batchSw = Stopwatch.StartNew();
@@ -668,6 +669,33 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                 foreach (var row in packRows)
                     row.State = ActiveOperationState;
 
+                // Single-pass shared DriverPack extraction when multiple selected drivers share an already-cached .7z pack
+                Dictionary<string, SystemPulsePro.Infrastructure.Drivers.SevenZipExtractionResult>? sharedExtractions = null;
+                if (packGroup.IsAlreadyCached && !string.IsNullOrWhiteSpace(packGroup.CachedFilePath) &&
+                    packRows.Count > 1 && _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiShared)
+                {
+                    var multiTargets = packRows
+                        .Select(r => new SystemPulsePro.Infrastructure.Drivers.SevenZipMultiInfTarget(
+                            r.QueueId,
+                            r.Evaluation.AvailablePackage!.InfRelativePath,
+                            Path.Combine(DefaultCacheDirectory, "staging", r.QueueId)))
+                        .ToList();
+                    var sharedProg = new Progress<SystemPulsePro.Infrastructure.Drivers.SevenZipExtractionProgress>(p =>
+                    {
+                        IsTransferIndeterminate = false;
+                        DownloadProgressPercent = p.Percent;
+                        ActiveTransferPercentDisplay = $"{p.Percent:F1}%";
+                        ActiveTransferMetaLine = $"{p.StatusMessage} · {DriverDisplayFormatting.FormatEta(p.EstimatedRemaining)} · Shared Package {packIdx} of {plan.UniquePackageCount}";
+                        foreach (var pr in packRows)
+                        {
+                            pr.ProgressPercent = p.Percent;
+                            pr.State = DriverQueueItemState.Extracting;
+                        }
+                    });
+                    sharedExtractions = await sdiShared.ExtractSharedPackPackagesAsync(
+                        packGroup.CachedFilePath, multiTargets, sharedProg, _activeOpCts.Token);
+                }
+
                 foreach (var row in packRows)
                 {
                     _activeOpCts.Token.ThrowIfCancellationRequested();
@@ -676,7 +704,12 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                     string? stagedInfPath = null;
                     string dlMsg;
 
-                    if (pkg.RequiresPeerToPeerTransfer &&
+                    if (sharedExtractions is not null && sharedExtractions.TryGetValue(row.QueueId, out var sharedRes))
+                    {
+                        stagedInfPath = sharedRes.Succeeded ? sharedRes.StagedInfPath : null;
+                        dlMsg = sharedRes.Summary;
+                    }
+                    else if (pkg.RequiresPeerToPeerTransfer &&
                         _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiProv)
                     {
                         var tProg = new Progress<SdiTorrentTransferProgress>(p =>
@@ -811,9 +844,33 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             IsTransferIndeterminate = false;
             ActiveOperationState = DriverQueueItemState.Completed;
             UpdateTrayDownloadStatus(null);
+            PersistDownloadQueueSnapshot();
             RefreshCacheSize();
             _operationGate.Release();
         }
+    }
+
+    private string QueueStateFilePath => Path.Combine(DefaultCacheDirectory, "driver_queue_state.json");
+
+    private void PersistDownloadQueueSnapshot()
+    {
+        try
+        {
+            var items = DownloadQueue.Select(r => new PersistedDriverQueueItem(
+                r.PackageIdentityKey,
+                r.DriverPackName,
+                r.DeviceName,
+                r.Evaluation.Device.DeviceInstanceId,
+                r.Evaluation.AvailablePackage?.InfRelativePath ?? string.Empty,
+                r.Evaluation.AvailablePackage?.Version ?? string.Empty,
+                r.PackageSizeBytes,
+                (long)Math.Round(r.PackageSizeBytes * Math.Clamp(r.ProgressPercent, 0, 100) / 100.0),
+                r.State,
+                r.DetailMessage,
+                DateTime.UtcNow));
+            DriverDownloadQueuePersistence.SaveQueueAtomic(QueueStateFilePath, items);
+        }
+        catch { }
     }
 
     [RelayCommand]
@@ -862,7 +919,9 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
                 {
                     row.State = DriverQueueItemState.AlreadyCurrent;
                 }
-                else if (result.Outcome == DriverInstallOutcomeState.Skipped)
+                else if (result.Outcome is DriverInstallOutcomeState.Skipped
+                    or DriverInstallOutcomeState.BetterDriverAlreadyInstalled
+                    or DriverInstallOutcomeState.NoMatchingDevice)
                 {
                     row.State = DriverQueueItemState.Skipped;
                 }

@@ -3,6 +3,13 @@ using System.Text;
 
 namespace SystemPulsePro.Core.Drivers;
 
+public enum SdiVerificationLevel
+{
+    Failed,
+    InteriorPiecesOnly,
+    FullyVerified
+}
+
 public sealed record SdiTorrentPieceVerificationResult(
     bool IsVerified,
     long ExpectedLengthBytes,
@@ -10,7 +17,12 @@ public sealed record SdiTorrentPieceVerificationResult(
     int InteriorPiecesChecked,
     int InteriorPiecesPassed,
     int InteriorPiecesFailed,
-    string Summary);
+    string Summary,
+    int BoundaryPiecesCount = 0,
+    SdiVerificationLevel VerificationLevel = SdiVerificationLevel.Failed)
+{
+    public bool HasUnverifiedBoundaryPieces => BoundaryPiecesCount > 0 && VerificationLevel != SdiVerificationLevel.FullyVerified;
+}
 
 /// <summary>
 /// Clean-room MIT SHA-1 torrent piece verifier for downloaded SDI DriverPacks (DP_*.7z) and indexes (DP_*.bin).
@@ -46,6 +58,7 @@ public static class SdiTorrentPieceVerifier
         int checkedCount = 0;
         int passedCount = 0;
         int failedCount = 0;
+        int boundaryCount = 0;
         byte[] buffer = new byte[pieceLen];
 
         using var fs = File.OpenRead(filePath);
@@ -56,9 +69,12 @@ public static class SdiTorrentPieceVerifier
 
             long pStart = (long)p * pieceLen;
             long pEnd = pStart + pieceLen;
-            // Verify every piece completely contained inside this file (boundary pieces overlap adjacent files)
+            // Count boundary pieces overlapping adjacent files; never pretend interior SHA-1 covers boundary bytes
             if (pStart < fileStart || pEnd > fileEnd)
+            {
+                boundaryCount++;
                 continue;
+            }
 
             long localOffset = pStart - fileStart;
             fs.Position = localOffset;
@@ -87,14 +103,43 @@ public static class SdiTorrentPieceVerifier
 
         if (failedCount > 0)
             return new(false, expectedLen, actualLen, checkedCount, passedCount, failedCount,
-                $"Torrent SHA-1 piece verification FAILED: {failedCount} of {checkedCount} interior piece(s) corrupted or incomplete.");
+                $"Torrent SHA-1 piece verification FAILED: {failedCount} of {checkedCount} interior piece(s) corrupted or incomplete.",
+                boundaryCount, SdiVerificationLevel.Failed);
 
         if (checkedCount == 0)
             return new(true, expectedLen, actualLen, 0, 0, 0,
-                $"File smaller than single torrent piece ({pieceLen:N0} B); exact length matched ({actualLen:N0} B; validate archive/header separately).");
+                $"File falls within {boundaryCount} shared torrent boundary piece(s) ({pieceLen:N0} B piece size); exact length matched ({actualLen:N0} B). Full 7-Zip CRC32 test required.",
+                boundaryCount, SdiVerificationLevel.InteriorPiecesOnly);
 
-        return new(true, expectedLen, actualLen, checkedCount, passedCount, 0,
-            $"Verified {passedCount}/{checkedCount} interior torrent SHA-1 piece(s) against official SDI torrent metadata.");
+        var level = boundaryCount == 0 ? SdiVerificationLevel.FullyVerified : SdiVerificationLevel.InteriorPiecesOnly;
+        string msg = boundaryCount == 0
+            ? $"Fully verified all {passedCount}/{checkedCount} torrent SHA-1 piece(s) (0 shared boundary pieces)."
+            : $"Verified {passedCount}/{checkedCount} interior torrent SHA-1 piece(s); {boundaryCount} shared boundary piece(s) require full 7-Zip CRC32 check for complete byte verification.";
+
+        return new(true, expectedLen, actualLen, checkedCount, passedCount, 0, msg, boundaryCount, level);
+    }
+
+    public static SdiTorrentPieceVerificationResult CombineWithArchiveCrcTest(
+        SdiTorrentPieceVerificationResult pieceResult,
+        bool archiveCrcPassed,
+        string archiveCrcSummary)
+    {
+        if (!pieceResult.IsVerified || !archiveCrcPassed)
+        {
+            return pieceResult with
+            {
+                IsVerified = false,
+                VerificationLevel = SdiVerificationLevel.Failed,
+                Summary = $"{pieceResult.Summary} Archive CRC check failed: {archiveCrcSummary}"
+            };
+        }
+
+        return pieceResult with
+        {
+            IsVerified = true,
+            VerificationLevel = SdiVerificationLevel.FullyVerified,
+            Summary = $"Fully verified: {pieceResult.InteriorPiecesPassed}/{pieceResult.InteriorPiecesChecked} interior SHA-1 piece(s) + full 7-Zip CRC32 test covering {pieceResult.BoundaryPiecesCount} boundary piece(s)."
+        };
     }
 
     private static bool TryExtractFilePieceLayout(

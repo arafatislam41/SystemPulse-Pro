@@ -1,0 +1,12 @@
+7-Zip Reduced Standalone Console (7zr.exe)
+Version: 26.04 (2026-10-05)
+Author: Igor Pavlov
+Official Source: https://www.7-zip.org/a/7zr.exe (LZMA SDK)
+License: Public Domain
+
+7zr.exe is the reduced standalone 7-Zip console executable for the .7z format only
+(LZMA / LZMA2 / BCJ / BCJ2). It contains no unRAR code and is explicitly released
+into the public domain by Igor Pavlov.
+
+Pinned SHA-256:
+256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282

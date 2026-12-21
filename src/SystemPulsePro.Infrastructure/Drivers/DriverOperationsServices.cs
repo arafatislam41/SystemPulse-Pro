@@ -590,7 +590,7 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         // Verify catalog & Authenticode signature on staged package
         var sig = _sigVerifier.VerifyStagedPackage(request.StagedPackagePath, resolvedRelInf);
         if (!sig.IsValid || !sig.IsWindowsTrusted)
-            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.BlockedBySecurity, false, false, false, $"Rejected package: {sig.Summary}", cancellationToken);
+            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.SignatureVerificationFailed, false, false, false, $"Signature verification failed: {sig.Summary}", cancellationToken);
 
         // 3. Optional pre-install driver backup
         bool backupCreated = false;
@@ -607,24 +607,37 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         // 4. Execute narrow elevated pnputil /add-driver <inf> /install (no arbitrary scripts, never auto-reboots)
         string fullInf = Path.GetFullPath(Path.Combine(request.StagedPackagePath, resolvedRelInf));
         var (exitCode, output) = await _elevatedPnpUtilRunner($"/add-driver \"{fullInf}\" /install", cancellationToken).ConfigureAwait(false);
+        string rollbackNote = backupCreated ? " Rollback available from pre-install backup." : string.Empty;
 
         if (exitCode == 1223) // ERROR_CANCELLED (UAC denied/cancelled)
             return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.CancelledByUser, backupCreated, false, false, "Windows UAC elevation was cancelled by user. Click Install Verified Drivers again to retry.", cancellationToken);
 
         if (exitCode != 0 && exitCode != 3010 && exitCode != 259) // 3010 = reboot required; 259 = ERROR_NO_MORE_ITEMS
         {
-            string hint = exitCode switch
+            DriverInstallOutcomeState failOutcome;
+            string hint;
+            if (exitCode == -536870329) // 0xE0000247 = ERROR_DRIVER_STORE_ADD_FAILED (general store failure, NOT exclusively signature!)
             {
-                5 => "Driver Store error (Access Denied): Administrator approval is required.",
-                -536870329 => "Signature verification failure (0xE0000247): Windows rejected the Authenticode catalog signature.",
-                -2146762496 => "Signature verification failure (TRUST_E_NOSIGNATURE): Driver package is unsigned.",
-                1603 or 1618 => "Driver Store transaction failure: another Windows installation is currently running.",
-                _ => "Driver Store installation failed. Verify the downloaded archive or use Backup & Restore."
-            };
-            var failOutcome = exitCode is -536870329 or -2146762496
-                ? DriverInstallOutcomeState.BlockedBySecurity
-                : DriverInstallOutcomeState.Failed;
-            return await RecordAndReturnAsync(dev, "Install", pkg.Version, failOutcome, backupCreated, false, false, $"PnPUtil installation failed (exit {exitCode}): {output}. {hint}", cancellationToken);
+                var (classifiedOutcome, classifiedReason) = SetupApiLogInspector.ClassifyDriverStoreFailure(Path.GetFileName(fullInf));
+                failOutcome = classifiedOutcome;
+                hint = classifiedReason;
+            }
+            else if (exitCode is -2146762496 or -536870334 or -536870332) // TRUST_E_NOSIGNATURE / 0xE0000242 / 0xE0000244
+            {
+                failOutcome = DriverInstallOutcomeState.SignatureVerificationFailed;
+                hint = $"Signature verification failed (0x{unchecked((uint)exitCode):X8}): Windows rejected the driver package signature.";
+            }
+            else
+            {
+                failOutcome = DriverInstallOutcomeState.Failed;
+                hint = exitCode switch
+                {
+                    5 => "Driver Store error (Access Denied): Administrator approval is required.",
+                    1603 or 1618 => "Driver Store transaction failure: another Windows installation is currently running.",
+                    _ => "Driver Store installation failed. Verify the downloaded archive or inspect C:\\Windows\\INF\\setupapi.dev.log."
+                };
+            }
+            return await RecordAndReturnAsync(dev, "Install", pkg.Version, failOutcome, backupCreated, false, false, $"PnPUtil installation failed (exit {exitCode}): {output}. {hint}{rollbackNote}", cancellationToken);
         }
 
         // 5. Post-install verification via live device re-enumeration (compare Instance ID, INF, Provider, Version — NEVER trust exit code alone!)
@@ -633,7 +646,7 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         bool restartPending = exitCode == 3010 || (postTarget?.IsRestartRequired == true);
 
         if (postTarget is not null && postTarget.ProblemCode != 0 && postTarget.ProblemCode != 14)
-            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, backupCreated, false, restartPending, $"Post-install verification detected device problem code {postTarget.ProblemCode}.", cancellationToken);
+            return await RecordAndReturnAsync(dev, "Install", pkg.Version, DriverInstallOutcomeState.Failed, backupCreated, false, restartPending, $"Post-install verification detected device problem code {postTarget.ProblemCode}.{rollbackNote}", cancellationToken);
 
         bool activeMatch = postTarget is not null && string.Equals(postTarget.DriverVersion, pkg.Version, StringComparison.OrdinalIgnoreCase);
 
@@ -642,32 +655,42 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         if (exitCode == 259)
         {
             // Microsoft pnputil exit 259 (ERROR_NO_MORE_ITEMS): do NOT automatically claim Staged!
-            // Re-enumeration proves whether the intended version is already active or Windows skipped switching.
+            // Re-enumeration proves whether the intended version is already active, a better driver is installed, or no device matched.
             if (activeMatch)
             {
                 outcome = DriverInstallOutcomeState.AlreadyCurrent;
                 details = $"Already current: device is already running version {postTarget!.DriverVersion} ({postTarget.DriverProvider}, {postTarget.InfFileName ?? "N/A"}).";
             }
+            else if (postTarget is null)
+            {
+                outcome = DriverInstallOutcomeState.NoMatchingDevice;
+                details = "No matching device was present for this driver package (pnputil exit 259).";
+            }
+            else if (DriverCompatibilityEvaluator.CompareNumericVersions(postTarget.DriverVersion, pkg.Version) > 0)
+            {
+                outcome = DriverInstallOutcomeState.BetterDriverAlreadyInstalled;
+                details = $"Better driver already installed: Windows kept newer active driver {postTarget.DriverVersion} ({postTarget.DriverProvider}, {postTarget.InfFileName ?? "N/A"}) over {pkg.Version}.";
+            }
             else
             {
                 outcome = DriverInstallOutcomeState.Skipped;
-                details = $"Skipped (pnputil exit 259): Windows kept active driver {postTarget?.DriverVersion ?? "Unknown"} ({postTarget?.DriverProvider ?? "Unknown"}, {postTarget?.InfFileName ?? "N/A"}) because no matching device needed update or the current driver ranked higher.";
+                details = $"Skipped (pnputil exit 259): Windows kept active driver {postTarget.DriverVersion ?? "Unknown"} ({postTarget.DriverProvider ?? "Unknown"}, {postTarget.InfFileName ?? "N/A"}) because no matching device needed update or the current driver ranked higher.";
             }
         }
         else if (restartPending)
         {
             outcome = DriverInstallOutcomeState.RestartPending;
-            details = $"Driver installed; Windows requires a restart to activate {pkg.Version} (current active: {postTarget?.DriverVersion ?? "Unknown"}).";
+            details = $"Restart required: driver {pkg.Version} installed; reboot Windows to activate (current active: {postTarget?.DriverVersion ?? "Unknown"}).{rollbackNote}";
         }
         else if (activeMatch)
         {
             outcome = DriverInstallOutcomeState.Active;
-            details = $"Verified active driver version {postTarget!.DriverVersion} (Provider: {postTarget.DriverProvider}, INF: {postTarget.InfFileName ?? "N/A"}).";
+            details = $"Installed successfully: verified active driver version {postTarget!.DriverVersion} (Provider: {postTarget.DriverProvider}, INF: {postTarget.InfFileName ?? "N/A"}).{rollbackNote}";
         }
         else
         {
             outcome = DriverInstallOutcomeState.Staged;
-            details = $"Package added to Windows Driver Store, but Windows kept active version {postTarget?.DriverVersion ?? "Unknown"} ({postTarget?.DriverProvider ?? "Unknown"}, INF: {postTarget?.InfFileName ?? "N/A"}).";
+            details = $"Staged but not activated: package added to Windows Driver Store, but Windows kept active version {postTarget?.DriverVersion ?? "Unknown"} ({postTarget?.DriverProvider ?? "Unknown"}, INF: {postTarget?.InfFileName ?? "N/A"}).{rollbackNote}";
         }
 
         return await RecordAndReturnAsync(dev, "Install", pkg.Version, outcome, backupCreated, false, restartPending, details, cancellationToken);
@@ -764,6 +787,103 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
         catch (Exception ex)
         {
             return (-1, ex.Message);
+        }
+    }
+}
+
+/// <summary>
+/// Read-only tail inspector for C:\Windows\INF\setupapi.dev.log used to classify
+/// Windows ERROR_DRIVER_STORE_ADD_FAILED (0xE0000247) into specific root causes
+/// (signature rejection vs missing INF-referenced file vs corrupt INF vs general Driver Store error)
+/// instead of blindly misreporting every 0xE0000247 failure as a signature error.
+/// </summary>
+public static class SetupApiLogInspector
+{
+    public const string DefaultSetupApiLogPath = @"C:\Windows\INF\setupapi.dev.log";
+    private const int MaxTailBytes = 256 * 1024;
+
+    public static (DriverInstallOutcomeState Outcome, string Reason) ClassifyDriverStoreFailure(
+        string infFileName,
+        string? setupApiLogPath = null)
+    {
+        string path = string.IsNullOrWhiteSpace(setupApiLogPath) ? DefaultSetupApiLogPath : setupApiLogPath;
+        string? relevantText = ReadTailForInf(path, infFileName);
+        return ClassifyLogText(relevantText, infFileName);
+    }
+
+    public static (DriverInstallOutcomeState Outcome, string Reason) ClassifyLogText(
+        string? logText,
+        string infFileName)
+    {
+        if (string.IsNullOrWhiteSpace(logText))
+        {
+            return (DriverInstallOutcomeState.Failed,
+                "Driver Store addition failed (0xE0000247 / ERROR_DRIVER_STORE_ADD_FAILED). Inspect C:\\Windows\\INF\\setupapi.dev.log for Windows PnP details.");
+        }
+
+        // Check signature-specific SetupAPI/Trust error codes first
+        if (logText.Contains("0xe0000242", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("0xe0000244", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("0x800b0100", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("0x800b0109", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("0x80096004", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("TRUST_E_", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("signature is invalid", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("hash for the file is not present", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("third-party INF does not contain digital signature", StringComparison.OrdinalIgnoreCase))
+        {
+            return (DriverInstallOutcomeState.SignatureVerificationFailed,
+                $"Signature verification failed (0xE0000247 confirmed by SetupAPI log for {infFileName}): Windows rejected the driver catalog or digital signature.");
+        }
+
+        // Check missing file / dependency errors
+        if (logText.Contains("0x00000002", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("ERROR_FILE_NOT_FOUND", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("cannot find the file specified", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("Failed to copy file", StringComparison.OrdinalIgnoreCase))
+        {
+            return (DriverInstallOutcomeState.Failed,
+                $"Driver Store addition failed (0xE0000247 for {infFileName}): one or more files referenced by the INF were missing from the staged package.");
+        }
+
+        // Check INF syntax / format errors
+        if (logText.Contains("0xe0000100", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("0xe0000101", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("ERROR_WRONG_INF_STYLE", StringComparison.OrdinalIgnoreCase) ||
+            logText.Contains("INF syntax", StringComparison.OrdinalIgnoreCase))
+        {
+            return (DriverInstallOutcomeState.Failed,
+                $"Driver Store addition failed (0xE0000247 for {infFileName}): invalid or unsupported INF syntax.");
+        }
+
+        return (DriverInstallOutcomeState.Failed,
+            $"Driver Store addition failed (0xE0000247 / ERROR_DRIVER_STORE_ADD_FAILED for {infFileName}). Inspect C:\\Windows\\INF\\setupapi.dev.log for Windows PnP details.");
+    }
+
+    private static string? ReadTailForInf(string logPath, string infFileName)
+    {
+        try
+        {
+            if (!File.Exists(logPath)) return null;
+            using var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            long start = Math.Max(0, fs.Length - MaxTailBytes);
+            fs.Position = start;
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string tail = sr.ReadToEnd();
+            if (string.IsNullOrWhiteSpace(infFileName))
+                return tail;
+
+            int idx = tail.LastIndexOf(infFileName, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                return null; // Don't misattribute an unrelated earlier INF's error!
+
+            int sectionStart = Math.Max(0, idx - 2048);
+            int sectionEnd = Math.Min(tail.Length, idx + 8192);
+            return tail[sectionStart..sectionEnd];
+        }
+        catch
+        {
+            return null;
         }
     }
 }

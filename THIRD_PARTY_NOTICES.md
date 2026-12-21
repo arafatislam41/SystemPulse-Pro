@@ -21,6 +21,7 @@ Third-party libraries, bundled command-line tools, and upstream algorithmic adap
 | **CommunityToolkit.Mvvm** | `8.4.2` | MIT | .NET Foundation | Source-generated MVVM commands & observables |
 | **SharpCompress** | `0.50.12` | MIT | Adam Hathcock & Contributors | Pure-C# LZMA1 decompression (`SdiBinaryIndexReader`) and selective `.7z` driverpack extraction (`SdiDriverIndexProvider`) |
 | **MonoTorrent** (`Mono.Nat`, `ReusableTasks`) | `3.0.2` (`3.0.0`, `4.0.0`) | MIT | Alan McGovern & MonoTorrent Contributors | Isolated, lazy-loaded BitTorrent client (`MonoTorrentSdiDownloadService`) for selective opt-in SDI index and driverpack acquisition |
+| **7-Zip Reduced Console (`7zr.exe`)** | `26.04` (`2026-10-05`) | **Public Domain** | Igor Pavlov (`7-zip.org`) | Bundled unmodified out-of-process CLI under `tools/7zip/` (`.7z` format only, no unRAR code), SHA-256 pinned for high-performance solid DriverPack extraction |
 | **Smartmontools (`smartctl.exe`)** | `7.5 (r5714)` | **GNU GPLv2** | Smartmontools Project | Bundled unmodified out-of-process CLI under `tools/smartmontools/` with `COPYING.txt` and `SOURCE_OFFER.txt` |
 
 ## 2. Permissive Upstream Source Adaptations (v1.1.3 & v1.2.0)

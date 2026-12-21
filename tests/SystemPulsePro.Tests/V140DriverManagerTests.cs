@@ -980,6 +980,161 @@ public sealed class V140DriverManagerTests : IDisposable
         return outMs.ToArray();
     }
 
+    [Fact]
+    public void NativeSevenZipExtractor_VerifiesPinnedBinaryAndRejectsTamperedCopy()
+    {
+        var realCheck = NativeSevenZipExtractor.VerifyPinnedSevenZr();
+        Assert.True(realCheck.IsTrusted, realCheck.Reason);
+        Assert.NotNull(realCheck.VerifiedPath);
+
+        string tempFake = Path.Combine(Path.GetTempPath(), $"fake_7zr_{Guid.NewGuid():N}.exe");
+        try
+        {
+            File.WriteAllBytes(tempFake, Encoding.ASCII.GetBytes("TAMPERED_BINARY_NOT_OFFICIAL_7ZR"));
+            var fakeCheck = NativeSevenZipExtractor.VerifyPinnedSevenZr(tempFake);
+            Assert.False(fakeCheck.IsTrusted);
+            Assert.Contains("SHA-256 mismatch", fakeCheck.Reason, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { File.Delete(tempFake); } catch { }
+        }
+    }
+
+    [Fact]
+    public void NativeSevenZipExtractor_RejectsPathTraversalAndAbsolutePaths()
+    {
+        Assert.False(NativeSevenZipExtractor.IsSafeArchiveRelativePath(@"..\..\Windows\System32\evil.dll"));
+        Assert.False(NativeSevenZipExtractor.IsSafeArchiveRelativePath(@"C:\Windows\evil.sys"));
+        Assert.False(NativeSevenZipExtractor.IsSafeArchiveRelativePath(@"\\server\share\evil.inf"));
+        Assert.True(NativeSevenZipExtractor.IsSafeArchiveRelativePath(@"AMD\FORCED\GPIO\10x64\2_2.2.0.137\amdgpio2.inf"));
+    }
+
+    [Fact]
+    public void SdiTorrentPieceVerifier_DisclosesBoundaryPiecesAndUpgradesOnlyWithArchiveCrc()
+    {
+        var partial = new SdiTorrentPieceVerificationResult(
+            IsVerified: true,
+            ExpectedLengthBytes: 100_000,
+            ActualLengthBytes: 100_000,
+            InteriorPiecesChecked: 10,
+            InteriorPiecesPassed: 10,
+            InteriorPiecesFailed: 0,
+            Summary: "Interior pieces verified.",
+            BoundaryPiecesCount: 2,
+            VerificationLevel: SdiVerificationLevel.InteriorPiecesOnly);
+
+        Assert.True(partial.HasUnverifiedBoundaryPieces);
+
+        var combinedPass = SdiTorrentPieceVerifier.CombineWithArchiveCrcTest(partial, archiveCrcPassed: true, "Everything is Ok");
+        Assert.True(combinedPass.IsVerified);
+        Assert.Equal(SdiVerificationLevel.FullyVerified, combinedPass.VerificationLevel);
+        Assert.False(combinedPass.HasUnverifiedBoundaryPieces);
+
+        var combinedFail = SdiTorrentPieceVerifier.CombineWithArchiveCrcTest(partial, archiveCrcPassed: false, "CRC Failed");
+        Assert.False(combinedFail.IsVerified);
+        Assert.Equal(SdiVerificationLevel.Failed, combinedFail.VerificationLevel);
+    }
+
+    [Fact]
+    public void DriverDownloadQueuePersistence_SavesAndRestoresInterruptedItemsAsPaused()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), $"spp_queue_{Guid.NewGuid():N}.json");
+        try
+        {
+            var items = new[]
+            {
+                new PersistedDriverQueueItem("R2611::DP_Chipset.7z::1000", "DP_Chipset.7z", "AMD GPIO", "ACPI\\AMDI0030\\0", "amdgpio2.inf", "2.2.0.137", 1000, 450, DriverQueueItemState.Downloading, null, DateTime.UtcNow),
+                new PersistedDriverQueueItem("R2611::DP_LAN.7z::500", "DP_LAN.7z", "Realtek LAN", "PCI\\VEN_10EC\\0", "rt68cx21x64.inf", "10.74.1128.2024", 500, 500, DriverQueueItemState.Completed, null, DateTime.UtcNow)
+            };
+
+            DriverDownloadQueuePersistence.SaveQueueAtomic(tempFile, items);
+            var restored = DriverDownloadQueuePersistence.LoadQueue(tempFile);
+
+            Assert.Single(restored);
+            Assert.Equal("AMD GPIO", restored[0].DeviceName);
+            Assert.Equal(DriverQueueItemState.Paused, restored[0].LastState);
+            Assert.Equal(450, restored[0].DownloadedBytes);
+        }
+        finally
+        {
+            DriverDownloadQueuePersistence.ClearQueueFile(tempFile);
+        }
+    }
+
+    [Fact]
+    public void SetupApiLogInspector_Classifies0xE0000247ByActualRootCause()
+    {
+        var sigCase = SetupApiLogInspector.ClassifyLogText(
+            ">>> [Import Driver Package - nv_dispi.inf]\r\n!!! sto: Failed to import driver package into Driver Store. Error = 0xE0000247\r\n!!! sig: Error 0xe0000242: The publisher of an Authenticode signed catalog was not established as trusted.",
+            "nv_dispi.inf");
+        Assert.Equal(DriverInstallOutcomeState.SignatureVerificationFailed, sigCase.Outcome);
+
+        var missingFileCase = SetupApiLogInspector.ClassifyLogText(
+            ">>> [Import Driver Package - amdgpio2.inf]\r\n!!! flq: Failed to copy file amdgpio2.sys. Error = 0x00000002 (ERROR_FILE_NOT_FOUND)\r\n!!! sto: Error = 0xE0000247",
+            "amdgpio2.inf");
+        Assert.Equal(DriverInstallOutcomeState.Failed, missingFileCase.Outcome);
+        Assert.Contains("missing", missingFileCase.Reason, StringComparison.OrdinalIgnoreCase);
+
+        var genericCase = SetupApiLogInspector.ClassifyLogText(null, "rt68cx21x64.inf");
+        Assert.Equal(DriverInstallOutcomeState.Failed, genericCase.Outcome);
+        Assert.Contains("ERROR_DRIVER_STORE_ADD_FAILED", genericCase.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DriverInstallationService_Exit259WithNewerInstalledDriver_ReportsBetterDriverAlreadyInstalled()
+    {
+        string tempStage = Path.Combine(Path.GetTempPath(), $"spp_stage_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempStage);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempStage, "test.inf"), "[Version]\nCatalogFile=test.cat\n");
+            var installedDev = new InstalledDriverDevice
+            {
+                DeviceInstanceId = @"PCI\VEN_10DE&DEV_1401\0",
+                DeviceName = "NVIDIA GeForce GTX 960",
+                DriverVersion = "32.0.15.8299",
+                DriverProvider = "NVIDIA",
+                InfFileName = "oem12.inf",
+                HasDriverInstalled = true,
+                IsStatusOk = true
+            };
+            var pkg = new DriverIndexEntry
+            {
+                PackageId = "p1",
+                DriverPackName = "DP_Video.7z",
+                InfRelativePath = "test.inf",
+                Version = "32.0.15.8278",
+                Provider = "NVIDIA"
+            };
+            var eval = new DriverEvaluationResult
+            {
+                Device = installedDev,
+                AvailablePackage = pkg,
+                Status = DriverStatus.UpdateAvailable
+            };
+
+            string dbPath = Path.Combine(tempStage, "hist.db");
+            var svc = new DriverInstallationService(
+                new StubInventoryService([installedDev]),
+                new StubSignatureVerifier(valid: true),
+                new DriverBackupService(),
+                new SqliteDriverHistoryService(dbPath),
+                elevatedPnpUtilRunner: (_, _) => Task.FromResult((259, "No more items")));
+
+            var rec = await svc.InstallDriverAsync(new DriverInstallRequest(
+                eval, tempStage, CreateBackup: false, CreateRestorePoint: false,
+                UserExplicitlyConfirmed: true, HighRiskExplicitlyConfirmed: true));
+
+            Assert.Equal(DriverInstallOutcomeState.BetterDriverAlreadyInstalled, rec.Outcome);
+            Assert.Contains("Better driver already installed", rec.Details, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            try { Directory.Delete(tempStage, recursive: true); } catch { }
+        }
+    }
+
     private sealed class StubFailingHttpHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

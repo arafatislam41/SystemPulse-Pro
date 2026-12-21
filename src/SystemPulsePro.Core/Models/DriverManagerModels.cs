@@ -51,9 +51,12 @@ public enum DriverInstallOutcomeState
     Installed,
     Active,
     AlreadyCurrent,
+    BetterDriverAlreadyInstalled,
+    NoMatchingDevice,
     Skipped,
     RestartPending,
     CancelledByUser,
+    SignatureVerificationFailed,
     BlockedBySecurity,
     Failed
 }

@@ -93,4 +93,20 @@ public static class DriverDisplayFormatting
             return $"Verified Publisher ({verification.SignerName}) · Verified Catalog · Verified Package Integrity";
         return $"Blocked — Signature verification failed ({verification.Summary})";
     }
+
+    public static string FormatInstallOutcomeLabel(DriverInstallOutcomeState outcome) => outcome switch
+    {
+        DriverInstallOutcomeState.Active or DriverInstallOutcomeState.Installed => "Installed successfully",
+        DriverInstallOutcomeState.RestartPending => "Restart required",
+        DriverInstallOutcomeState.AlreadyCurrent => "Already current",
+        DriverInstallOutcomeState.BetterDriverAlreadyInstalled => "Better driver already installed",
+        DriverInstallOutcomeState.NoMatchingDevice => "No matching device",
+        DriverInstallOutcomeState.Staged => "Staged but not activated",
+        DriverInstallOutcomeState.SignatureVerificationFailed => "Signature verification failed",
+        DriverInstallOutcomeState.BlockedBySecurity => "Blocked by security policy",
+        DriverInstallOutcomeState.CancelledByUser => "Cancelled by user",
+        DriverInstallOutcomeState.Skipped => "Skipped",
+        DriverInstallOutcomeState.Failed => "Installation failed",
+        _ => "Not started"
+    };
 }
