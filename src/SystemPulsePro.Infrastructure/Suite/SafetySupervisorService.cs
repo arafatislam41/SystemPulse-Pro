@@ -517,10 +517,10 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                 }
             }
 
-            try { await watchdogTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+            try { await watchdogTask.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { }
 
             // Deterministically wait for worker exit and stderr pipe drain before inspecting ExitCode/stderr
-            if (!proc.HasExited)
+            if (!linkedCts.IsCancellationRequested && !proc.HasExited)
             {
                 try
                 {
@@ -529,7 +529,7 @@ public sealed class SafetySupervisorService : ISafetySupervisor, IGpuAdapterDisc
                 }
                 catch { }
             }
-            try { await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+            try { await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(linkedCts.IsCancellationRequested ? 250 : 1000)).ConfigureAwait(false); } catch { }
 
             if (workerResult is null && string.IsNullOrWhiteSpace(workerFailure) && proc.HasExited && proc.ExitCode != 0)
             {

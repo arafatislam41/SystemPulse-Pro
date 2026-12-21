@@ -308,7 +308,7 @@ public sealed class V120AdvancedSuiteTests
                 CommandType = "CpuStressTest",
                 CpuStress = new CpuStressRequest { ThreadCount = 2, DurationSeconds = 30, IntensityPercent = 50, Workload = CpuWorkloadKind.Integer }
             },
-            () => snap,
+            () => snap with { TimestampUtc = DateTime.UtcNow },
             requestedDurationSeconds: 30,
             requestedIntensityPercent: 50,
             cancellationToken: cts.Token);
