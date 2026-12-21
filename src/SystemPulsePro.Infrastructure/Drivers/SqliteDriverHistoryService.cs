@@ -299,4 +299,56 @@ public sealed class SqliteDriverHistoryService : IDriverHistoryService
             set.Add(r.GetString(0));
         return set;
     }
+
+    public async Task<int> ReconcilePendingRestartsAsync(IReadOnlyList<InstalledDriverDevice> liveDevices, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(liveDevices);
+        if (liveDevices.Count == 0) return 0;
+
+        var liveById = new Dictionary<string, InstalledDriverDevice>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in liveDevices)
+            if (!string.IsNullOrWhiteSpace(d.DeviceInstanceId))
+                liveById[d.DeviceInstanceId] = d;
+
+        await using var conn = await OpenInitializedAsync(cancellationToken).ConfigureAwait(false);
+        var pendingRows = new List<(long Id, string DeviceId, string DeviceName, string? PrevVer, string? TargetVer, string Details)>();
+
+        using (var sel = conn.CreateCommand())
+        {
+            sel.CommandText = "SELECT id, device_instance_id, device_name, previous_version, target_version, details FROM driver_install_history WHERE outcome = 'RestartPending'";
+            await using var r = await sel.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                pendingRows.Add((
+                    r.GetInt64(0),
+                    r.GetString(1),
+                    r.GetString(2),
+                    r.IsDBNull(3) ? null : r.GetString(3),
+                    r.IsDBNull(4) ? null : r.GetString(4),
+                    r.GetString(5)));
+            }
+        }
+
+        int reconciled = 0;
+        string nowIso = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss'Z'");
+        foreach (var row in pendingRows)
+        {
+            if (string.IsNullOrWhiteSpace(row.TargetVer)) continue;
+            if (!liveById.TryGetValue(row.DeviceId, out var dev)) continue;
+            if (!dev.HasDriverInstalled || dev.ProblemCode != 0 || dev.IsRestartRequired) continue;
+            if (!string.Equals(dev.DriverVersion, row.TargetVer, StringComparison.OrdinalIgnoreCase)) continue;
+
+            string updatedDetails = $"{row.Details} | Post-reboot verified active: v{dev.DriverVersion} ({dev.InfFileName ?? "N/A"}, ProblemCode=0) at {nowIso}.";
+            using var upd = conn.CreateCommand();
+            upd.CommandText = "UPDATE driver_install_history SET outcome = 'Installed', restart_required = 0, details = $det WHERE id = $id";
+            upd.Parameters.AddWithValue("$det", updatedDetails);
+            upd.Parameters.AddWithValue("$id", row.Id);
+            await upd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            DriverInstallLogger.LogEvent("PostRebootVerify", row.DeviceName, row.DeviceId, row.PrevVer, row.TargetVer, "Installed", updatedDetails);
+            reconciled++;
+        }
+
+        return reconciled;
+    }
 }

@@ -1356,6 +1356,46 @@ public sealed class V140DriverManagerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task SqliteDriverHistoryService_ReconcilePendingRestarts_TransitionsToInstalledWhenActiveVersionMatches()
+    {
+        string dbPath = Path.Combine(_tempDir, $"reconcile_{Guid.NewGuid():N}.db");
+        var hist = new SqliteDriverHistoryService(dbPath);
+
+        const string devId = @"HDAUDIO\FUNC_01&VEN_10DE&DEV_0072\0";
+        await hist.RecordInstallHistoryAsync(new DriverInstallHistoryRecord
+        {
+            TimestampUtc = DateTime.UtcNow.AddMinutes(-5),
+            DeviceInstanceId = devId,
+            DeviceName = "NVIDIA High Definition Audio",
+            Action = "Install",
+            PreviousVersion = "1.4.5.7",
+            TargetVersion = "1.4.6.6",
+            Outcome = DriverInstallOutcomeState.RestartPending,
+            BackupCreated = true,
+            RestartRequired = true,
+            Details = "Restart required: driver 1.4.6.6 installed."
+        });
+
+        // Pre-reboot: still 1.4.5.7 with RestartRequired=true -> must NOT transition yet
+        int preCount = await hist.ReconcilePendingRestartsAsync([
+            new InstalledDriverDevice { DeviceInstanceId = devId, DeviceName = "NVIDIA High Definition Audio", DriverVersion = "1.4.5.7", InfFileName = "oem16.inf", HasDriverInstalled = true, ProblemCode = 0, IsRestartRequired = true }
+        ]);
+        Assert.Equal(0, preCount);
+
+        // Post-reboot: 1.4.6.6 active with oem27.inf, ProblemCode=0, IsRestartRequired=false -> MUST transition to Installed!
+        int postCount = await hist.ReconcilePendingRestartsAsync([
+            new InstalledDriverDevice { DeviceInstanceId = devId, DeviceName = "NVIDIA High Definition Audio", DriverVersion = "1.4.6.6", InfFileName = "oem27.inf", HasDriverInstalled = true, ProblemCode = 0, IsRestartRequired = false }
+        ]);
+        Assert.Equal(1, postCount);
+
+        var rows = await hist.GetInstallHistoryAsync(10);
+        Assert.Single(rows);
+        Assert.Equal(DriverInstallOutcomeState.Installed, rows[0].Outcome);
+        Assert.False(rows[0].RestartRequired);
+        Assert.Contains("Post-reboot verified active: v1.4.6.6 (oem27.inf, ProblemCode=0)", rows[0].Details);
+    }
+
     private sealed class StubFailingHttpHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

@@ -269,6 +269,7 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             StatusNotice = "Stage 1/5: Reading devices...";
             var devices = await _inventoryService.EnumerateDevicesAsync(ShowHiddenDevices);
             await _historyService.RecordDeviceVersionsAsync(devices, "LocalScan");
+            await _historyService.ReconcilePendingRestartsAsync(devices);
 
             StatusNotice = "Stage 2/5: Checking driver database...";
             var meta = await _indexProvider.GetMetadataAsync();

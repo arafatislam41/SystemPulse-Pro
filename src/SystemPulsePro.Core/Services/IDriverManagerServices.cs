@@ -77,4 +77,5 @@ public interface IDriverHistoryService
     Task DeleteBackupRecordAsync(string backupId, CancellationToken cancellationToken = default);
     Task IgnoreVersionAsync(string deviceInstanceId, string version, CancellationToken cancellationToken = default);
     Task<HashSet<string>> GetIgnoredKeysAsync(CancellationToken cancellationToken = default);
+    Task<int> ReconcilePendingRestartsAsync(IReadOnlyList<InstalledDriverDevice> liveDevices, CancellationToken cancellationToken = default) => Task.FromResult(0);
 }
