@@ -1011,7 +1011,7 @@ public sealed class V140DriverManagerTests : IDisposable
     }
 
     [Fact]
-    public void SdiTorrentPieceVerifier_DisclosesBoundaryPiecesAndUpgradesOnlyWithArchiveCrc()
+    public void SdiTorrentPieceVerifier_Crc32NeverQualifiesAsCompleteTorrentSha1_AndBoundaryPiecesVerifyWithNeighbors()
     {
         var partial = new SdiTorrentPieceVerificationResult(
             IsVerified: true,
@@ -1022,18 +1022,239 @@ public sealed class V140DriverManagerTests : IDisposable
             InteriorPiecesFailed: 0,
             Summary: "Interior pieces verified.",
             BoundaryPiecesCount: 2,
-            VerificationLevel: SdiVerificationLevel.InteriorPiecesOnly);
+            VerificationLevel: SdiVerificationLevel.InteriorPiecesOnly,
+            BoundaryPiecesVerified: 0,
+            BoundaryPiecesFailed: 0);
 
         Assert.True(partial.HasUnverifiedBoundaryPieces);
+        Assert.False(partial.IsCompleteTorrentSha1Verified);
 
+        // CRC32 MUST NOT promote partial torrent verification to CompleteTorrentSha1!
         var combinedPass = SdiTorrentPieceVerifier.CombineWithArchiveCrcTest(partial, archiveCrcPassed: true, "Everything is Ok");
         Assert.True(combinedPass.IsVerified);
-        Assert.Equal(SdiVerificationLevel.FullyVerified, combinedPass.VerificationLevel);
-        Assert.False(combinedPass.HasUnverifiedBoundaryPieces);
+        Assert.Equal(SdiVerificationLevel.InteriorSha1WithArchiveCrc, combinedPass.VerificationLevel);
+        Assert.False(combinedPass.IsCompleteTorrentSha1Verified);
+        Assert.True(combinedPass.HasUnverifiedBoundaryPieces);
 
         var combinedFail = SdiTorrentPieceVerifier.CombineWithArchiveCrcTest(partial, archiveCrcPassed: false, "CRC Failed");
         Assert.False(combinedFail.IsVerified);
         Assert.Equal(SdiVerificationLevel.Failed, combinedFail.VerificationLevel);
+
+        // Build a real 3-file multi-file bencoded torrent (piece size = 1024 B) where middle file spans 2 boundary + 1 interior piece
+        string tempDir = Path.Combine(Path.GetTempPath(), $"spp_boundary_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            byte[] fileA = Enumerable.Range(0, 600).Select(i => (byte)(i & 0xFF)).ToArray();        // [0..600)
+            byte[] fileB = Enumerable.Range(0, 2000).Select(i => (byte)((i * 3) & 0xFF)).ToArray(); // [600..2600) -> boundary p0, interior p1, boundary p2
+            byte[] fileC = Enumerable.Range(0, 800).Select(i => (byte)((i * 7) & 0xFF)).ToArray();  // [2600..3400)
+
+            string pathA = Path.Combine(tempDir, "prev.bin");
+            string pathB = Path.Combine(tempDir, "target.7z");
+            string pathC = Path.Combine(tempDir, "next.bin");
+            File.WriteAllBytes(pathA, fileA);
+            File.WriteAllBytes(pathB, fileB);
+            File.WriteAllBytes(pathC, fileC);
+
+            byte[] concat = fileA.Concat(fileB).Concat(fileC).ToArray();
+            using var piecesMs = new MemoryStream();
+            for (int off = 0; off < concat.Length; off += 1024)
+            {
+                int len = Math.Min(1024, concat.Length - off);
+                piecesMs.Write(SHA1.HashData(concat.AsSpan(off, len)));
+            }
+            byte[] pieces = piecesMs.ToArray();
+
+            using var tMs = new MemoryStream();
+            void W(string s) => tMs.Write(Encoding.ASCII.GetBytes(s));
+            W("d4:infod5:filesl");
+            W($"d6:lengthi{fileA.Length}e4:pathl8:prev.binee");
+            W($"d6:lengthi{fileB.Length}e4:pathl9:target.7zee");
+            W($"d6:lengthi{fileC.Length}e4:pathl8:next.binee");
+            W($"e12:piece lengthi1024e6:pieces{pieces.Length}:");
+            tMs.Write(pieces);
+            W("ee");
+            byte[] torrentBytes = tMs.ToArray();
+
+            // 1. Without torrent layout root: only 1 interior piece verified, 2 boundary pieces unverified
+            var noRoot = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(pathB, torrentBytes);
+            Assert.True(noRoot.IsVerified);
+            Assert.Equal(SdiVerificationLevel.InteriorPiecesOnly, noRoot.VerificationLevel);
+            Assert.Equal(1, noRoot.InteriorPiecesPassed);
+            Assert.Equal(2, noRoot.BoundaryPiecesCount);
+            Assert.Equal(0, noRoot.BoundaryPiecesVerified);
+            Assert.False(noRoot.IsCompleteTorrentSha1Verified);
+
+            // 2. With torrent layout root: ALL 3 pieces (1 interior + 2 boundary) cryptographically SHA-1 verified!
+            var withRoot = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(pathB, torrentBytes, default, tempDir);
+            Assert.True(withRoot.IsCompleteTorrentSha1Verified, withRoot.Summary);
+            Assert.Equal(SdiVerificationLevel.CompleteTorrentSha1, withRoot.VerificationLevel);
+            Assert.Equal(1, withRoot.InteriorPiecesPassed);
+            Assert.Equal(2, withRoot.BoundaryPiecesVerified);
+
+            // 3. Flip 1 byte in target.7z's first boundary slice (byte 0) -> boundary SHA-1 MUST FAIL!
+            fileB[0] ^= 0xFF;
+            File.WriteAllBytes(pathB, fileB);
+            var tampered = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(pathB, torrentBytes, default, tempDir);
+            Assert.False(tampered.IsVerified);
+            Assert.Equal(SdiVerificationLevel.Failed, tampered.VerificationLevel);
+            Assert.Equal(1, tampered.BoundaryPiecesFailed);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task DriverDownloadService_ControlledLocalTransfer_ValidatesPauseResumeRestartAndNetworkDrop()
+    {
+        // Deterministic 512 KiB test payload
+        byte[] payload = new byte[512 * 1024];
+        new Random(42).NextBytes(payload);
+        string expectedSha256 = Convert.ToHexString(SHA256.HashData(payload));
+
+        string tempCache = Path.Combine(Path.GetTempPath(), $"spp_http_dl_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempCache);
+
+        var handler = new ControlledRangeHttpHandler(payload);
+        using var httpClient = new HttpClient(handler);
+
+        try
+        {
+            var entry = new DriverIndexEntry
+            {
+                PackageId = "local-test-pkg",
+                DriverPackName = "test_driver.bin",
+                DownloadUrl = "https://127.0.0.1/test_driver.bin",
+                RequiredDownloadBytes = payload.Length,
+                ExpectedSha256 = expectedSha256
+            };
+
+            // Scenario A: Pause mid-stream + Application Restart Recovery (cancel -> preserve .part -> new service resumes via HTTP 206!)
+            handler.DropFirstRequestAtBytes = 0;
+            var svc1 = new DriverDownloadService(httpClient);
+            using var cancelMidway = new CancellationTokenSource();
+            bool pausedOnce = false;
+
+            var prog1 = new Progress<DriverDownloadProgress>(p =>
+            {
+                if (!pausedOnce && p.BytesReceived >= 128 * 1024)
+                {
+                    pausedOnce = true;
+                    cancelMidway.Cancel(); // Simulates pause + app close mid-transfer
+                }
+            });
+
+            var res1 = await svc1.DownloadOrStagePackageResumableAsync(entry, tempCache, true, false, prog1, null, cancelMidway.Token);
+            Assert.False(res1.Success);
+            string partPath = Path.Combine(tempCache, "test_driver.bin.part");
+            Assert.True(File.Exists(partPath), "Partial .part file must be preserved across pause/app restart.");
+            long partialLen = new FileInfo(partPath).Length;
+            Assert.InRange(partialLen, 64 * 1024, payload.Length - 1);
+
+            // Persist queue state as on app shutdown, then construct BRAND NEW DriverDownloadService (simulating app restart)
+            string queueFile = Path.Combine(tempCache, "driver_queue_state.json");
+            DriverDownloadQueuePersistence.SaveQueueAtomic(queueFile, [
+                new PersistedDriverQueueItem("k1", "test_driver.bin", "Test Dev", "DEV\\1", "a.inf", "1.0", payload.Length, partialLen, DriverQueueItemState.Downloading, null, DateTime.UtcNow)
+            ]);
+            var restoredQueue = DriverDownloadQueuePersistence.LoadQueue(queueFile);
+            Assert.Single(restoredQueue);
+            Assert.Equal(DriverQueueItemState.Paused, restoredQueue[0].LastState);
+
+            var svc2 = new DriverDownloadService(httpClient);
+            var res2 = await svc2.DownloadOrStagePackageResumableAsync(entry, tempCache, true, false);
+            Assert.True(res2.Success, res2.Message);
+            Assert.True(handler.RangeRequestsSeen >= 1, "Resumed download must use HTTP Range (206 Partial Content).");
+            Assert.Equal(payload.Length, new FileInfo(res2.StagedPath!).Length);
+
+            // Scenario B: Network Interruption Drop mid-stream + Automatic Bounded Retry & Range Recovery
+            File.Delete(res2.StagedPath!);
+            handler.ResetCounters();
+            handler.DropFirstRequestAtBytes = 192 * 1024;
+
+            var svc3 = new DriverDownloadService(httpClient) { MaxRetries = 2, InitialRetryDelay = TimeSpan.FromMilliseconds(50) };
+            var res3 = await svc3.DownloadOrStagePackageResumableAsync(entry, tempCache, true, false);
+            Assert.True(res3.Success, res3.Message);
+            Assert.Contains("recovered", res3.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.True(handler.RangeRequestsSeen >= 1, "Automatic retry after network drop must resume via HTTP Range.");
+            Assert.Equal(payload.Length, new FileInfo(res3.StagedPath!).Length);
+        }
+        finally
+        {
+            try { Directory.Delete(tempCache, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class ControlledRangeHttpHandler(byte[] payload) : HttpMessageHandler
+    {
+        private int _requests;
+        private int _rangeRequests;
+        public int DropFirstRequestAtBytes { get; set; }
+        public int RangeRequestsSeen => _rangeRequests;
+        public void ResetCounters() { Interlocked.Exchange(ref _requests, 0); Interlocked.Exchange(ref _rangeRequests, 0); }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            int reqNum = Interlocked.Increment(ref _requests);
+            long start = 0;
+            if (request.Headers.Range?.Ranges.FirstOrDefault()?.From is long from && from > 0)
+            {
+                Interlocked.Increment(ref _rangeRequests);
+                start = from;
+            }
+
+            if (start >= payload.Length)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable));
+
+            int dropAfter = (reqNum == 1 && DropFirstRequestAtBytes > 0) ? DropFirstRequestAtBytes : -1;
+            var stream = new SimulatedChunkedStream(payload, (int)start, dropAfter);
+            var resp = new HttpResponseMessage(start > 0 ? HttpStatusCode.PartialContent : HttpStatusCode.OK)
+            {
+                Content = new StreamContent(stream)
+            };
+            resp.Content.Headers.ContentLength = payload.Length - start;
+            if (start > 0)
+                resp.Content.Headers.ContentRange = new global::System.Net.Http.Headers.ContentRangeHeaderValue(start, payload.Length - 1, payload.Length);
+            return Task.FromResult(resp);
+        }
+
+        private sealed class SimulatedChunkedStream(byte[] data, int startOffset, int dropAfterBytes) : Stream
+        {
+            private readonly int _startOffset = startOffset;
+            private int _pos = startOffset;
+            private int _sent;
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => data.Length - _startOffset;
+            public override long Position { get => _pos - _startOffset; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset1, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset1, int count) => throw new NotSupportedException();
+            public override int Read(byte[] buffer, int offset1, int count) => ReadAsync(buffer, offset1, count, CancellationToken.None).GetAwaiter().GetResult();
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (dropAfterBytes > 0 && _sent >= dropAfterBytes)
+                    throw new IOException("Simulated mid-stream TCP network interruption.");
+
+                int remaining = data.Length - _pos;
+                if (remaining <= 0) return 0;
+
+                int toCopy = Math.Min(Math.Min(buffer.Length, 32 * 1024), remaining);
+                if (dropAfterBytes > 0 && _sent + toCopy > dropAfterBytes)
+                    toCopy = dropAfterBytes - _sent;
+
+                data.AsMemory(_pos, toCopy).CopyTo(buffer);
+                _pos += toCopy;
+                _sent += toCopy;
+                await Task.Delay(2, cancellationToken);
+                return toCopy;
+            }
+        }
     }
 
     [Fact]

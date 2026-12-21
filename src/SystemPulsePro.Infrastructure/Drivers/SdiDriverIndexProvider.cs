@@ -446,7 +446,8 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     return (false, null, dl.Summary);
 
                 string downloaded = dl.DownloadedFilePaths[0];
-                var pieceCheck = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(downloaded, officialTorrentBytes, cancellationToken);
+                // Verify 100% of torrent SHA-1 pieces (interior + boundary using MonoTorrent's adjacent slices in isolatedDlDir) BEFORE moving!
+                var pieceCheck = SdiTorrentPieceVerifier.VerifyFileAgainstTorrent(downloaded, officialTorrentBytes, cancellationToken, isolatedDlDir);
                 if (!pieceCheck.IsVerified)
                     return (false, null, $"Downloaded archive '{targetPackFile}' failed torrent SHA-1 piece verification: {pieceCheck.Summary}");
 

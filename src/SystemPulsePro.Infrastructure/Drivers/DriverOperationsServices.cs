@@ -11,24 +11,37 @@ using SystemPulsePro.Core.Services;
 namespace SystemPulsePro.Infrastructure.Drivers;
 
 /// <summary>
-/// Selective HTTPS driver package downloader with SHA-256 verification, disk-space checks,
-/// download progress/speed/ETA, cancellation, and safe staging directory protection.
+/// Selective HTTPS driver package downloader with resumable HTTP Range support (206 Partial Content),
+/// pause/resume, application restart recovery (persisted .part files), bounded retry on network drops,
+/// SHA-256 verification, disk-space checks, progress/speed/ETA, and safe staging directory protection.
 /// </summary>
 public sealed class DriverDownloadService : IDriverDownloadService
 {
     private readonly HttpClient _http;
+    public int MaxRetries { get; set; } = 3;
+    public TimeSpan InitialRetryDelay { get; set; } = TimeSpan.FromMilliseconds(150);
 
     public DriverDownloadService(HttpClient? httpClient = null)
     {
         _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
     }
 
-    public async Task<(bool Success, string? StagedPath, string Message)> DownloadOrStagePackageAsync(
+    public Task<(bool Success, string? StagedPath, string Message)> DownloadOrStagePackageAsync(
         DriverIndexEntry entry,
         string cacheDirectory,
         bool userApprovedDownload,
         bool allowPeerToPeerOptIn,
         IProgress<DriverDownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+        => DownloadOrStagePackageResumableAsync(entry, cacheDirectory, userApprovedDownload, allowPeerToPeerOptIn, progress, waitWhilePausedAsync: null, cancellationToken);
+
+    public async Task<(bool Success, string? StagedPath, string Message)> DownloadOrStagePackageResumableAsync(
+        DriverIndexEntry entry,
+        string cacheDirectory,
+        bool userApprovedDownload,
+        bool allowPeerToPeerOptIn,
+        IProgress<DriverDownloadProgress>? progress = null,
+        Func<CancellationToken, Task>? waitWhilePausedAsync = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -38,7 +51,8 @@ public sealed class DriverDownloadService : IDriverDownloadService
         if (entry.RequiresPeerToPeerTransfer && !allowPeerToPeerOptIn)
             return (false, null, "Blocked: package requires BitTorrent/P2P transfer, which requires explicit user opt-in.");
 
-        if (string.IsNullOrWhiteSpace(entry.DownloadUrl) || !Uri.TryCreate(entry.DownloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (string.IsNullOrWhiteSpace(entry.DownloadUrl) || !Uri.TryCreate(entry.DownloadUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
             return (false, null, "No valid HTTPS download URL available for this package. Import local SDI driverpacks instead.");
 
         Directory.CreateDirectory(cacheDirectory);
@@ -59,60 +73,103 @@ public sealed class DriverDownloadService : IDriverDownloadService
 
         string targetPath = Path.Combine(cacheDirectory, safeName);
         string partialPath = targetPath + ".part";
+        var sw = Stopwatch.StartNew();
 
-        try
+        int attempt = 0;
+        while (true)
         {
-            using var resp = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-                return (false, null, $"Download failed with HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).");
-
-            long total = resp.Content.Headers.ContentLength ?? requiredBytes;
-            long received = 0;
-            var sw = Stopwatch.StartNew();
-
-            await using (var netStream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-            await using (var fs = new FileStream(partialPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+            attempt++;
+            try
             {
-                var buffer = new byte[81920];
-                int read;
-                while ((read = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                {
-                    await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    received += read;
-                    double bps = received / Math.Max(0.1, sw.Elapsed.TotalSeconds);
-                    TimeSpan? eta = total > 0 && bps > 1 ? TimeSpan.FromSeconds(Math.Max(0, (total - received) / bps)) : null;
-                    progress?.Report(new DriverDownloadProgress(entry.PackageId, received, total, bps, eta, $"Downloading {safeName}..."));
-                }
-            }
+                if (waitWhilePausedAsync is not null)
+                    await waitWhilePausedAsync(cancellationToken).ConfigureAwait(false);
 
-            // Mandatory SHA-256 verification when hash is present (dispose read stream before delete/move on Windows!)
-            if (!string.IsNullOrWhiteSpace(entry.ExpectedSha256))
+                long existingBytes = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
+                using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+                if (existingBytes > 0)
+                    req.Headers.Range = new global::System.Net.Http.Headers.RangeHeaderValue(existingBytes, null);
+
+                using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+
+                // If server returns 416 Range Not Satisfiable, check if partial file is already complete
+                if (resp.StatusCode == global::System.Net.HttpStatusCode.RequestedRangeNotSatisfiable && existingBytes > 0 && requiredBytes > 0 && existingBytes >= requiredBytes)
+                {
+                    // Proceed straight to SHA-256 verification
+                }
+                else
+                {
+                    if (!resp.IsSuccessStatusCode)
+                        return (false, null, $"Download failed with HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).");
+
+                    bool isPartialAppend = resp.StatusCode == global::System.Net.HttpStatusCode.PartialContent && existingBytes > 0;
+                    long contentLen = resp.Content.Headers.ContentLength ?? 0;
+                    long total = isPartialAppend
+                        ? (resp.Content.Headers.ContentRange?.Length ?? (existingBytes + contentLen))
+                        : (contentLen > 0 ? contentLen : requiredBytes);
+                    long received = isPartialAppend ? existingBytes : 0;
+
+                    await using (var netStream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+                    await using (var fs = new FileStream(partialPath, isPartialAppend ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
+                    {
+                        var buffer = new byte[65536];
+                        int read;
+                        while ((read = await netStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                        {
+                            if (waitWhilePausedAsync is not null)
+                                await waitWhilePausedAsync(cancellationToken).ConfigureAwait(false);
+
+                            await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                            await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+                            received += read;
+                            double bps = received / Math.Max(0.05, sw.Elapsed.TotalSeconds);
+                            TimeSpan? eta = total > 0 && bps > 1 ? TimeSpan.FromSeconds(Math.Max(0, (total - received) / bps)) : null;
+                            progress?.Report(new DriverDownloadProgress(entry.PackageId, received, total, bps, eta,
+                                isPartialAppend ? $"Resuming {safeName}..." : $"Downloading {safeName}..."));
+                        }
+                    }
+
+                    // Detect premature stream EOF (network drop) before Content-Length was satisfied
+                    if (total > 0 && received < total)
+                        throw new IOException($"Connection interrupted prematurely after {received:N0} of {total:N0} bytes.");
+                }
+
+                // Mandatory SHA-256 verification when hash is present (dispose read stream before delete/move on Windows!)
+                if (!string.IsNullOrWhiteSpace(entry.ExpectedSha256))
+                {
+                    string actualHex;
+                    await using (var verifyFs = File.OpenRead(partialPath))
+                    {
+                        byte[] hash = await SHA256.HashDataAsync(verifyFs, cancellationToken).ConfigureAwait(false);
+                        actualHex = Convert.ToHexString(hash);
+                    }
+                    if (!actualHex.Equals(entry.ExpectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(partialPath); } catch { }
+                        return (false, null, $"Package integrity check failed: SHA-256 mismatch (expected {entry.ExpectedSha256[..12]}..., got {actualHex[..12]}...).");
+                    }
+                }
+
+                File.Move(partialPath, targetPath, overwrite: true);
+                return (true, targetPath, attempt > 1
+                    ? $"Downloaded and verified {safeName} (recovered after {attempt - 1} network retry)."
+                    : $"Downloaded and verified {safeName}.");
+            }
+            catch (OperationCanceledException)
             {
-                string actualHex;
-                await using (var verifyFs = File.OpenRead(partialPath))
-                {
-                    byte[] hash = await SHA256.HashDataAsync(verifyFs, cancellationToken).ConfigureAwait(false);
-                    actualHex = Convert.ToHexString(hash);
-                }
-                if (!actualHex.Equals(entry.ExpectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Delete(partialPath);
-                    return (false, null, $"Package integrity check failed: SHA-256 mismatch (expected {entry.ExpectedSha256[..12]}..., got {actualHex[..12]}...).");
-                }
+                // Preserve .part file on cancellation/pause so application restart or resume continues from last flushed byte!
+                return (false, null, "Download paused or cancelled; partial progress preserved for resume.");
             }
-
-            File.Move(partialPath, targetPath, overwrite: true);
-            return (true, targetPath, $"Downloaded and verified {safeName}.");
-        }
-        catch (OperationCanceledException)
-        {
-            try { if (File.Exists(partialPath)) File.Delete(partialPath); } catch { }
-            return (false, null, "Download cancelled by user.");
-        }
-        catch (Exception ex)
-        {
-            try { if (File.Exists(partialPath)) File.Delete(partialPath); } catch { }
-            return (false, null, $"Download error: {ex.Message}");
+            catch (Exception ex) when (attempt <= MaxRetries && (ex is HttpRequestException or IOException))
+            {
+                TimeSpan backoff = TimeSpan.FromMilliseconds(InitialRetryDelay.TotalMilliseconds * Math.Pow(2, attempt - 1));
+                progress?.Report(new DriverDownloadProgress(entry.PackageId, File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0, requiredBytes, 0, null,
+                    $"Network interrupted ({ex.Message}); retrying ({attempt}/{MaxRetries})..."));
+                await Task.Delay(backoff, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return (false, null, $"Download error after {attempt} attempt(s): {ex.Message}");
+            }
         }
     }
 
@@ -169,13 +226,36 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
         if ((File.GetAttributes(fullInf) & FileAttributes.ReparsePoint) != 0)
             return new(false, false, false, "None", "Rejected INF file: symbolic link detected.");
 
-        // Parse CatalogFile= (preferring CatalogFile.NTamd64 / CatalogFile.NT on x64) and architecture-applicable [SourceDisksFiles]
+        // Parse CatalogFile= (preferring CatalogFile.NTamd64 / CatalogFile.NT on x64) and ALL applicable [SourceDisksFiles*] sections
         string? catAmd64 = null, catNt = null, catDefault = null;
-        var referencedFiles = new List<(string FileName, string? SubDir)>();
+        var referencedFilesMap = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var diskSubDirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool inSourceDisksFiles = false;
         bool inSourceDisksNames = false;
         bool is64BitOs = Environment.Is64BitOperatingSystem;
+
+        static bool IsApplicableSection(string sec, string baseName, bool is64)
+        {
+            if (sec.Equals(baseName, StringComparison.OrdinalIgnoreCase)) return true;
+            string dotPrefix = baseName + ".";
+            if (!sec.StartsWith(dotPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+            string suffix = sec[dotPrefix.Length..];
+            if (is64)
+            {
+                return suffix.Equals("amd64", StringComparison.OrdinalIgnoreCase)
+                    || suffix.StartsWith("amd64.", StringComparison.OrdinalIgnoreCase)
+                    || suffix.Equals("ntamd64", StringComparison.OrdinalIgnoreCase)
+                    || suffix.StartsWith("ntamd64.", StringComparison.OrdinalIgnoreCase)
+                    || suffix.Equals("nt", StringComparison.OrdinalIgnoreCase)
+                    || suffix.StartsWith("nt.", StringComparison.OrdinalIgnoreCase);
+            }
+            return suffix.Equals("x86", StringComparison.OrdinalIgnoreCase)
+                || suffix.StartsWith("x86.", StringComparison.OrdinalIgnoreCase)
+                || suffix.Equals("ntx86", StringComparison.OrdinalIgnoreCase)
+                || suffix.StartsWith("ntx86.", StringComparison.OrdinalIgnoreCase)
+                || suffix.Equals("nt", StringComparison.OrdinalIgnoreCase)
+                || suffix.StartsWith("nt.", StringComparison.OrdinalIgnoreCase);
+        }
 
         foreach (var line in File.ReadLines(fullInf))
         {
@@ -184,12 +264,8 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
             if (t.StartsWith('[') && t.EndsWith(']'))
             {
                 string sec = t[1..^1].Trim();
-                inSourceDisksNames = sec.Equals("SourceDisksNames", StringComparison.OrdinalIgnoreCase)
-                    || (is64BitOs && sec.Equals("SourceDisksNames.amd64", StringComparison.OrdinalIgnoreCase))
-                    || (!is64BitOs && sec.Equals("SourceDisksNames.x86", StringComparison.OrdinalIgnoreCase));
-                inSourceDisksFiles = sec.Equals("SourceDisksFiles", StringComparison.OrdinalIgnoreCase)
-                    || (is64BitOs && sec.Equals("SourceDisksFiles.amd64", StringComparison.OrdinalIgnoreCase))
-                    || (!is64BitOs && sec.Equals("SourceDisksFiles.x86", StringComparison.OrdinalIgnoreCase));
+                inSourceDisksNames = IsApplicableSection(sec, "SourceDisksNames", is64BitOs);
+                inSourceDisksFiles = IsApplicableSection(sec, "SourceDisksFiles", is64BitOs);
                 continue;
             }
             if (t.StartsWith("CatalogFile", StringComparison.OrdinalIgnoreCase) && t.Contains('='))
@@ -226,7 +302,7 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
                 if (string.IsNullOrWhiteSpace(explicitSub) && diskSubDirs.TryGetValue(diskId, out var mappedSub))
                     explicitSub = mappedSub;
                 if (!string.IsNullOrWhiteSpace(fileName) && SdiTextIndexParser.IsSafeRelativePath(fileName))
-                    referencedFiles.Add((fileName, explicitSub));
+                    referencedFilesMap.TryAdd(fileName, explicitSub);
             }
         }
 
@@ -240,12 +316,18 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
             return new(false, false, false, "Missing Catalog", $"Declared catalog file '{catName}' is missing.");
 
         // Build lookup of staged files (supporting subdirectories from [SourceDisksNames] and compressed *.sy_/*.dl_ names)
+        var allStagedFiles = Directory.EnumerateFiles(infDir, "*.*", SearchOption.AllDirectories).ToList();
         var stagedFilesByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var sf in Directory.EnumerateFiles(infDir, "*.*", SearchOption.AllDirectories))
+        foreach (var sf in allStagedFiles)
             stagedFilesByName.TryAdd(Path.GetFileName(sf), sf);
 
-        // Verify all architecture-applicable INF-referenced driver binaries exist inside the staged package and are not symlinks
-        foreach (var (refFile, subDir) in referencedFiles)
+        // Resolve EVERY architecture-applicable INF-referenced driver binary (no arbitrary cap)
+        var resolvedRequiredFiles = new List<(string LogicalName, string FullPath)>(referencedFilesMap.Count + 1)
+        {
+            (Path.GetFileName(fullInf), fullInf)
+        };
+
+        foreach (var (refFile, subDir) in referencedFilesMap)
         {
             string? resolved = null;
             string direct = Path.Combine(infDir, refFile);
@@ -257,7 +339,6 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
                 resolved = foundAny;
             else
             {
-                // Check standard Windows cabinet-compressed name (e.g. driver.sys -> driver.sy_)
                 string fn = Path.GetFileName(refFile);
                 if (fn.Length > 1 && stagedFilesByName.TryGetValue(fn[..^1] + "_", out var foundComp))
                     resolved = foundComp;
@@ -267,35 +348,165 @@ public sealed class DriverSignatureVerifier : IDriverSignatureVerifier
                 return new(false, true, false, "Incomplete Package", $"INF-referenced driver file '{refFile}' is missing from staged package.");
             if ((File.GetAttributes(resolved) & FileAttributes.ReparsePoint) != 0)
                 return new(false, true, false, "Unsafe Link", $"Rejected INF-referenced file '{refFile}': symbolic link detected.");
+
+            resolvedRequiredFiles.Add((refFile, resolved));
         }
 
-        // Verify catalog references the INF filename (UTF-16LE or ASCII member entry inside PKCS#7 catalog)
-        byte[] catBytes = File.ReadAllBytes(catPath);
-        string infNameOnly = Path.GetFileName(fullInf);
-        bool infListedInCat = ContainsBytes(catBytes, Encoding.Unicode.GetBytes(infNameOnly.ToLowerInvariant()))
-                           || ContainsBytes(catBytes, Encoding.Unicode.GetBytes(infNameOnly))
-                           || ContainsBytes(catBytes, Encoding.ASCII.GetBytes(infNameOnly))
-                           || ContainsBytes(catBytes, Encoding.ASCII.GetBytes(infNameOnly.ToLowerInvariant()));
-        if (!infListedInCat)
-            return new(false, true, false, "Catalog Mismatch", $"Catalog '{catName}' does not list INF member '{infNameOnly}'.");
-
-        // Genuine Windows WinVerifyTrust Authenticode verification for PKCS#7 .cat files + signer extraction
+        // Genuine Windows WinVerifyTrust Authenticode verification for PKCS#7 .cat file
         try
         {
             int wvtStatus = VerifyAuthenticodeFileWithWinVerifyTrust(catPath);
             string signer = ExtractSignerNameFromCatalog(catPath);
-            if (wvtStatus == 0)
+            if (wvtStatus != 0)
+                return new(false, true, false, signer, $"Windows catalog trust verification failed (WinVerifyTrust 0x{wvtStatus:X8}, signer: {signer}).");
+
+            // Enumerate all signed cryptographic member hashes inside the verified .cat via CryptCATOpen/CryptCATEnumerateMember
+            var catalogMemberTags = ReadCatalogMemberTags(catPath);
+            if (catalogMemberTags.Count == 0)
+                return new(false, true, false, signer, $"Signed catalog '{catName}' contains no verifiable cryptographic member hashes.");
+
+            // Verify EVERY required file cryptographically:
+            // - The INF file MUST be cryptographically verified inside the signed .cat catalog (no exceptions).
+            // - Every [SourceDisksFiles*] binary MUST either match a cryptographic hash in the signed .cat
+            //   OR carry its own valid Windows-trusted embedded Authenticode signature (WinVerifyTrust == 0).
+            int catalogVerifiedCount = 0;
+            int embeddedSignedCount = 0;
+            for (int i = 0; i < resolvedRequiredFiles.Count; i++)
             {
-                return new(true, true, true, signer, $"Verified Windows-trusted catalog signature & package membership ({signer}, {referencedFiles.Count} file(s)).");
+                var (logicalName, filePath) = resolvedRequiredFiles[i];
+                bool isInf = i == 0;
+                if (VerifyFileHashInCatalog(filePath, catalogMemberTags))
+                {
+                    catalogVerifiedCount++;
+                }
+                else if (!isInf && VerifyAuthenticodeFileWithWinVerifyTrust(filePath) == 0)
+                {
+                    embeddedSignedCount++;
+                }
+                else
+                {
+                    return new(false, true, false, signer,
+                        $"Cryptographic signature verification failed: required driver file '{logicalName}' is neither signed in catalog '{catName}' nor carries a valid Windows-trusted embedded Authenticode signature.");
+                }
             }
 
-            // Fallback chain check for isolated test certificates where WVT returns untrusted root
-            return new(false, true, false, signer, $"Windows catalog trust verification failed (WinVerifyTrust 0x{wvtStatus:X8}, signer: {signer}).");
+            int totalVerified = catalogVerifiedCount + embeddedSignedCount;
+            int extraStaged = Math.Max(0, allStagedFiles.Count - resolvedRequiredFiles.Count - 1); // excluding .cat itself
+            string breakdown = embeddedSignedCount > 0
+                ? $"{catalogVerifiedCount} via catalog {catName}, {embeddedSignedCount} via embedded Authenticode"
+                : $"{catalogVerifiedCount} via catalog {catName}";
+            return new(true, true, true, signer,
+                $"Verified {totalVerified}/{resolvedRequiredFiles.Count} required driver file(s) ({Path.GetFileName(fullInf)} + {referencedFilesMap.Count} [SourceDisksFiles]: {breakdown}; signer: {signer}); {extraStaged} non-referenced OEM/optional file(s) in folder.");
         }
         catch (Exception ex)
         {
             return new(false, true, false, "Invalid", $"Catalog signature verification failed: {ex.Message}");
         }
+    }
+
+    private static HashSet<string> ReadCatalogMemberTags(string catPath)
+    {
+        var tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        IntPtr hCat = CryptCATOpen(catPath, 0, IntPtr.Zero, 0, 0);
+        if (hCat == IntPtr.Zero || hCat == new IntPtr(-1))
+            return tags;
+
+        try
+        {
+            IntPtr prev = IntPtr.Zero;
+            while (true)
+            {
+                IntPtr pMember = CryptCATEnumerateMember(hCat, prev);
+                if (pMember == IntPtr.Zero) break;
+                var member = global::System.Runtime.InteropServices.Marshal.PtrToStructure<CRYPTCATMEMBER>(pMember);
+                if (!string.IsNullOrWhiteSpace(member.pwszReferenceTag))
+                    tags.Add(member.pwszReferenceTag.Trim());
+                prev = pMember;
+            }
+        }
+        finally
+        {
+            CryptCATClose(hCat);
+        }
+        return tags;
+    }
+
+    private static bool VerifyFileHashInCatalog(string filePath, HashSet<string> catalogMemberTags)
+    {
+        // Compute Windows Authenticode/Catalog hashes using CryptCATAdminCalcHashFromFileHandle2 (SHA256 then SHA1)
+        foreach (string alg in new[] { "SHA256", "SHA1" })
+        {
+            string? tag = ComputeWindowsCatalogHashHex(filePath, alg);
+            if (!string.IsNullOrEmpty(tag) && catalogMemberTags.Contains(tag))
+                return true;
+        }
+        return false;
+    }
+
+    private static string? ComputeWindowsCatalogHashHex(string filePath, string hashAlgorithm)
+    {
+        if (!CryptCATAdminAcquireContext2(out IntPtr hCatAdmin, IntPtr.Zero, hashAlgorithm, IntPtr.Zero, 0) || hCatAdmin == IntPtr.Zero)
+            return null;
+
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            uint hashLen = 0;
+            CryptCATAdminCalcHashFromFileHandle2(hCatAdmin, fs.SafeFileHandle.DangerousGetHandle(), ref hashLen, null, 0);
+            if (hashLen == 0) return null;
+
+            byte[] hash = new byte[hashLen];
+            if (!CryptCATAdminCalcHashFromFileHandle2(hCatAdmin, fs.SafeFileHandle.DangerousGetHandle(), ref hashLen, hash, 0))
+                return null;
+
+            return Convert.ToHexString(hash, 0, (int)hashLen);
+        }
+        finally
+        {
+            CryptCATAdminReleaseContext(hCatAdmin, 0);
+        }
+    }
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true, CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr CryptCATOpen(string pwszFileName, uint fdwOpenFlags, IntPtr hProv, uint dwPublicVersion, uint dwEncodingType);
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CryptCATClose(IntPtr hCatalog);
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CryptCATEnumerateMember(IntPtr hCatalog, IntPtr pPrevMember);
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true, CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    [return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CryptCATAdminAcquireContext2(out IntPtr phCatAdmin, IntPtr pgSubsystem, string pwszHashAlgorithm, IntPtr pStrongHashPolicy, uint dwFlags);
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CryptCATAdminReleaseContext(IntPtr hCatAdmin, uint dwFlags);
+
+    [global::System.Runtime.InteropServices.DllImport("wintrust.dll", ExactSpelling = true, SetLastError = true)]
+    [return: global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CryptCATAdminCalcHashFromFileHandle2(IntPtr hCatAdmin, IntPtr hFile, ref uint pcbHash, byte[]? pbHash, uint dwFlags);
+
+    [global::System.Runtime.InteropServices.StructLayout(global::System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = global::System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct CRYPTCATMEMBER
+    {
+        public uint cbStruct;
+        [global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)]
+        public string pwszReferenceTag;
+        [global::System.Runtime.InteropServices.MarshalAs(global::System.Runtime.InteropServices.UnmanagedType.LPWStr)]
+        public string pwszFileName;
+        public Guid gSubjectType;
+        public uint fdwMemberFlags;
+        public IntPtr pIndirectData;
+        public uint dwCertVersion;
+        public uint dwReserved;
+        public IntPtr hReserved;
+        public IntPtr sEncodedIndirectData_cbData;
+        public IntPtr sEncodedIndirectData_pbData;
+        public IntPtr sEncodedMemberInfo_cbData;
+        public IntPtr sEncodedMemberInfo_pbData;
     }
 
     private static string ExtractSignerNameFromCatalog(string catPath)
@@ -758,8 +969,145 @@ public sealed class DriverInstallationService : IDriverInstallationService, IDri
             RestartRequired = restartRequired,
             Details = details
         };
+        DriverInstallLogger.LogEvent(action, dev.DeviceName, dev.DeviceInstanceId, dev.DriverVersion, targetVersion, outcome.ToString(), details);
         try { await _historyService.RecordInstallHistoryAsync(rec, ct).ConfigureAwait(false); } catch { }
         return rec;
+    }
+
+    /// <summary>
+    /// Executes the complete driver installation preflight workflow in strict read-only DRY-RUN mode.
+    /// Verifies live hardware presence, HWID/architecture compatibility, INF resolution, cryptographic
+    /// catalog verification of every required file, elevation readiness, OEM backup readiness,
+    /// exact pnputil.exe arguments, and rollback capability — NEVER invoking pnputil or modifying any physical driver.
+    /// </summary>
+    public async Task<DriverDryRunReport> DryRunInstallDriverAsync(
+        DriverInstallRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var dev = request.Evaluation.Device;
+        var pkg = request.Evaluation.AvailablePackage;
+
+        if (pkg is null)
+            return LogAndReturnDryRun(new DriverDryRunReport(
+                dev.DeviceName, dev.DeviceInstanceId, dev.DriverVersion ?? "None", "N/A",
+                false, false, false, null, false, "None", "No compatible package selected.",
+                IsProcessElevated(), !IsProcessElevated(), false, "No package selected.",
+                string.Empty, "Unavailable", request.Evaluation.IsHighRisk, request.Evaluation.HighRiskReason,
+                false, "No compatible driver package selected.", DriverInstallLogger.LogFilePath));
+
+        // 1. Live hardware inventory re-enumeration & compatibility check
+        var liveDevices = await _inventory.EnumerateDevicesAsync(includeHiddenDevices: false, cancellationToken).ConfigureAwait(false);
+        var liveTarget = liveDevices.FirstOrDefault(d => d.DeviceInstanceId.Equals(dev.DeviceInstanceId, StringComparison.OrdinalIgnoreCase));
+        bool devicePresent = liveTarget is not null;
+
+        bool hwidMatched = false;
+        bool archCompatible = false;
+        if (liveTarget is not null)
+        {
+            var (tier, _, _) = DriverCompatibilityEvaluator.EvaluateMatch(
+                liveTarget, pkg, Environment.OSVersion.Version.Major, Environment.OSVersion.Version.Build,
+                Environment.Is64BitOperatingSystem ? "x64" : "x86");
+            hwidMatched = tier != DriverMatchTier.None;
+            archCompatible = string.IsNullOrWhiteSpace(pkg.Architecture) ||
+                pkg.Architecture.Equals(Environment.Is64BitOperatingSystem ? "x64" : "x86", StringComparison.OrdinalIgnoreCase) ||
+                pkg.Architecture.Equals("any", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 2. INF resolution & full cryptographic catalog verification
+        string resolvedRelInf = pkg.InfRelativePath;
+        string candidateFull = Path.GetFullPath(Path.Combine(request.StagedPackagePath, pkg.InfRelativePath));
+        if (!File.Exists(candidateFull))
+        {
+            string flatInf = Path.GetFileName(pkg.InfRelativePath);
+            string flatFull = Path.GetFullPath(Path.Combine(request.StagedPackagePath, flatInf));
+            if (File.Exists(flatFull))
+                resolvedRelInf = flatInf;
+        }
+        string fullInf = Path.GetFullPath(Path.Combine(request.StagedPackagePath, resolvedRelInf));
+        var sig = _sigVerifier.VerifyStagedPackage(request.StagedPackagePath, resolvedRelInf);
+
+        // 3. Elevation readiness
+        bool elevated = IsProcessElevated();
+        bool requiresUac = !elevated;
+
+        // 4. Backup readiness (OEM third-party INF vs Windows Inbox driver)
+        bool canBackup = liveTarget is not null && liveTarget.HasDriverInstalled && !liveTarget.IsInboxMicrosoftDriver
+            && !string.IsNullOrWhiteSpace(liveTarget.InfFileName)
+            && liveTarget.InfFileName.StartsWith("oem", StringComparison.OrdinalIgnoreCase);
+        string backupReason = liveTarget is null
+            ? "Target device not present."
+            : (canBackup
+                ? $"Ready: third-party OEM driver ({liveTarget.InfFileName}, v{liveTarget.DriverVersion}) can be exported via pnputil /export-driver."
+                : $"Windows Inbox/Non-OEM driver ({liveTarget.InfFileName ?? "None"}, v{liveTarget.DriverVersion ?? "N/A"}): built-in Windows inbox driver cannot be exported by pnputil, but remains in Windows Driver Store for rollback.");
+
+        // 5. Exact pnputil command-line arguments (dry-run only — NOT executed)
+        string pnputilExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
+        string pnputilCmd = $"\"{pnputilExe}\" /add-driver \"{fullInf}\" /install";
+
+        // 6. Rollback capability assessment
+        string rollbackCap = canBackup
+            ? $"Full Rollback Ready: pre-install OEM export ({liveTarget!.InfFileName}) + Windows Device Manager Roll Back Driver."
+            : "OS Store Rollback: Windows preserves inbox driver in Driver Store; reversible via Device Manager > Roll Back Driver or pnputil /delete-driver.";
+
+        // 7. Determine overall dry-run verdict
+        string? blocker = null;
+        if (!devicePresent) blocker = "Target device is not present in live hardware inventory.";
+        else if (!hwidMatched) blocker = "Package Hardware IDs do not match the live device.";
+        else if (!archCompatible) blocker = $"Package architecture '{pkg.Architecture}' is incompatible with OS architecture.";
+        else if (!File.Exists(fullInf)) blocker = $"Resolved INF file does not exist: {fullInf}";
+        else if (!sig.IsValid || !sig.IsWindowsTrusted) blocker = $"Cryptographic catalog signature verification failed: {sig.Summary}";
+        else if (_safetySupervisor?.IsAnyIntensiveToolRunning == true) blocker = "Intensive benchmark or stress test is currently active.";
+
+        var report = new DriverDryRunReport(
+            dev.DeviceName,
+            dev.DeviceInstanceId,
+            liveTarget?.DriverVersion ?? dev.DriverVersion ?? "None",
+            pkg.Version,
+            devicePresent,
+            hwidMatched,
+            archCompatible,
+            fullInf,
+            sig.IsValid && sig.IsWindowsTrusted,
+            sig.SignerName,
+            sig.Summary,
+            elevated,
+            requiresUac,
+            canBackup,
+            backupReason,
+            pnputilCmd,
+            rollbackCap,
+            request.Evaluation.IsHighRisk,
+            request.Evaluation.HighRiskReason,
+            blocker is null,
+            blocker,
+            DriverInstallLogger.LogFilePath);
+
+        return LogAndReturnDryRun(report);
+    }
+
+    private static DriverDryRunReport LogAndReturnDryRun(DriverDryRunReport r)
+    {
+        DriverInstallLogger.LogEvent(
+            "DryRun",
+            r.DeviceName,
+            r.DeviceInstanceId,
+            r.InstalledVersion,
+            r.TargetVersion,
+            r.AllChecksPassed ? "DRY_RUN_READY" : "DRY_RUN_BLOCKED",
+            $"Present={r.DevicePresent} HWID={r.HardwareIdMatched} Arch={r.ArchitectureCompatible} Sig={r.SignaturePassed} ({r.CatalogSigner}) | {r.SignatureSummary} | Backup={r.BackupReadinessReason} | Cmd={r.PnpUtilCommandLine} | Blocker={r.BlockingReason ?? "None"}");
+        return r;
+    }
+
+    private static bool IsProcessElevated()
+    {
+        try
+        {
+            using var id = global::System.Security.Principal.WindowsIdentity.GetCurrent();
+            var principal = new global::System.Security.Principal.WindowsPrincipal(id);
+            return principal.IsInRole(global::System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
     }
 
     private static async Task<(int ExitCode, string Output)> RunElevatedPnpUtilAsync(string arguments, CancellationToken ct)
@@ -885,5 +1233,74 @@ public static class SetupApiLogInspector
         {
             return null;
         }
+    }
+}
+
+public sealed record DriverDryRunReport(
+    string DeviceName,
+    string DeviceInstanceId,
+    string InstalledVersion,
+    string TargetVersion,
+    bool DevicePresent,
+    bool HardwareIdMatched,
+    bool ArchitectureCompatible,
+    string? ResolvedInfPath,
+    bool SignaturePassed,
+    string CatalogSigner,
+    string SignatureSummary,
+    bool IsProcessElevated,
+    bool RequiresUacElevation,
+    bool CanBackupCurrentDriver,
+    string BackupReadinessReason,
+    string PnpUtilCommandLine,
+    string RollbackCapabilitySummary,
+    bool IsHighRisk,
+    string? HighRiskReason,
+    bool AllChecksPassed,
+    string? BlockingReason,
+    string LogFilePath);
+
+/// <summary>
+/// Thread-safe structured diagnostic logger for Driver Manager dry-run and real installation operations.
+/// Writes actionable, timestamped entries to %LocalAppData%\SystemPulsePro\Logs\driver-install.log
+/// with automatic size rotation (5 MiB cap).
+/// </summary>
+public static class DriverInstallLogger
+{
+    private static readonly object SyncLock = new();
+    private const long MaxLogSizeBytes = 5L * 1024 * 1024;
+
+    public static string LogFilePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SystemPulsePro", "Logs", "driver-install.log");
+
+    public static void LogEvent(
+        string action,
+        string deviceName,
+        string deviceInstanceId,
+        string? installedVersion,
+        string? targetVersion,
+        string outcome,
+        string details)
+    {
+        try
+        {
+            string path = LogFilePath;
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+
+            lock (SyncLock)
+            {
+                if (File.Exists(path) && new FileInfo(path).Length > MaxLogSizeBytes)
+                {
+                    string rotated = path + ".prev";
+                    File.Move(path, rotated, overwrite: true);
+                }
+                string line = $"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.fff}Z] [{action}] Outcome={outcome} | Device=\"{deviceName}\" ({deviceInstanceId}) | Installed={installedVersion ?? "None"} -> Target={targetVersion ?? "N/A"} | {details}{Environment.NewLine}";
+                File.AppendAllText(path, line, Encoding.UTF8);
+            }
+        }
+        catch { }
     }
 }
