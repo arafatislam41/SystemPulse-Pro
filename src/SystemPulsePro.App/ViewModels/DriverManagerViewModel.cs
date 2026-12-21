@@ -351,6 +351,26 @@ public sealed partial class DriverManagerViewModel : ModuleViewModelBase
             StatusNotice = summary.StatusHeadline;
             ApplyFilters();
             DriverHealthUpdated?.Invoke(summary);
+
+            // Non-blocking 24-hour background check for newer verified SDI database (never blocks UI, never starts P2P)
+            if (meta.IsAvailable && _indexProvider is SystemPulsePro.Infrastructure.Drivers.SdiDriverIndexProvider sdiBg)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var (checkedNow, updateAvail, remote, _) = await sdiBg.CheckForDailyIndexUpdateAsync();
+                        if (checkedNow && updateAvail && remote is not null)
+                        {
+                            System.Windows.Application.Current?.Dispatcher?.BeginInvoke(() =>
+                            {
+                                StatusNotice = $"{HealthSummary.StatusHeadline} · Newer SDI index available ({remote.RevisionLabel}). Click Refresh Index to update.";
+                            });
+                        }
+                    }
+                    catch { }
+                });
+            }
         }
         catch (Exception ex)
         {

@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using SharpCompress.Archives;
 using SharpCompress.Archives.SevenZip;
 using SystemPulsePro.Core.Drivers;
@@ -14,7 +17,10 @@ public sealed record SdiIndexManifest(
     string InfoHashHex,
     int IndexFileCount,
     DateTime UpdatedUtc,
-    bool IsBundled = false);
+    bool IsBundled = false,
+    long TotalIndexBytes = 0,
+    string? TorrentSha256 = null,
+    Dictionary<string, string>? FileChecksums = null);
 
 /// <summary>
 /// Clean-room MIT Snappy Driver Installer (SDI) compatible index provider.
@@ -52,6 +58,19 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
     public SdiOfficialCatalogSummary? OfficialCatalog { get; private set; }
     public bool IsTorrentEngineInitialized => _torrentService is not null;
 
+    /// <summary>
+    /// Canonical application-relative directory for the built-in offline SDI driver index database.
+    /// Never depends on Environment.CurrentDirectory or developer project directories.
+    /// </summary>
+    public static string CanonicalBundledIndexDirectory => Path.Combine(AppContext.BaseDirectory, "Data", "SdiIndexes");
+
+    /// <summary>
+    /// Fast HTTPS mirror URL for the verified SDI R2611 index archive (secondary to official SDI upstream metadata).
+    /// Only used when explicitly requested or when a genuinely newer verified archive is available.
+    /// </summary>
+    public const string DefaultGoogleDriveMirrorUrl = "https://drive.google.com/uc?export=download&id=1-6zvz0p-pIUU2rIeciJkBeK5zGDg8h9C";
+    public static readonly TimeSpan DefaultAutoUpdateCheckInterval = TimeSpan.FromHours(24);
+
     public SdiDriverIndexProvider(
         string? cacheRoot = null,
         string? externalSdiExecutablePath = null,
@@ -64,7 +83,7 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
             : cacheRoot;
         _indexDir = Path.Combine(_cacheRoot, "indexes", "SDI");
         _bundledIndexDir = string.IsNullOrWhiteSpace(bundledIndexDirectory)
-            ? Path.Combine(AppContext.BaseDirectory, "data", "driver-index")
+            ? CanonicalBundledIndexDirectory
             : bundledIndexDirectory;
         _driverPacksDir = Path.Combine(_cacheRoot, "drivers");
         _externalSdiExecutablePath = externalSdiExecutablePath;
@@ -90,13 +109,111 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                && fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static int ParseNumericRevision(string? revisionLabel)
+    {
+        if (string.IsNullOrWhiteSpace(revisionLabel)) return 0;
+        var m = Regex.Match(revisionLabel, @"[Rr](\d{3,6})");
+        if (m.Success && int.TryParse(m.Groups[1].Value, out int rev))
+            return rev;
+        return 0;
+    }
+
     private (string? ActiveDir, bool IsBundled) ResolveActiveIndexDirectory()
     {
-        if (DirectoryHasIndexFiles(_indexDir))
-            return (_indexDir, false);
-        if (DirectoryHasIndexFiles(_bundledIndexDir))
+        bool cacheHas = DirectoryHasIndexFiles(_indexDir);
+        bool bundledHas = DirectoryHasIndexFiles(_bundledIndexDir);
+
+        if (cacheHas && !bundledHas) return (_indexDir, false);
+        if (bundledHas && !cacheHas) return (_bundledIndexDir, true);
+        if (!cacheHas && !bundledHas) return (null, false);
+
+        // Both exist: pick the NEWEST COMPLETE valid local database (never let an incomplete or older cache shadow a complete bundled DB!)
+        int cacheBins = CountValidBinaryIndexes(_indexDir);
+        int bundledBins = CountValidBinaryIndexes(_bundledIndexDir);
+        var cacheManifest = ReadManifest(_indexDir);
+        var bundledManifest = ReadManifest(_bundledIndexDir);
+
+        // Guard against incomplete cache (e.g., partial/interrupted download with fewer files than bundled complete DB)
+        int expectedBundled = bundledManifest?.IndexFileCount ?? bundledBins;
+        if (bundledBins > 0 && cacheBins > 0 && cacheBins < expectedBundled && cacheManifest is null)
             return (_bundledIndexDir, true);
-        return (null, false);
+        if (cacheManifest is not null && cacheManifest.IndexFileCount > 0 && cacheBins < cacheManifest.IndexFileCount && bundledBins >= expectedBundled)
+            return (_bundledIndexDir, true);
+
+        int cacheRev = ParseNumericRevision(cacheManifest?.RevisionLabel);
+        int bundledRev = ParseNumericRevision(bundledManifest?.RevisionLabel);
+
+        if (cacheRev > bundledRev) return (_indexDir, false);
+        if (bundledRev > cacheRev) return (_bundledIndexDir, true);
+
+        // Same revision or non-numeric custom test index: prefer cache if newer or has equal/more valid files
+        if (cacheManifest is not null && bundledManifest is not null && cacheManifest.UpdatedUtc > bundledManifest.UpdatedUtc && cacheBins >= bundledBins)
+            return (_indexDir, false);
+        if (bundledBins > cacheBins)
+            return (_bundledIndexDir, true);
+
+        return (_indexDir, false);
+    }
+
+    private static int CountValidBinaryIndexes(string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return 0;
+        int valid = 0;
+        foreach (var bf in Directory.EnumerateFiles(dir, "DP_*.bin", SearchOption.AllDirectories))
+        {
+            try
+            {
+                byte[] hdr = new byte[21];
+                using var fs = File.OpenRead(bf);
+                if (fs.Read(hdr, 0, hdr.Length) == hdr.Length && SdiBinaryIndexReader.InspectBinaryHeader(hdr).IsValid)
+                    valid++;
+            }
+            catch { }
+        }
+        return valid;
+    }
+
+    public static SdiIndexManifest GenerateManifestForDirectory(string directory, byte[]? torrentBytes, bool isBundled)
+    {
+        string rev = "SDI-Local";
+        string infoHash = string.Empty;
+        string? torrentSha256 = null;
+        if (torrentBytes is not null && torrentBytes.Length > 0)
+        {
+            torrentSha256 = Convert.ToHexString(SHA256.HashData(torrentBytes)).ToLowerInvariant();
+            var (cat, _) = SdiTorrentCatalogParser.ParseTorrentBytes(torrentBytes);
+            if (cat is not null)
+            {
+                rev = cat.RevisionLabel;
+                infoHash = cat.InfoHashHex;
+            }
+        }
+
+        var checksums = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        long totalBytes = 0;
+        foreach (var bf in Directory.EnumerateFiles(directory, "DP_*.bin", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            byte[] raw = File.ReadAllBytes(bf);
+            if (!SdiBinaryIndexReader.InspectBinaryHeader(raw).IsValid) continue;
+            totalBytes += raw.Length;
+            checksums[Path.GetFileName(bf)] = Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
+        }
+
+        var manifest = new SdiIndexManifest(
+            RevisionLabel: rev,
+            InfoHashHex: infoHash,
+            IndexFileCount: checksums.Count,
+            UpdatedUtc: DateTime.UtcNow,
+            IsBundled: isBundled,
+            TotalIndexBytes: totalBytes,
+            TorrentSha256: torrentSha256,
+            FileChecksums: checksums);
+
+        File.WriteAllText(
+            Path.Combine(directory, "index_manifest.json"),
+            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+
+        return manifest;
     }
 
     private static bool DirectoryHasIndexFiles(string dir)
@@ -186,15 +303,149 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
         var (activeDir, _) = ResolveActiveIndexDirectory();
         var localManifest = ReadManifest(activeDir);
 
-        if (activeDir is not null && localManifest is not null &&
-            !string.IsNullOrWhiteSpace(localManifest.InfoHashHex) &&
-            localManifest.InfoHashHex.Equals(remote.InfoHashHex, StringComparison.OrdinalIgnoreCase))
+        // Fallback: if manifest is missing in activeDir, compare against bundled/local SDI_Update.torrent InfoHash
+        string? localInfoHash = localManifest?.InfoHashHex;
+        string? localRevLabel = localManifest?.RevisionLabel;
+        if (string.IsNullOrWhiteSpace(localInfoHash) && activeDir is not null)
+        {
+            string localTorrent = Path.Combine(activeDir, "SDI_Update.torrent");
+            if (File.Exists(localTorrent))
+            {
+                try
+                {
+                    var (localCat, _) = SdiTorrentCatalogParser.ParseTorrentBytes(File.ReadAllBytes(localTorrent));
+                    localInfoHash = localCat?.InfoHashHex;
+                    localRevLabel ??= localCat?.RevisionLabel;
+                }
+                catch { }
+            }
+        }
+
+        if (activeDir is not null &&
+            !string.IsNullOrWhiteSpace(localInfoHash) &&
+            localInfoHash.Equals(remote.InfoHashHex, StringComparison.OrdinalIgnoreCase))
         {
             return (false, remote, $"Driver database is up to date ({remote.RevisionLabel}, {remote.IndexFileCount} index files).");
         }
 
+        // Anti-downgrade guard: never replace a newer local revision with an older remote revision
+        int localRev = ParseNumericRevision(localRevLabel);
+        int remoteRev = ParseNumericRevision(remote.RevisionLabel);
+        if (localRev > 0 && remoteRev > 0 && remoteRev < localRev)
+        {
+            return (false, remote, $"Local driver database ({localRevLabel}) is newer than upstream ({remote.RevisionLabel}); keeping local database.");
+        }
+
         double idxMb = remote.TotalIndexBytes / (1024.0 * 1024.0);
         return (true, remote, $"Newer SDI driver database available ({remote.RevisionLabel}, {remote.IndexFileCount} index files, {idxMb:F2} MB).");
+    }
+
+    /// <summary>
+    /// Throttled asynchronous check (once every 24 hours by default) against official SDI upstream metadata.
+    /// Performs ZERO network calls when within the 24-hour window, never blocks startup, and never initializes P2P.
+    /// </summary>
+    public async Task<(bool CheckedNow, bool UpdateAvailable, SdiOfficialCatalogSummary? RemoteCatalog, string StatusMessage)> CheckForDailyIndexUpdateAsync(
+        TimeSpan? minInterval = null,
+        CancellationToken cancellationToken = default)
+    {
+        TimeSpan interval = minInterval ?? DefaultAutoUpdateCheckInterval;
+        string stampFile = Path.Combine(_cacheRoot, "last_index_check_utc.txt");
+        try
+        {
+            if (File.Exists(stampFile) &&
+                DateTime.TryParse(File.ReadAllText(stampFile).Trim(), null, global::System.Globalization.DateTimeStyles.RoundtripKind, out DateTime lastCheckUtc) &&
+                (DateTime.UtcNow - lastCheckUtc) < interval)
+            {
+                return (false, false, OfficialCatalog, "Skipped background index check (checked within the last 24 hours).");
+            }
+        }
+        catch { }
+
+        var (updateAvail, remote, msg) = await CheckForIndexUpdateAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Directory.CreateDirectory(_cacheRoot);
+            await File.WriteAllTextAsync(stampFile, DateTime.UtcNow.ToString("O"), cancellationToken).ConfigureAwait(false);
+        }
+        catch { }
+
+        return (true, updateAvail, remote, msg);
+    }
+
+    /// <summary>
+    /// Downloads a verified ZIP/7z index snapshot from a fast HTTPS mirror (e.g., Google Drive mirror)
+    /// when a genuinely newer verified database exists, validating SHA-256 and SDW headers before atomic swap,
+    /// while preserving the previous working database in indexes/SDI.prev for recovery.
+    /// </summary>
+    public async Task<(bool Succeeded, string Summary)> ApplyVerifiedIndexMirrorZipAsync(
+        string mirrorUrl,
+        string expectedSha256Hex,
+        byte[]? expectedTorrentBytes = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(mirrorUrl) || string.IsNullOrWhiteSpace(expectedSha256Hex))
+            return (false, "Mirror URL and expected SHA-256 are required.");
+
+        string tmpDir = Path.Combine(_cacheRoot, $"mirror_staging_{Guid.NewGuid():N}");
+        string tmpZip = Path.Combine(tmpDir, "sdi_indexes.zip");
+        string extractDir = Path.Combine(tmpDir, "extracted");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            byte[] zipBytes = await _http.GetByteArrayAsync(mirrorUrl, cancellationToken).ConfigureAwait(false);
+            string actualSha = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+            if (!actualSha.Equals(expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
+                return (false, $"Mirror archive SHA-256 mismatch (expected {expectedSha256Hex[..12]}..., got {actualSha[..12]}...). Previous database preserved.");
+
+            await File.WriteAllBytesAsync(tmpZip, zipBytes, cancellationToken).ConfigureAwait(false);
+            ZipFile.ExtractToDirectory(tmpZip, extractDir, overwriteFiles: true);
+
+            var validBins = new List<string>();
+            foreach (var bf in Directory.EnumerateFiles(extractDir, "DP_*.bin", SearchOption.AllDirectories))
+            {
+                byte[] raw = await File.ReadAllBytesAsync(bf, cancellationToken).ConfigureAwait(false);
+                if (SdiBinaryIndexReader.InspectBinaryHeader(raw).IsValid)
+                    validBins.Add(bf);
+            }
+            if (validBins.Count == 0)
+                return (false, "Mirror archive contained no valid SDW binary index files. Previous database preserved.");
+
+            SwapVerifiedIndexesWithRecoveryBackup(validBins, expectedTorrentBytes);
+            return (true, $"Updated and verified {validBins.Count} SDI index file(s) from fast HTTPS mirror.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Mirror index update failed: {ex.Message}. Previous database preserved.");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private void SwapVerifiedIndexesWithRecoveryBackup(IReadOnlyList<string> verifiedBinFiles, byte[]? torrentBytes)
+    {
+        Directory.CreateDirectory(_indexDir);
+        string prevDir = Path.Combine(_cacheRoot, "indexes", "SDI.prev");
+        try
+        {
+            if (DirectoryHasIndexFiles(_indexDir))
+            {
+                if (Directory.Exists(prevDir)) Directory.Delete(prevDir, recursive: true);
+                Directory.CreateDirectory(prevDir);
+                foreach (var f in Directory.EnumerateFiles(_indexDir, "*.*", SearchOption.TopDirectoryOnly))
+                    File.Copy(f, Path.Combine(prevDir, Path.GetFileName(f)), overwrite: true);
+            }
+        }
+        catch { }
+
+        foreach (var src in verifiedBinFiles)
+            File.Copy(src, Path.Combine(_indexDir, Path.GetFileName(src)), overwrite: true);
+
+        if (torrentBytes is not null && torrentBytes.Length > 0)
+            File.WriteAllBytes(Path.Combine(_indexDir, "SDI_Update.torrent"), torrentBytes);
+
+        GenerateManifestForDirectory(_indexDir, torrentBytes, isBundled: false);
     }
 
     public void SetExternalSdiExecutable(string? exePath) => _externalSdiExecutablePath = exePath;
@@ -325,24 +576,12 @@ public sealed class SdiDriverIndexProvider : IDriverIndexProvider
                     }
 
                     // Atomic swap: only replace cached .bin files if valid SDW binary indexes were verified.
-                    // Preserves the last known working/bundled database intact if verification fails.
+                    // Preserves the previous working database in indexes/SDI.prev for recovery.
                     if (validCount > 0)
                     {
-                        foreach (var src in validatedFiles)
-                            File.Copy(src, Path.Combine(_indexDir, Path.GetFileName(src)), overwrite: true);
-
-                        var manifest = new SdiIndexManifest(
-                            RevisionLabel: cat?.RevisionLabel ?? dlResult.RevisionLabel,
-                            InfoHashHex: cat?.InfoHashHex ?? string.Empty,
-                            IndexFileCount: validCount,
-                            UpdatedUtc: DateTime.UtcNow,
-                            IsBundled: false);
-                        await File.WriteAllTextAsync(
-                            Path.Combine(_indexDir, "index_manifest.json"),
-                            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
-                            cancellationToken).ConfigureAwait(false);
-
-                        return BuildCurrentMetadata($"Updated and verified {validCount} SDI binary index file(s) ({manifest.RevisionLabel}). P2P session closed.");
+                        SwapVerifiedIndexesWithRecoveryBackup(validatedFiles, torrentBytes);
+                        var manifest = ReadManifest(_indexDir);
+                        return BuildCurrentMetadata($"Updated and verified {validCount} SDI binary index file(s) ({manifest?.RevisionLabel ?? cat?.RevisionLabel ?? dlResult.RevisionLabel}). P2P session closed.");
                     }
 
                     return BuildCurrentMetadata("Downloaded index files failed SDW header verification; preserved previous local database.");

@@ -1396,6 +1396,102 @@ public sealed class V140DriverManagerTests : IDisposable
         Assert.Contains("Post-reboot verified active: v1.4.6.6 (oem27.inf, ProblemCode=0)", rows[0].Details);
     }
 
+    [Fact]
+    public async Task SdiDriverIndexProvider_CanonicalBundledPath_UsesDataSdiIndexes_WithZeroNetworkOrP2pOnFreshCache()
+    {
+        // Verify canonical path matches packaged Data\SdiIndexes (fixing RC4 data\driver-index mismatch)
+        Assert.EndsWith(Path.Combine("Data", "SdiIndexes"), SdiDriverIndexProvider.CanonicalBundledIndexDirectory, StringComparison.OrdinalIgnoreCase);
+
+        string freshCache = Path.Combine(_tempDir, $"fresh_cache_{Guid.NewGuid():N}");
+        string bundledDir = Path.Combine(_tempDir, $"bundled_Data_SdiIndexes_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundledDir);
+
+        byte[] sdwBin = BuildSyntheticSdwV205Lzma86Binary(@"nVidia\10x64\", "nv_dispi.inf", "NVIDIA", "nv_disp.cat", "NVIDIA GeForce GTX 960", "NTamd64", "PCI\\VEN_10DE&DEV_1401", "PCI\\VEN_10DE", 2026, 9, 21, 32, 0, 15, 8278);
+        File.WriteAllBytes(Path.Combine(bundledDir, "DP_Video_Test.bin"), sdwBin);
+
+        byte[] fakeTorrent = Encoding.ASCII.GetBytes("d4:infod5:filesld6:lengthi100e4:pathl5:Index3:SDI17:DP_Video_Test.bineee4:name13:SDI_x64_R261112:piece lengthi16384e6:pieces20:01234567890123456789ee");
+        File.WriteAllBytes(Path.Combine(bundledDir, "SDI_Update.torrent"), fakeTorrent);
+        var manifest = SdiDriverIndexProvider.GenerateManifestForDirectory(bundledDir, fakeTorrent, isBundled: true);
+        Assert.Equal(1, manifest.IndexFileCount);
+        Assert.True(manifest.FileChecksums?.ContainsKey("DP_Video_Test.bin"));
+
+        bool p2pConstructed = false;
+        using var offlineHttp = new HttpClient(new StubFailingHttpHandler());
+        var prov = new SdiDriverIndexProvider(
+            cacheRoot: freshCache,
+            httpClient: offlineHttp,
+            torrentServiceFactory: () => { p2pConstructed = true; return new StubFailingTorrentService(); },
+            bundledIndexDirectory: bundledDir);
+
+        var meta = await prov.GetMetadataAsync();
+        Assert.True(meta.IsAvailable, meta.StatusMessage);
+        Assert.Contains("Built-in offline SDI database", meta.StatusMessage, StringComparison.OrdinalIgnoreCase);
+
+        var entries = await prov.LoadEntriesAsync();
+        Assert.NotEmpty(entries);
+        Assert.False(p2pConstructed, "Offline first-launch scan must NEVER initialize P2P.");
+        Assert.False(prov.IsTorrentEngineInitialized);
+    }
+
+    [Fact]
+    public async Task SdiDriverIndexProvider_IncompleteOrOlderCache_DoesNotOverrideCompleteBundledDatabase()
+    {
+        string cacheRoot = Path.Combine(_tempDir, $"cache_prio_{Guid.NewGuid():N}");
+        string userIdxDir = Path.Combine(cacheRoot, "indexes", "SDI");
+        string bundledDir = Path.Combine(_tempDir, $"bundled_prio_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(userIdxDir);
+        Directory.CreateDirectory(bundledDir);
+
+        byte[] bin1 = BuildSyntheticSdwV205Lzma86Binary(@"Realtek\10x64\", "rt68.inf", "Realtek", "rt68.cat", "Realtek LAN", "NTamd64", "PCI\\VEN_10EC&DEV_8168", "PCI\\VEN_10EC", 2026, 8, 1, 1168, 31, 0, 0);
+        byte[] bin2 = BuildSyntheticSdwV205Lzma86Binary(@"nVidia\10x64\", "nv.inf", "NVIDIA", "nv.cat", "NVIDIA GPU", "NTamd64", "PCI\\VEN_10DE&DEV_1401", "PCI\\VEN_10DE", 2026, 9, 21, 32, 0, 15, 8278);
+
+        // Complete bundled R2611 database (2 files + manifest)
+        File.WriteAllBytes(Path.Combine(bundledDir, "DP_LAN_Test.bin"), bin1);
+        File.WriteAllBytes(Path.Combine(bundledDir, "DP_Video_Test.bin"), bin2);
+        byte[] tNew = Encoding.ASCII.GetBytes("d4:infod5:filesld6:lengthi100e4:pathl5:Index3:SDI15:DP_LAN_Test.bineee4:name13:SDI_x64_R261112:piece lengthi16384e6:pieces20:01234567890123456789ee");
+        SdiDriverIndexProvider.GenerateManifestForDirectory(bundledDir, tNew, isBundled: true);
+
+        // Incomplete older R2600 user cache (1 file)
+        File.WriteAllBytes(Path.Combine(userIdxDir, "DP_LAN_Test.bin"), bin1);
+        byte[] tOld = Encoding.ASCII.GetBytes("d4:infod5:filesld6:lengthi100e4:pathl5:Index3:SDI15:DP_LAN_Test.bineee4:name13:SDI_x64_R260012:piece lengthi16384e6:pieces20:01234567890123456789ee");
+        SdiDriverIndexProvider.GenerateManifestForDirectory(userIdxDir, tOld, isBundled: false);
+
+        using var offlineHttp = new HttpClient(new StubFailingHttpHandler());
+        var prov = new SdiDriverIndexProvider(cacheRoot: cacheRoot, httpClient: offlineHttp, bundledIndexDirectory: bundledDir);
+
+        var meta = await prov.GetMetadataAsync();
+        Assert.True(meta.IsAvailable);
+        Assert.Contains("Built-in offline SDI database", meta.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(2, (await prov.LoadEntriesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task SdiDriverIndexProvider_DailyUpdateCheck_ThrottlesWithin24Hours_AndAvoidsRedundantDownload()
+    {
+        string cacheRoot = Path.Combine(_tempDir, $"daily_check_{Guid.NewGuid():N}");
+        string bundledDir = Path.Combine(_tempDir, $"bundled_daily_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundledDir);
+
+        byte[] bin1 = BuildSyntheticSdwV205Lzma86Binary(@"Realtek\10x64\", "rt68.inf", "Realtek", "rt68.cat", "Realtek LAN", "NTamd64", "PCI\\VEN_10EC&DEV_8168", "PCI\\VEN_10EC", 2026, 8, 1, 1168, 31, 0, 0);
+        File.WriteAllBytes(Path.Combine(bundledDir, "DP_LAN_Test.bin"), bin1);
+        byte[] sameTorrent = Encoding.ASCII.GetBytes("d4:infod5:filesld6:lengthi100e4:pathl5:Index3:SDI15:DP_LAN_Test.bineee4:name13:SDI_x64_R261112:piece lengthi16384e6:pieces20:01234567890123456789ee");
+        File.WriteAllBytes(Path.Combine(bundledDir, "SDI_Update.torrent"), sameTorrent);
+        SdiDriverIndexProvider.GenerateManifestForDirectory(bundledDir, sameTorrent, isBundled: true);
+
+        using var http = new HttpClient(new StubHttpHandler(sameTorrent));
+        var prov = new SdiDriverIndexProvider(cacheRoot: cacheRoot, httpClient: http, bundledIndexDirectory: bundledDir);
+
+        var first = await prov.CheckForDailyIndexUpdateAsync(TimeSpan.FromHours(24));
+        Assert.True(first.CheckedNow);
+        Assert.False(first.UpdateAvailable);
+        Assert.False(prov.IsTorrentEngineInitialized);
+
+        // Second check immediately after must be throttled (CheckedNow == false)
+        var second = await prov.CheckForDailyIndexUpdateAsync(TimeSpan.FromHours(24));
+        Assert.False(second.CheckedNow);
+        Assert.False(second.UpdateAvailable);
+    }
+
     private sealed class StubFailingHttpHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
